@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 tenon-kernel = { path = "../kernel" }
+tenon-doc = { path = "../doc" }
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true

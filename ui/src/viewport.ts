@@ -199,6 +199,26 @@ export class Viewport {
   get scale() { return (2 * this.half) / this.h; }
 
   // --- content
+  /** meshes by name, for pages that know them by contents */
+  got = new Map<string, Geo>();
+  /** The binary form that the server sends. */
+  decode(b: ArrayBuffer): Geo {
+    const n = new Uint32Array(b, 0, 5); let o = 20;
+    const F = (k: number) => { const a = new Float32Array(b, o, k); o += k * 4; return a; }, U = (k: number) => { const a = new Uint32Array(b, o, k); o += k * 4; return a; };
+    const pos = F(n[0] * 3), nrm = F(n[0] * 3), idx = U(n[1]), fs = U(n[2] + 1), ep = F(n[3] * 3), es = U(n[4] + 1);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(nrm, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const fid = new Float32Array(n[0]);
+    for (let f = 0; f < n[2]; f++) for (let i = fs[f]; i < fs[f + 1]; i++) fid[idx[i]] = f;
+    geo.setAttribute("fid", new THREE.BufferAttribute(fid, 1));
+    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    const li: number[] = [], eid = new Float32Array(n[3]);
+    for (let e = 0; e < n[4]; e++) for (let i = es[e]; i < es[e + 1]; i++) { eid[i] = e; if (i + 1 < es[e + 1]) li.push(i, i + 1); }
+    const edges = new THREE.BufferGeometry();
+    edges.setAttribute("position", new THREE.BufferAttribute(ep, 3)); edges.setAttribute("fid", new THREE.BufferAttribute(eid, 1)); edges.setIndex(li);
+    const g: Geo = { geo, edges, faceStart: fs, epos: ep, edgeStart: es, topo: null as any, names: null };
+    return g;
+  }
   load(uid: number): Promise<Geo | null> {
     const c = this.cache.get(uid);
     if (c) return Promise.resolve(c);
@@ -207,20 +227,7 @@ export class Viewport {
       p = api.bin("/api/mesh/" + uid).then(b => {
         this.loading.delete(uid);
         if (!b) return null;
-        const n = new Uint32Array(b, 0, 5); let o = 20;
-        const F = (k: number) => { const a = new Float32Array(b, o, k); o += k * 4; return a; }, U = (k: number) => { const a = new Uint32Array(b, o, k); o += k * 4; return a; };
-        const pos = F(n[0] * 3), nrm = F(n[0] * 3), idx = U(n[1]), fs = U(n[2] + 1), ep = F(n[3] * 3), es = U(n[4] + 1);
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(nrm, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
-        const fid = new Float32Array(n[0]);
-        for (let f = 0; f < n[2]; f++) for (let i = fs[f]; i < fs[f + 1]; i++) fid[idx[i]] = f;
-        geo.setAttribute("fid", new THREE.BufferAttribute(fid, 1));
-        geo.computeBoundingBox(); geo.computeBoundingSphere();
-        const li: number[] = [], eid = new Float32Array(n[3]);
-        for (let e = 0; e < n[4]; e++) for (let i = es[e]; i < es[e + 1]; i++) { eid[i] = e; if (i + 1 < es[e + 1]) li.push(i, i + 1); }
-        const edges = new THREE.BufferGeometry();
-        edges.setAttribute("position", new THREE.BufferAttribute(ep, 3)); edges.setAttribute("fid", new THREE.BufferAttribute(eid, 1)); edges.setIndex(li);
-        const g: Geo = { geo, edges, faceStart: fs, epos: ep, edgeStart: es, topo: null as any, names: null };
+        const g = this.decode(b);
         g.topo = api.get("/api/topo/" + uid).then(t => (g.names = t)).catch(() => null);
         this.cache.set(uid, g);
         return g;

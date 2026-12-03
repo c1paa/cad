@@ -24,7 +24,7 @@ const HELP: &str = "Tenon CAD
   tenon tools [TOOL]            list tools, or describe one
   tenon convert IN OUT          import a file and export it in another format
   tenon onshape URL OUT.json    save an Onshape part studio with its features (needs your API keys)
-  tenon sync-server [ADDR] [DIR]  relay for live collaboration (default 0.0.0.0:7719 ./tenon-sync)
+  tenon server [--help]         server for sharing: live collaboration, web view, accounts, catalogue
   tenon version
 ";
 
@@ -52,10 +52,17 @@ fn main() {
             setup();
             Ok(())
         }
-        Some("sync-server") => {
-            let addr = a.get(1).cloned().unwrap_or_else(|| "0.0.0.0:7719".into());
-            let dir = a.get(2).cloned().unwrap_or_else(|| "tenon-sync".into());
-            runtime().block_on(sync::relay(&addr, dir.into()))
+        Some("server" | "sync-server") => {
+            let mut o: Vec<String> = a[1..].to_vec();
+            // the older form: address and folder without names
+            if o.first().is_some_and(|x| x.contains(':') && !x.starts_with("--")) {
+                let dir = o.get(1).filter(|x| !x.starts_with("--")).cloned();
+                o.drain(..if dir.is_some() { 2 } else { 1 });
+                let addr = a[1].clone();
+                o.extend(["--listen".into(), addr]);
+                o.extend(dir.into_iter().flat_map(|d| ["--data".to_string(), d]));
+            }
+            tenon_relay::command(o)
         }
         Some("version" | "--version" | "-V") => {
             println!("Tenon {}", env!("CARGO_PKG_VERSION"));
@@ -155,6 +162,7 @@ fn convert(a: &[String]) -> Result<(), String> {
     let (i, o) = (a.get(1).ok_or("convert IN OUT")?, a.get(2).ok_or("convert IN OUT")?);
     let _ = rayon::ThreadPoolBuilder::new().stack_size(32 << 20).build_global();
     let dir = std::env::temp_dir().join(format!("tenon-convert-{}", std::process::id()));
+    let _ = tenon_core::publish::PAGE.set(tenon_relay::web::standalone());
     let e = tenon_core::engine::Engine::new(dir.clone());
     let s = tenon_core::tools::Session::new("convert");
     let run = |n: &str, v: Value| tenon_core::tools::call(&e, &s, n, &v).map(|r| r.value);

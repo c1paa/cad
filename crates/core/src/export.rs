@@ -120,6 +120,11 @@ pub fn export(snap: &Snap, top: &str, path: &Path, opts: &Value) -> R<Value> {
     if matches!(ext.as_str(), "dxf" | "svg" | "pdf") {
         return flat(snap, top, path, &ext, opts);
     }
+    if matches!(ext.as_str(), "html" | "htm") {
+        let t = crate::publish::html(snap, top)?;
+        std::fs::write(path, &t).map_err(|e| format!("{}: {e}", path.display()))?;
+        return Ok(json!({"path": path, "bytes": t.len(), "note": "opens in any web browser, also without a connection"}));
+    }
     let mut l: Vec<Vis> = visible(snap, top).into_iter().filter(|v| !v.hidden || opts["hidden"].as_bool() == Some(true)).collect();
     if let Some(b) = opts["bodies"].as_array() {
         l.retain(|v| b.iter().any(|x| x.as_str() == Some(&v.body.id) || x.as_str().is_some_and(|s| s.eq_ignore_ascii_case(&v.body.name))));

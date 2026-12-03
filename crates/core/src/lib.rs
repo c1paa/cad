@@ -1,11 +1,10 @@
 //! Tenon core: documents, features, assemblies, exchange and the tools that agents and the interface share.
 pub mod asm;
-pub mod doc;
 pub mod eval;
-pub mod expr;
 pub mod feature;
 pub mod geo;
 pub mod plugin;
+pub mod publish;
 pub mod sketch;
 pub mod solver;
 pub mod spec;
@@ -21,4 +20,5 @@ pub mod import_fusion;
 pub mod import_onshape;
 pub mod recognize;
 pub mod tools;
+pub use tenon_doc::{doc, expr};
 pub use glam::DVec3 as V3;

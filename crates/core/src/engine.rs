@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use tenon_kernel::Shape;
@@ -58,7 +58,12 @@ pub struct Doc {
     dirty: AtomicBool,
     mtime: Mutex<Option<SystemTime>>,
     publish: Mutex<()>,
+    /// what the link allows through which the document was opened
+    pub may: AtomicU8,
 }
+pub const MAY_LOOK: u8 = 0;
+pub const MAY_COMMENT: u8 = 1;
+pub const MAY_EDIT: u8 = 2;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -238,6 +243,7 @@ impl Engine {
             dirty: AtomicBool::new(false),
             mtime: Mutex::new(mtime),
             publish: Mutex::new(()),
+            may: AtomicU8::new(MAY_EDIT),
         });
         self.docs.write().insert(id.clone(), d.clone());
         self.recompute(&d, None);
@@ -399,6 +405,11 @@ impl Engine {
             let mut s = d.store.lock();
             let v = s.view();
             let (sets, t) = f(&mut s, &v)?;
+            let may = d.may.load(Ordering::Relaxed);
+            let note = |o: &str| s.kind(o) == "comment" || sets.iter().any(|x| x.0 == o && x.1 == "kind" && x.2 == "comment");
+            if may == MAY_LOOK || (may == MAY_COMMENT && !sets.iter().all(|x| note(&x.0))) {
+                return Err(if may == MAY_LOOK { "this document was opened with a link for viewing: it cannot be changed. Save a copy with doc_copy to work on your own".into() } else { "the link of this document allows comments only. Save a copy with doc_copy to work on your own".to_string() });
+            }
             (s.commit(label, by, sets), t)
         };
         let Some(tx) = tx else { return Ok((t, d.snap(), None)) };
@@ -468,6 +479,9 @@ impl Engine {
 
     /// Undoes or redoes the last own change of an author.
     pub fn undo(&self, d: &Arc<Doc>, by: &str, redo: bool) -> R<String> {
+        if !d.may_edit() {
+            return Err("this document cannot be changed through this link".into());
+        }
         let tx = {
             let mut u = d.undo.lock();
             let e = u.entry(by.to_string()).or_default();
@@ -644,6 +658,9 @@ impl Doc {
     }
     pub fn touch(&self) {
         self.dirty.store(true, Ordering::Relaxed);
+    }
+    pub fn may_edit(&self) -> bool {
+        self.may.load(Ordering::Relaxed) == MAY_EDIT
     }
     pub fn is_saved(&self) -> bool {
         !self.dirty.load(Ordering::Relaxed)
