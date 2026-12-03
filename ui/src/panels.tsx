@@ -34,7 +34,7 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
     ],
     Assemble: [
       ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
-      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m")], 2],
+      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m"), A("coupling", "Coupling", "gear", () => (S.dialog.value = { kind: "coupling" })), A("motion", "Motion Study", "motion", C.startMotion)], 4],
       ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
     ],
     Inspect: [
@@ -150,7 +150,7 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
       ))} />}
       {Object.keys(c.sketches).length > 0 && <Row d={d + 1} k={path + c.id + "s"} icon="folder" name={t("Sketches")} sub={() => c.features.filter(f => f.type === "sketch").map(f => <Row d={d + 2} k={f.id} icon="sketch" name={f.name} on={isSel("sketch", f.id, path)} eye={!(h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id))} onEye={() => { const cur = h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id); S.hiddenItems.value = { ...h, ["s:" + f.id]: !cur }; }} onClick={pickRow({ kind: "sketch", ref: f.id, comp: c.id, path })} onDbl={() => { if (act) C.editSketch(f.id); }} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
       {Object.keys(c.datums).length > 0 && <Row d={d + 1} k={path + c.id + "d"} icon="folder" name={t("Planes")} sub={() => c.features.filter(f => c.datums[f.id]).map(f => <Row d={d + 2} k={f.id} icon={f.type} name={f.name} on={isSel("plane", f.id, path)} eye={!h["s:" + f.id]} onEye={() => S.toggleHidden("s:" + f.id)} onClick={pickRow({ kind: "plane", ref: f.id, comp: c.id, path, info: c.datums[f.id] })} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
-      {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} shut={c.joints.length > 3} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon="joint" name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => C.startJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => C.startJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
+      {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} shut={c.joints.length > 3} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon={COUPLINGS.includes(j.type) ? "gear" : "joint"} name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => editJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => editJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
       {c.instances.map(i => doc.components[i.component] && <CompRows c={doc.components[i.component]} path={path ? path + "/" + i.id : i.id} d={d + 1} inst={i} />)}
     </>
   );
@@ -442,6 +442,78 @@ export function StudyPanel() {
     </div></div>
   );
 }
+const COUPLINGS = ["gear", "belt", "rack", "screw"];
+const editJoint = (j: S.Joint) => (COUPLINGS.includes(j.type) ? (S.dialog.value = { kind: "coupling", editing: j }) : C.startJoint(j));
+
+/** Motion study: drive a joint through a range, see the parts move and where they collide. */
+export function MotionPanel() {
+  const c = S.cmd.value, ru = lang.value === "ru", tm = useRef<any>(null);
+  if (c?.kind !== "motion") return null;
+  const d = S.doc.value!, js = d.components[c.comp]?.joints.filter(j => j.free.length) ?? [];
+  const set = (x: any) => (S.cmd.value = { ...S.cmd.value, ...x });
+  const args = () => ({ component: c.comp, joint: c.joint, steps: +c.steps || 24, ...(c.from !== "" ? { from: c.from } : {}), ...(c.to !== "" ? { to: c.to } : {}) });
+  const show = (k: number) => { const r = S.cmd.value?.result; if (r?.frames) C.vp.value?.pose(r.frames[k]); };
+  const run = async () => {
+    set({ busy: true, play: false });
+    const r = await S.run("motion", { ...args(), frames: true });
+    set({ busy: false, result: r, k: 0 });
+    if (r) show(0);
+  };
+  const play = () => {
+    if (S.cmd.value?.play) return set({ play: false });
+    set({ play: true });
+    let last = performance.now(), at = S.cmd.value!.k;
+    const go = (now: number) => {
+      const m = S.cmd.value; if (m?.kind !== "motion" || !m.play || !m.result) return;
+      at = (at + ((now - last) / 4000) * (m.result.frames.length - 1)) % m.result.frames.length; last = now;
+      const k = Math.floor(at); if (k !== m.k) { S.cmd.value = { ...m, k }; show(k); }
+      tm.current = requestAnimationFrame(go);
+    };
+    tm.current = requestAnimationFrame(go);
+  };
+  const save = () => { const n = prompt(t("Name"), d.motions?.[0]?.name ?? (ru ? "Движение" : "Motion")); if (n) S.run("motion", { ...args(), action: "save", name: n }); };
+  const r = c.result, hits: any[] = r?.collisions ?? [], at = r ? r.values[c.k] : 0;
+  const lines: string[] = r ? String(r.text).trim().split("\n") : [];
+  return (
+    <div class="pane dlg" style={{ width: "330px" }}><div class="hd"><Icon n="motion" size={17} />{t("Motion Study")}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={() => C.endCommand()}><Icon n="close" size={13} /></button></div><div class="body">
+      <div class="row"><span class="grow">{t("Joint")}</span><select value={c.joint} onChange={e => set({ joint: e.currentTarget.value, result: null })}>{js.map(j => <option value={j.id}>{j.name}</option>)}</select></div>
+      <div class="row"><span class="grow">{ru ? "От, до, шагов" : "From, to, steps"}</span><input style={{ width: "54px" }} placeholder="0" value={c.from} onInput={e => set({ from: e.currentTarget.value })} /><input style={{ width: "54px" }} placeholder="360" value={c.to} onInput={e => set({ to: e.currentTarget.value })} /><input style={{ width: "40px" }} value={c.steps} onInput={e => set({ steps: e.currentTarget.value })} /></div>
+      <button class="btn pri" disabled={c.busy} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Прогнать" : "Run"}</button>
+      {r && <>
+        <div class="row"><button class="ib" aria-label={c.play ? "Pause" : "Play"} onClick={play}><Icon n={c.play ? "pause" : "play"} size={15} /></button><input class="grow" type="range" min="0" max={r.frames.length - 1} step="1" value={c.k} onInput={e => { const k = +e.currentTarget.value; set({ k, play: false }); show(k); }} /><span style={{ width: "52px", textAlign: "right" }}>{num(at, 1)}</span></div>
+        {hits.length ? hits.map(h => <p style={{ margin: 0, color: "var(--err)", cursor: "pointer" }} onClick={() => { set({ k: h.steps[0], play: false }); show(h.steps[0]); }}><Icon n="warn" size={13} /> {h.a} × {h.b}: {h.steps.map((k: number) => num(r.values[k], 1)).join(", ")} · {num(h.volume, 1)} mm³</p>) : <p style={{ margin: 0, color: "var(--ok)" }}>{ru ? "Столкновений нет" : "No collisions"}</p>}
+        <details><summary>{ru ? "Подробно" : "Details"}</summary><pre style={{ whiteSpace: "pre-wrap", fontSize: "11px", margin: 0 }}>{lines.join("\n")}</pre></details>
+        <button class="btn" onClick={save}>{ru ? "Сохранить в документе" : "Keep in the document"}</button>
+      </>}
+    </div></div>
+  );
+}
+
+/** Gears, belts, racks and screws: one joint follows another. */
+function Coupling() {
+  const dl = S.dialog.value, e: S.Joint | undefined = dl.editing, ru = lang.value === "ru";
+  const comp = S.active.value.comp, js = S.doc.value!.components[comp]?.joints.filter(j => j.free.length) ?? [];
+  const p = e?.params ?? {};
+  const v = useSignal<any>({ type: e?.type ?? "gear", a: p.a ?? js[0]?.id, b: p.b ?? js[1]?.id, size: p.teeth?.join(", ") ?? p.d?.toString() ?? p.lead?.toString() ?? p.ratio?.toString() ?? "", reverse: !!p.reverse });
+  const x = v.value, set = (y: any) => (v.value = { ...v.value, ...y });
+  const what: Record<string, [string, string]> = { gear: [ru ? "Зубья: z1, z2" : "Teeth: z1, z2", "20, 40"], belt: [ru ? "Диаметры шкивов: d1, d2" : "Pulley diameters: d1, d2", "30, 60"], rack: [ru ? "Делительный диаметр шестерни" : "Pinion pitch diameter", "40"], screw: [ru ? "Шаг, мм за оборот" : "Lead, mm per turn", "2"] };
+  const go = async () => {
+    const n = String(x.size).split(",").map((s: string) => s.trim()).filter(Boolean);
+    const size = x.type === "gear" ? { teeth: n.length === 2 ? n : null, ratio: n.length === 1 ? n[0] : null } : x.type === "belt" ? { d: n.length === 2 ? n : null, ratio: n.length === 1 ? n[0] : null } : x.type === "rack" ? { d: n[0] } : { lead: n[0] };
+    const r = e ? await S.run("joint_edit", { joint: e.id, ...size, reverse: x.reverse }) : await S.run("joint_add", { assembly: comp, type: x.type, a: x.a, b: x.b, ...size, reverse: x.reverse });
+    if (r) S.dialog.value = null;
+  };
+  return (
+    <Win title={t("Coupling")} foot={<><span class="sp" /><button class="btn" onClick={() => (S.dialog.value = null)}>{t("Cancel")}</button><button class="btn pri" disabled={!x.a || !x.b || x.a === x.b} onClick={go}>{e ? t("Save") : t("Add")}</button></>}>
+      {js.length < 2 && <p style={{ color: "var(--err)" }}>{ru ? "Нужны два подвижных соединения в этой сборке." : "This assembly needs two joints that move."}</p>}
+      <div class="fld"><label>{ru ? "Вид" : "Kind"}</label><div class="row">{COUPLINGS.map(k => <button class={"btn grow" + (x.type === k ? " pri" : "")} disabled={!!e} onClick={() => set({ type: k })}>{t(k)}</button>)}</div></div>
+      <div class="fld"><label>{ru ? "Ведущее" : "Driving"}</label><select disabled={!!e} value={x.a} onChange={q => set({ a: q.currentTarget.value })}>{js.map(j => <option value={j.id}>{j.name}</option>)}</select></div>
+      <div class="fld"><label>{ru ? "Ведомое" : "Driven"}</label><select disabled={!!e} value={x.b} onChange={q => set({ b: q.currentTarget.value })}>{js.map(j => <option value={j.id}>{j.name}</option>)}</select></div>
+      <div class="fld"><label>{what[x.type][0]}</label><input placeholder={what[x.type][1]} value={x.size} onInput={q => set({ size: q.currentTarget.value })} /></div>
+      <label class="row"><input type="checkbox" checked={x.reverse} onChange={q => set({ reverse: q.currentTarget.checked })} />{ru ? "В обратную сторону" : "The other way"}</label>
+    </Win>
+  );
+}
 export function JointPanel() {
   const s = S.sel.value.find(x => x.kind === "joint"), j = s && S.doc.value?.components[s.comp]?.joints.find(j => j.id === s.ref), b = useRef<any>({});
   if (!j || S.cmd.value || !j.free.length) return null;
@@ -671,7 +743,7 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.kind) {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
-    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "coupling": return <Coupling />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
     case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }

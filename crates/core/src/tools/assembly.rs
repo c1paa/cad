@@ -340,11 +340,71 @@ fn settle(c: &Cx, d: &std::sync::Arc<Doc>, asm_id: &str) -> std::sync::Arc<Snap>
     c.e.edit(d, "joints follow", c.by(), |_, _| Ok((sets, ()))).map_or(s, |r| r.1)
 }
 
+/// A coupling makes one joint follow another: gears, belts, racks and screws.
+fn coupling_add(c: &Cx, a: &Value, ty: &str) -> R<Reply> {
+    let d = c.doc(a)?;
+    let ((id, asm_id), snap, tx) = c.e.edit(&d, &format!("{ty} coupling"), c.by(), |s, v| {
+        let asm_id = root_or(v, a["assembly"].as_str().unwrap_or(""))?;
+        let cm = &v.comps[&asm_id];
+        let find = |k: &str| -> R<&crate::doc::Joint> {
+            let r = a[k].as_str().ok_or_else(|| format!("a coupling needs '{k}': the {} joint", if k == "a" { "driving" } else { "driven" }))?;
+            cm.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())).find(|j| j.id == r || j.name.eq_ignore_ascii_case(r)).ok_or_else(|| {
+                format!("no joint '{r}' in '{}'. Joints: {}", cm.name, cm.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())).map(|j| format!("{} ({}, {})", j.name, j.id, j.ty)).collect::<Vec<_>>().join(", "))
+            })
+        };
+        let (ja, jb) = (find("a")?, find("b")?);
+        let id = s.new_id("j", &[]);
+        let names: Vec<&str> = cm.joints.iter().map(|j| j.name.as_str()).collect();
+        let name = free_name(a["name"].as_str().unwrap_or(&format!("{}{} coupling", ty[..1].to_uppercase(), &ty[1..])), &names);
+        let mut sets = vec![set(&id, "kind", json!("joint")), set(&id, "parent", json!(asm_id)), set(&id, "type", json!(ty)), set(&id, "name", json!(name)), set(&id, "pos", json!(between(cm.joints.last().map_or("", |j| &j.pos), None))), set(&id, "p.a", json!(ja.id)), set(&id, "p.b", json!(jb.id))];
+        for k in ["ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset"] {
+            if !a[k].is_null() {
+                sets.push(set(&id, &format!("p.{k}"), a[k].clone()));
+            }
+        }
+        // nothing jumps: the driven joint keeps where it is now
+        if a["offset"].is_null() {
+            let sc = v.scope();
+            let mut p = serde_json::Map::new();
+            for k in ["ratio", "teeth", "d", "lead", "reverse"] {
+                if !a[k].is_null() {
+                    p.insert(k.into(), a[k].clone());
+                }
+            }
+            let k = asm::coupling_factor(ty, &p, &sc)?;
+            let val = |j: &crate::doc::Joint, f: &str| j.p.get(f).filter(|x| !x.is_null()).map_or(Ok(0.0), |x| sc.num(x));
+            let fa = a["fa"].as_str().unwrap_or("rot");
+            let fb = a["fb"].as_str().unwrap_or(if matches!(ty, "gear" | "belt") { "rot" } else { asm::freedoms(&jb.ty).iter().copied().find(|f| matches!(*f, "z" | "x" | "y")).unwrap_or("z") });
+            let off = val(jb, fb)? - k * val(ja, fa)?;
+            if off.abs() > 1e-9 {
+                sets.push(set(&id, "p.offset", json!((off * 1e6).round() / 1e6)));
+            }
+        }
+        Ok((sets, (id, asm_id)))
+    })?;
+    if let Some(p) = snap.placed.get(&asm_id).and_then(|p| p.problems.get(&id)).cloned() {
+        if let Some(t) = tx {
+            c.e.rollback(&d, c.by(), &t);
+        }
+        return Err(format!("the coupling was not added: {p}"));
+    }
+    let snap = settle(c, &d, &asm_id);
+    Ok(joint_result(&snap, &asm_id, &id).into())
+}
+
+/// The coupling that moves this joint, if any.
+fn follows<'a>(v: &'a View, j: &crate::doc::Joint) -> Option<&'a crate::doc::Joint> {
+    v.comps.get(&j.parent)?.joints.iter().find(|c| asm::COUPLINGS.contains(&c.ty.as_str()) && c.p.get("b").and_then(|x| x.as_str()) == Some(j.id.as_str()))
+}
+
 fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let ty = a["type"].as_str().unwrap_or("rigid");
+    if asm::COUPLINGS.contains(&ty) {
+        return coupling_add(c, a, ty);
+    }
     if !asm::JOINT_TYPES.contains(&ty) {
-        return Err(format!("unknown joint type '{ty}' ({})", asm::JOINT_TYPES.join(", ")));
+        return Err(format!("unknown joint type '{ty}' ({}; couplings between two joints: {})", asm::JOINT_TYPES.join(", "), asm::COUPLINGS.join(", ")));
     }
     let ((id, asm_id), snap, tx) = c.e.edit(&d, &format!("{ty} joint"), c.by(), |s, v| {
         let asm_id = root_or(v, a["assembly"].as_str().unwrap_or(""))?;
@@ -381,6 +441,32 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
     if a["delete"].as_bool() == Some(true) {
         c.e.edit(&d, &format!("delete {}", j.name), c.by(), |_, _| Ok((vec![set(&j.id, "_del", json!(true))], ())))?;
         return Ok(json!({"deleted": j.name}).into());
+    }
+    if asm::COUPLINGS.contains(&j.ty.as_str()) {
+        let mut sets = vec![];
+        for k in ["ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset"] {
+            if a.get(k).is_some() {
+                sets.push(set(&j.id, &format!("p.{k}"), a[k].clone()));
+            }
+        }
+        if let Some(x) = a["name"].as_str() {
+            sets.push(set(&j.id, "name", json!(x)));
+        }
+        let (_, snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", j.name)), c.by(), |_, _| Ok((sets, ())))?;
+        if let Some(p) = snap.placed.get(&j.parent).and_then(|p| p.problems.get(&j.id)).cloned() {
+            if let Some(t) = tx {
+                c.e.rollback(&d, c.by(), &t);
+            }
+            return Err(p);
+        }
+        let snap = settle(c, &d, &j.parent);
+        return Ok(joint_result(&snap, &j.parent, &j.id).into());
+    }
+    if let Some(cp) = follows(&s.view, &j) {
+        let driver = s.view.comps[&j.parent].joints.iter().find(|x| Some(x.id.as_str()) == cp.p.get("a").and_then(|v| v.as_str())).map_or("its driver".to_string(), |x| format!("'{}'", x.name));
+        if ["rot", "x", "y", "z"].iter().any(|k| !a[*k].is_null()) {
+            return Err(format!("'{}' follows {driver} through '{}'; move {driver} instead, or delete the coupling", j.name, cp.name));
+        }
     }
     let free = asm::freedoms(a["type"].as_str().unwrap_or(&j.ty));
     for k in ["rot", "x", "y", "z", "rx", "ry"] {
@@ -422,6 +508,55 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
         snap = c.e.edit(&d, "joint released", c.by(), |_, _| Ok((vec![set(&j.id, "p.locked", a.get("locked").cloned().unwrap_or(was.clone()))], ())))?.1;
     }
     Ok(joint_result(&snap, &j.parent, &j.id).into())
+}
+
+/// Motion study: drive a joint or a parameter through a range and watch for collisions.
+fn motion(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let mut a = a.clone();
+    let s = d.snap();
+    let act = a["action"].as_str().unwrap_or("run").to_string();
+    let list = |v: &View| json!({"motions": v.motions.iter().map(|m| json!({"name": m["name"], "p": m["p"]})).collect::<Vec<_>>()});
+    match act.as_str() {
+        "list" => return Ok(list(&s.view).into()),
+        "delete" => {
+            let n = a["name"].as_str().unwrap_or("");
+            let id = s.view.motions.iter().find(|m| m["name"] == n).and_then(|m| m["id"].as_str().map(String::from)).ok_or_else(|| format!("no motion '{n}'"))?;
+            c.e.edit(&d, &format!("delete motion {n}"), c.by(), |_, _| Ok((vec![set(&id, "_del", json!(true))], ())))?;
+            return Ok(list(&d.snap().view).into());
+        }
+        "run" | "save" => {}
+        x => return Err(format!("unknown action '{x}' (run, save, list, delete)")),
+    }
+    // a kept motion runs again by name
+    if let Some(n) = a["name"].as_str().filter(|_| a["joint"].is_null() && a["param"].is_null()) {
+        let m = s.view.motions.iter().find(|m| m["name"] == n).cloned().ok_or_else(|| format!("no motion '{n}'. Motions: {}", s.view.motions.iter().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>().join(", ")))?;
+        for (k, v) in m["p"].as_object().into_iter().flatten() {
+            if a[k].is_null() {
+                a[k] = v.clone();
+            }
+        }
+    }
+    let top = comp_id(&s.view, &a)?;
+    let p = crate::motion::plan(&s.view, &a)?;
+    let check = a["check"].as_bool().unwrap_or(act == "run");
+    let r = crate::motion::run(&s, &top, &p, check, a["min_volume"].as_f64().unwrap_or(0.01))?;
+    let mut o = json!({"text": crate::motion::words(&r)});
+    if act == "save" {
+        let n = a["name"].as_str().ok_or("a kept motion needs a 'name'")?.to_string();
+        let keep: serde_json::Map<String, Value> = ["component", "joint", "freedom", "param", "from", "to", "steps", "seconds"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
+        c.e.edit(&d, &format!("motion {n}"), c.by(), |st, v| {
+            let id = v.motions.iter().find(|x| x["name"] == n.as_str()).and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| st.new_id("mo", &[]));
+            Ok((vec![set(&id, "kind", json!("motion")), set(&id, "name", json!(n)), set(&id, "p", Value::Object(keep))], ()))
+        })?;
+        o["saved"] = json!(n);
+    }
+    if a["frames"] == true {
+        o["values"] = json!(r.values);
+        o["frames"] = crate::motion::frames_json(&r);
+        o["collisions"] = json!(r.hits.iter().map(|h| json!({"a": h.a, "b": h.b, "steps": h.steps, "volume": h.volume, "at": [h.at.x, h.at.y, h.at.z]})).collect::<Vec<_>>());
+    }
+    Ok(o.into())
 }
 
 pub fn mass_of(snap: &Snap, comp: &str) -> (f64, Option<f64>) {
@@ -493,14 +628,20 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "joint_add", group: "assembly",
-        doc: "Joins two instances: side b moves so that its point and axis meet those of side a. A side is {\"on\": instance, \"ref\": reference}. A flat face gives its middle and outward normal, a hole or round edge its centre and axis. By default the two axes point against each other, as when faces touch; flip: true makes them point the same way. Leave 'on' out to join to the assembly itself. Types: rigid, revolute (rot), slider (z), cylindrical (rot, z), pin_slot (rot, x), planar (rot, x, y), ball (rx, ry, rot). Ground at least one instance with fixed.",
-        props: r#"{"doc":null,"assembly":{"type":"string","description":"component that holds the instances; default: the root"},"type":{"type":"string","enum":["rigid","revolute","slider","cylindrical","pin_slot","planar","ball"],"description":"default rigid"},"a":{"type":"object","description":"{on, ref}: the side that stays"},"b":{"type":"object","description":"{on, ref}: the side that moves"},"offset":{"description":"gap along the axis, or [x,y,z]"},"angle":{"description":"fixed turn about the axis in degrees"},"flip":{"type":"boolean","description":"axes point the same way"},"rot":{"description":"current rotation"},"x":{"description":"current shift"},"y":{"description":"current shift"},"z":{"description":"current slide"},"rx":{"description":"ball tilt"},"ry":{"description":"ball tilt"},"limits":{"type":"object","description":"{rot:[0,90], z:[0,null]}","additionalProperties":true},"locked":{"type":"boolean","description":"hold the current values"},"name":{"type":"string","description":"joint name"}}"#,
+        doc: "Joins two instances: side b moves so that its point and axis meet those of side a. A side is {\"on\": instance, \"ref\": reference}. A flat face gives its middle and outward normal, a hole or round edge its centre and axis. By default the two axes point against each other, as when faces touch; flip: true makes them point the same way. Leave 'on' out to join to the assembly itself. Types: rigid, revolute (rot), slider (z), cylindrical (rot, z), pin_slot (rot, x), planar (rot, x, y), ball (rx, ry, rot). Ground at least one instance with fixed. Couplings tie two joints so that b follows a: gear (teeth: [za, zb] or ratio; turns the other way unless reverse), belt (d: [da, db] or ratio), rack (d: pinion pitch diameter; a turns, b slides), screw (lead per turn); give 'a' and 'b' as joint names.",
+        props: r#"{"doc":null,"assembly":{"type":"string","description":"component that holds the instances; default: the root"},"type":{"type":"string","enum":["rigid","revolute","slider","cylindrical","pin_slot","planar","ball","gear","belt","rack","screw"],"description":"default rigid"},"a":{"description":"{on, ref}: the side that stays; for a coupling the driving joint"},"b":{"description":"{on, ref}: the side that moves; for a coupling the driven joint"},"ratio":{"description":"coupling: how far b moves per unit of a"},"teeth":{"type":"array","description":"gear: [teeth of a, teeth of b]"},"d":{"description":"belt: [diameter a, diameter b]; rack: pinion pitch diameter"},"lead":{"description":"screw: mm per turn"},"reverse":{"type":"boolean","description":"coupling: the other direction"},"offset":{"description":"gap along the axis, or [x,y,z]"},"angle":{"description":"fixed turn about the axis in degrees"},"flip":{"type":"boolean","description":"axes point the same way"},"rot":{"description":"current rotation"},"x":{"description":"current shift"},"y":{"description":"current shift"},"z":{"description":"current slide"},"rx":{"description":"ball tilt"},"ry":{"description":"ball tilt"},"limits":{"type":"object","description":"{rot:[0,90], z:[0,null]}","additionalProperties":true},"locked":{"type":"boolean","description":"hold the current values"},"name":{"type":"string","description":"joint name"}}"#,
         required: &["a", "b"], read: false, run: joint_add,
     },
     Tool {
         name: "joint_edit", group: "assembly", doc: "Moves a joint (rot, x, y, z), changes its settings, or deletes it. In a closed chain of joints the others follow.",
         props: r#"{"doc":null,"joint":{"type":"string","description":"joint id or name"},"type":{"type":"string","description":"new type"},"a":{"type":"object","description":"new first side"},"b":{"type":"object","description":"new second side"},"offset":{"description":"gap or [x,y,z]"},"angle":{"description":"fixed turn"},"flip":{"type":"boolean","description":"axes point the same way"},"rot":{"description":"rotation in degrees"},"x":{"description":"shift"},"y":{"description":"shift"},"z":{"description":"slide"},"rx":{"description":"tilt"},"ry":{"description":"tilt"},"limits":{"type":"object","description":"limits","additionalProperties":true},"locked":{"type":"boolean","description":"hold it"},"name":{"type":"string","description":"new name"},"delete":{"type":"boolean","description":"delete it"},"label":{"type":"string","description":"name of this change in the history"}}"#,
         required: &["joint"], read: false, run: joint_edit,
+    },
+    Tool {
+        name: "motion", group: "assembly",
+        doc: "Motion study: drives a joint (or a parameter) through a range in steps, with couplings and closed loops following, and tells how far each part travels and which parts run into each other, at which values. Nothing in the model changes. 'save' keeps it in the document: the app and the web view can then play it. Run a kept one by 'name'.",
+        props: r#"{"doc":null,"component":null,"action":{"type":"string","enum":["run","save","list","delete"],"description":"default run"},"joint":{"type":"string","description":"joint to drive"},"freedom":{"type":"string","description":"rot, x, y or z; default the joint's first"},"param":{"type":"string","description":"drive a parameter instead (joints follow, shapes are not rebuilt)"},"from":{"description":"start value; default the lower limit, or 0 for turns"},"to":{"description":"end value; default the upper limit, or a full turn"},"steps":{"type":"integer","description":"default 24"},"check":{"type":"boolean","description":"look for collisions; default true for run"},"min_volume":{"type":"number","description":"smallest overlap that counts, mm3, default 0.01"},"name":{"type":"string","description":"name to keep it under, or of a kept motion"},"seconds":{"type":"number","description":"playing time, default 4"},"frames":{"type":"boolean","description":"also return the placements per step"}}"#,
+        required: &[], read: false, run: motion,
     },
     Tool { name: "bom", group: "assembly", doc: "Parts list: quantities, materials, volumes, masses.", props: r#"{"doc":null,"component":null}"#, required: &[], read: true, run: bom },
 ];

@@ -120,7 +120,11 @@ pub fn scene(snap: &Snap, top: &str, by: &str) -> Result<Scene, String> {
     }
     sort(&mut tree, &order);
     let name = if top == crate::doc::ROOT { snap.view.name.clone() } else { snap.view.comps[top].name.clone() };
-    let value = json!({"tenon_scene": 1, "name": name, "units": "mm", "time": crate::doc::now_ms(), "by": by, "tree": tree, "meshes": meshes.keys().collect::<Vec<_>>()});
+    let mut value = json!({"tenon_scene": 1, "name": name, "units": "mm", "time": crate::doc::now_ms(), "by": by, "tree": tree, "meshes": meshes.keys().collect::<Vec<_>>()});
+    let motions = crate::motion::kept(snap, top);
+    if !motions.is_empty() {
+        value["motions"] = json!(motions);
+    }
     Ok(Scene { value, meshes })
 }
 

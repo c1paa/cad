@@ -4,7 +4,7 @@ use crate::eval::CompResult;
 use crate::expr::Scope;
 use glam::{DMat3, DQuat, DVec3};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tenon_kernel::{Frame, Xf};
@@ -46,6 +46,39 @@ pub fn freedoms(ty: &str) -> &'static [&'static str] {
     }
 }
 pub const JOINT_TYPES: [&str; 7] = ["rigid", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball"];
+/// Ties between two joints: the second follows the first.
+pub const COUPLINGS: [&str; 4] = ["gear", "belt", "rack", "screw"];
+
+/// The movement of a joint that a coupling uses: a turn for gears and belts, a turn and a slide for racks and screws.
+fn coupled_freedom(ty: &str, free: &[&'static str], first: bool, want: Option<&str>) -> Result<&'static str, String> {
+    if let Some(w) = want {
+        return free.iter().find(|f| **f == w).copied().ok_or_else(|| format!("the joint has no '{w}'; it has {}", free.join(", ")));
+    }
+    let turn = matches!(ty, "gear" | "belt") || first;
+    let pick = if turn { free.iter().find(|f| **f == "rot") } else { free.iter().find(|f| matches!(**f, "z" | "x" | "y")) };
+    pick.copied().ok_or_else(|| format!("a {ty} coupling needs a joint that {}", if turn { "turns" } else { "slides" }))
+}
+
+/// How much the second joint moves per unit of the first: degrees per degree, or millimetres per degree.
+pub fn coupling_factor(ty: &str, p: &Map<String, Value>, scope: &Scope) -> Result<f64, String> {
+    let num = |k: &str| p.get(k).filter(|v| !v.is_null()).map(|v| scope.num(v).map_err(|e| format!("{k}: {e}"))).transpose();
+    let pair = |k: &str| -> Result<Option<(f64, f64)>, String> {
+        match p.get(k).and_then(|v| v.as_array()).filter(|l| l.len() == 2) {
+            Some(l) => Ok(Some((scope.num(&l[0])?, scope.num(&l[1])?))),
+            None => Ok(None),
+        }
+    };
+    let f = match (num("ratio")?, ty) {
+        (Some(r), "gear") => -r,
+        (Some(r), _) => r,
+        (None, "gear") => -pair("teeth")?.map_or(Ok(1.0), |(a, b)| if b == 0.0 { Err("teeth: the second gear has none".to_string()) } else { Ok(a / b) })?,
+        (None, "belt") => pair("d")?.map_or(Ok(1.0), |(a, b)| if b == 0.0 { Err("d: the second pulley has no size".to_string()) } else { Ok(a / b) })?,
+        (None, "rack") => std::f64::consts::PI * num("d")?.ok_or("a rack coupling needs the pitch diameter 'd' of the pinion, or a 'ratio' in mm per degree")? / 360.0,
+        (None, "screw") => num("lead")?.ok_or("a screw coupling needs the 'lead' in mm per turn, or a 'ratio' in mm per degree")? / 360.0,
+        (None, t) => return Err(format!("unknown coupling '{t}'")),
+    };
+    Ok(if p.get("reverse").and_then(|v| v.as_bool()) == Some(true) { -f } else { f })
+}
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Placed {
@@ -127,7 +160,7 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     let Some(asm) = view.comps.get(asm_id) else { return out };
     let scope = view.scope();
     let mut js: Vec<J> = vec![];
-    for j in &asm.joints {
+    for j in asm.joints.iter().filter(|j| !COUPLINGS.contains(&j.ty.as_str())) {
         let r = (|| -> Result<J, String> {
             let (a, fa) = side(view, results, asm, &j.p.get("a").cloned().unwrap_or(Value::Null)).map_err(|e| format!("first side: {e}"))?;
             let (b, fb) = side(view, results, asm, &j.p.get("b").cloned().unwrap_or(Value::Null)).map_err(|e| format!("second side: {e}"))?;
@@ -141,6 +174,41 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
             Err(e) => drop(out.problems.insert(j.id.clone(), e)),
         }
     }
+    // couplings: (driver, its freedom, follower, its freedom, factor, offset)
+    let mut ties: Vec<(usize, &'static str, usize, &'static str, f64, f64)> = vec![];
+    for c in asm.joints.iter().filter(|j| COUPLINGS.contains(&j.ty.as_str())) {
+        let r = (|| -> Result<_, String> {
+            let find = |k: &str| -> Result<usize, String> {
+                let r = c.p.get(k).and_then(|v| v.as_str()).unwrap_or("");
+                js.iter().position(|x| x.j.id == r || x.j.name.eq_ignore_ascii_case(r)).ok_or_else(|| if asm.joints.iter().any(|x| x.id == r) { format!("joint '{r}' does not hold") } else { format!("no joint '{r}'") })
+            };
+            let (a, b) = (find("a")?, find("b")?);
+            if a == b {
+                return Err("a joint cannot drive itself".into());
+            }
+            let fa = coupled_freedom(&c.ty, js[a].free, true, c.p.get("fa").and_then(|v| v.as_str()))?;
+            let fb = coupled_freedom(&c.ty, js[b].free, false, c.p.get("fb").and_then(|v| v.as_str()))?;
+            let k = coupling_factor(&c.ty, &c.p, &scope)?;
+            let off = match c.p.get("offset") { Some(v) if !v.is_null() => scope.num(v)?, _ => 0.0 };
+            if ties.iter().any(|t| t.2 == b && t.3 == fb) {
+                return Err(format!("'{}' already follows another joint", js[b].j.name));
+            }
+            Ok((a, fa, b, fb, k, off))
+        })();
+        match r {
+            Ok(t) => ties.push(t),
+            Err(e) => drop(out.problems.insert(c.id.clone(), e)),
+        }
+    }
+    // a follower takes its value from its driver, in chains too
+    let couple = |vals: &mut Vec<BTreeMap<&'static str, f64>>| {
+        for _ in 0..ties.len() {
+            for (a, fa, b, fb, k, off) in &ties {
+                let v = vals[*a].get(fa).copied().unwrap_or(0.0) * k + off;
+                vals[*b].insert(fb, v);
+            }
+        }
+    };
     let base: HashMap<&str, Xf> = asm.instances.iter().map(|i| (i.id.as_str(), instance_xf(i))).collect();
     // spanning tree from what is fixed
     let mut seen: Vec<String> = asm.instances.iter().filter(|i| i.fixed).map(|i| i.id.clone()).collect();
@@ -180,6 +248,9 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     }
     let loops: Vec<usize> = (0..js.len()).filter(|k| !used[*k]).collect();
     let chain = |js: &[J], vals: &[BTreeMap<&'static str, f64>]| -> HashMap<String, Xf> {
+        let mut vals = vals.to_vec();
+        couple(&mut vals);
+        let vals = &vals;
         let mut xf: HashMap<String, Xf> = base.iter().map(|(k, v)| (k.to_string(), *v)).collect();
         for (k, fwd) in &tree {
             let j = &js[*k];
@@ -198,7 +269,7 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     };
     let mut vals: Vec<BTreeMap<&'static str, f64>> = js.iter().map(|j| j.val.clone()).collect();
     if !loops.is_empty() {
-        let vars: Vec<(usize, &'static str)> = tree.iter().filter(|(k, _)| !js[*k].locked).flat_map(|(k, _)| js[*k].free.iter().map(move |f| (*k, *f))).collect();
+        let vars: Vec<(usize, &'static str)> = tree.iter().filter(|(k, _)| !js[*k].locked).flat_map(|(k, _)| js[*k].free.iter().map(move |f| (*k, *f))).filter(|(k, f)| !ties.iter().any(|t| t.2 == *k && t.3 == *f)).collect();
         let resid = |js: &[J], vals: &[BTreeMap<&'static str, f64>]| -> Vec<f64> {
             let xf = chain(js, vals);
             let mut r = vec![];
@@ -297,6 +368,14 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
             if (v - js[k].val.get(f).copied().unwrap_or(0.0)).abs() > 1e-6 {
                 out.values.entry(js[k].j.id.clone()).or_default().insert(f.to_string(), (v * 1e6).round() / 1e6);
             }
+        }
+    }
+    let before = vals.clone();
+    couple(&mut vals);
+    for (_, _, b, fb, _, _) in &ties {
+        let v = vals[*b][fb];
+        if (v - before[*b].get(fb).copied().unwrap_or(0.0)).abs() > 1e-6 || (v - js[*b].val.get(fb).copied().unwrap_or(0.0)).abs() > 1e-6 {
+            out.values.entry(js[*b].j.id.clone()).or_default().insert(fb.to_string(), (v * 1e6).round() / 1e6);
         }
     }
     let xf = chain(&js, &vals);

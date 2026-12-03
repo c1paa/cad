@@ -17,7 +17,7 @@ export interface Comp {
   link?: { file: string; doc: string; comp: string; config?: string | null };
 }
 export interface Doc {
-  id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[];
+  id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[];
   configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[];
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
