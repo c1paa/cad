@@ -735,10 +735,10 @@ function Settings() {
   );
 }
 function Export() {
-  const F: [string, string][] = [["step", "STEP"], ["stl", "STL"], ["3mf", "3MF"], ["glb", "GLB"], ["obj", "OBJ"], ["iges", "IGES"], ["pdf", "PDF"], ["svg", "SVG"], ["dxf", "DXF"]];
+  const F: [string, string][] = [["step", "STEP"], ["stl", "STL"], ["3mf", "3MF"], ["glb", "GLB"], ["obj", "OBJ"], ["iges", "IGES"], ["pdf", "PDF"], ["svg", "SVG"], ["dxf", "DXF"], ["html", "HTML"]];
   const face = S.sel.value.find(s => s.kind === "face" && s.info?.t === "plane"), q = useSignal(2), ru = lang.value === "ru";
   return <Win title={`${t("Export")}: ${S.comp.value?.id === "root" ? S.doc.value?.name : S.comp.value?.name}`}>
-    <div class="cards">{F.map(([e, l]) => <button class="card" onClick={() => { S.dialog.value = null; S.exportAs(e, ["stl", "3mf", "glb", "obj"].includes(e) ? { quality: q.value } : {}); }}><b>{l}</b><small>{["pdf", "svg", "dxf"].includes(e) ? t("Drawing") : ["stl", "3mf"].includes(e) ? (ru ? "3D-печать" : "3D printing") : e === "step" ? (ru ? "другие CAD" : "other CAD") : ""}</small></button>)}
+    <div class="cards">{F.map(([e, l]) => <button class="card" onClick={() => { S.dialog.value = null; S.exportAs(e, ["stl", "3mf", "glb", "obj"].includes(e) ? { quality: q.value } : {}); }}><b>{l}</b><small>{["pdf", "svg", "dxf"].includes(e) ? t("Drawing") : ["stl", "3mf"].includes(e) ? (ru ? "3D-печать" : "3D printing") : e === "step" ? (ru ? "другие CAD" : "other CAD") : e === "html" ? (ru ? "страница для браузера, без Tenon и интернета" : "a page for any browser, no Tenon, no internet") : ""}</small></button>)}
       {face && <button class="card" onClick={() => { S.dialog.value = null; S.exportAs("dxf", { face: S.asRef(face) }); }}><b>DXF · {t("Face")}</b><small>{ru ? "контур грани для резки" : "outline for cutting"}</small></button>}</div>
     <div class="fld"><label>{t("Quality")}</label><input type="range" min="0.5" max="10" step="0.5" value={q.value} onInput={e => (q.value = +e.currentTarget.value)} /></div>
   </Win>;

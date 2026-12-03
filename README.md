@@ -90,7 +90,7 @@ tenon run examples/planetary_gearbox.js
 | SolidWorks, Inventor, others | Export STEP, open it, then Recognize Features |
 
 Steps that cannot be reproduced are kept as exact geometry, and the import tells you which ones. Details: [docs/guide/import.md](docs/guide/import.md).
-Export: STEP, IGES, STL, 3MF, OBJ, GLB, BREP, DXF, SVG and PDF drawings.
+Export: STEP, IGES, STL, 3MF, OBJ, GLB, BREP, DXF, SVG and PDF drawings, and an HTML page that shows the model in any browser without Tenon or internet.
 
 ## Work together
 

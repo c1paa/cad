@@ -32,3 +32,8 @@ lto = "thin"
 codegen-units = 4
 panic = "unwind"
 strip = true
+# bindings to AppKit and Foundation: huge, and nothing in them is worth optimising hard
+[profile.release.package.objc2-app-kit]
+opt-level = 1
+[profile.release.package.objc2-foundation]
+opt-level = 1
