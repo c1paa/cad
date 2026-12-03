@@ -67,6 +67,9 @@ fn component_add(c: &Cx, a: &Value) -> R<Reply> {
                         sets.push(set(&id, k, json!(x)));
                     }
                 }
+                if a["link"].is_object() {
+                    sets.push(set(&id, "link", a["link"].clone()));
+                }
                 if let Some(p) = plugin {
                     let f = s.new_id("f", &[]);
                     let i = c.e.plugin(p, v).ok_or_else(|| format!("no plugin feature '{p}'. Use plugin_list to see what is installed"))?;
@@ -468,7 +471,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "component_add", group: "assembly",
         doc: "Creates a component (part or subassembly with its own feature history) and places an instance of it in an assembly. With 'plugin' it becomes a standard part from the library, e.g. plugin \"screw\", args {\"size\":\"M5\",\"length\":20}; equal parts share one component. Different agents can build different components at the same time.",
-        props: r##"{"doc":null,"name":{"type":"string","description":"component name"},"parent":{"type":"string","description":"assembly that receives it; default: the root"},"at":{"type":"array","description":"[x,y,z] position of its origin"},"rot":{"type":"array","description":"[x,y,z] rotation in degrees"},"place":{"type":"boolean","description":"false creates it without an instance"},"plugin":{"type":"string","description":"library feature that makes the part"},"args":{"type":"object","description":"arguments of the plugin","additionalProperties":true},"color":{"type":"string","description":"#rrggbb"},"material":{"type":"string","description":"steel, aluminium, PLA, PETG, oak... or a density in g/cm3"},"note":{"type":"string","description":"purpose or requirements"}}"##,
+        props: r##"{"doc":null,"name":{"type":"string","description":"component name"},"parent":{"type":"string","description":"assembly that receives it; default: the root"},"at":{"type":"array","description":"[x,y,z] position of its origin"},"rot":{"type":"array","description":"[x,y,z] rotation in degrees"},"place":{"type":"boolean","description":"false creates it without an instance"},"plugin":{"type":"string","description":"library feature that makes the part"},"args":{"type":"object","description":"arguments of the plugin","additionalProperties":true},"color":{"type":"string","description":"#rrggbb"},"material":{"type":"string","description":"steel, aluminium, PLA, PETG, oak... or a density in g/cm3"},"note":{"type":"string","description":"purpose or requirements"},"link":{"type":"object","description":"use component_link to insert from another document"}}"##,
         required: &[], read: false, run: component_add,
     },
     Tool {

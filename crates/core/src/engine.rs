@@ -2,6 +2,7 @@
 //! autosave, merging with changes made outside, claims of agents and events for listeners.
 use crate::asm::{self, Placed, Results};
 use crate::doc::*;
+use crate::doc::Component;
 use crate::eval::{evaluate, Cache, CompResult};
 use crate::expr::Scope;
 use crate::plugin;
@@ -64,6 +65,8 @@ pub struct Doc {
     publish: Mutex<()>,
     /// what the link allows through which the document was opened
     pub may: AtomicU8,
+    /// fingerprint of the parameters, which other documents may use
+    params_key: AtomicU64,
 }
 pub const MAY_LOOK: u8 = 0;
 pub const MAY_COMMENT: u8 = 1;
@@ -85,7 +88,18 @@ type Listener = Box<dyn Fn(&Event) + Send + Sync>;
 /// Network functions live in the application: (action, document, arguments).
 pub type Net = Box<dyn Fn(&str, Option<&str>, &Value) -> R<Value> + Send + Sync>;
 
+/// What a linked component is computed from.
+pub struct Source {
+    pub comp: Component,
+    pub scope: Scope,
+    pub blobs: BTreeMap<String, Arc<Vec<u8>>>,
+    pub plugins: BTreeMap<String, (String, String)>,
+    pub key: u64,
+}
+
 pub struct Engine {
+    /// documents that are linked from others without being open: file, time, contents
+    files: Mutex<HashMap<PathBuf, (Option<SystemTime>, Arc<Store>)>>,
     pub docs: RwLock<BTreeMap<String, Arc<Doc>>>,
     listeners: RwLock<Vec<Listener>>,
     pub actor: String,
@@ -140,6 +154,7 @@ impl Engine {
             a
         });
         let e = Arc::new_cyclic(|me| Engine {
+            files: Default::default(),
             docs: Default::default(),
             listeners: Default::default(),
             actor,
@@ -248,6 +263,7 @@ impl Engine {
             mtime: Mutex::new(mtime),
             publish: Mutex::new(()),
             may: AtomicU8::new(MAY_EDIT),
+            params_key: AtomicU64::new(0),
         });
         self.docs.write().insert(id.clone(), d.clone());
         self.recompute(&d, None);
@@ -338,6 +354,13 @@ impl Engine {
 
     fn housekeeping(&self) {
         let docs: Vec<Arc<Doc>> = self.docs.read().values().cloned().collect();
+        // linked files that are not open and changed on disk are read again
+        let stale = {
+            let mut f = self.files.lock();
+            let n = f.len();
+            f.retain(|p, (t, _)| std::fs::metadata(p).and_then(|m| m.modified()).ok() == *t);
+            f.len() != n
+        };
         for d in docs {
             // someone else wrote the file: git, another copy of the app, a sync folder
             let p = d.path.lock().clone();
@@ -354,6 +377,9 @@ impl Engine {
             }
             if let Err(e) = self.save(&d) {
                 eprintln!("autosave: {e}");
+            }
+            if stale && { let v = &d.snap().view; v.comps.values().any(|c| c.link.is_object()) || !v.param_links.is_empty() } {
+                self.recompute(&d, None);
             }
         }
         self.agents.lock().retain(|_, t| t.elapsed() < Duration::from_secs(600));
@@ -506,13 +532,84 @@ impl Engine {
         Ok(tx.label)
     }
 
-    /// Recomputes components whose definition changed, each on its own thread, and publishes a new state.
-    /// With `only`, returns as soon as that component is ready; others continue on their own threads.
-    pub fn recompute(&self, d: &Arc<Doc>, only: Option<&str>) -> Arc<Snap> {
-        let (view, blobs) = {
+    /// The document behind a link: open, or read from its file.
+    pub fn linked_store(&self, d: &Doc, link: &Value) -> R<Arc<Store>> {
+        if let Some(id) = link["doc"].as_str().filter(|i| *i != d.id) {
+            if let Some(x) = self.docs.read().get(id) {
+                return Ok(Arc::new(x.store.lock().clone()));
+            }
+        }
+        let f = link["file"].as_str().filter(|f| !f.is_empty()).ok_or("the linked document is not open and has no file")?;
+        let mut p = PathBuf::from(f);
+        if p.is_relative() {
+            if let Some(dir) = d.path.lock().as_ref().and_then(|p| p.parent().map(Path::to_path_buf)) {
+                p = dir.join(p);
+            }
+        }
+        if let Some(x) = self.docs.read().values().find(|x| x.path.lock().as_ref() == std::fs::canonicalize(&p).ok().as_ref()) {
+            return Ok(Arc::new(x.store.lock().clone()));
+        }
+        let m = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+        if let Some((t, s)) = self.files.lock().get(&p) {
+            if *t == m {
+                return Ok(s.clone());
+            }
+        }
+        let s = Arc::new(read_store(&p, &self.actor).map_err(|e| format!("linked document: {e}"))?);
+        self.files.lock().insert(p, (m, s.clone()));
+        Ok(s)
+    }
+
+    /// The view of a document with the parameters of linked documents, and the sources of linked components.
+    pub fn full_view(&self, d: &Doc) -> (View, BTreeMap<String, Arc<Vec<u8>>>, HashMap<String, Result<Arc<Source>, String>>) {
+        let (mut view, blobs) = {
             let s = d.store.lock();
             (s.view(), s.blobs.clone())
         };
+        // variables of other documents come first, own ones may use them
+        let mut extra = vec![];
+        for l in view.param_links.clone() {
+            if let Ok(st) = self.linked_store(d, &l) {
+                let v = st.view();
+                let sc = v.scope();
+                for p in v.params.iter().filter(|p| !view.params.iter().any(|q| q.name == p.name)) {
+                    let expr = sc.vals.get(&p.name).and_then(|x| x.as_ref().ok()).map_or(p.expr.clone(), |x| x.to_string());
+                    extra.push(Param { id: format!("link:{}", p.name), name: p.name.clone(), expr, note: format!("from {}", v.name), pos: String::new() });
+                }
+            }
+        }
+        view.params.splice(0..0, extra);
+        let mut src = HashMap::new();
+        for c in view.comps.values().filter(|c| c.link.is_object()) {
+            let r = (|| -> R<Arc<Source>> {
+                let st = self.linked_store(d, &c.link)?;
+                let mut v = st.view();
+                if let Some(cfg) = c.link["config"].as_str() {
+                    if !v.configs.iter().any(|x| x["name"] == cfg) {
+                        return Err(format!("the linked document has no configuration '{cfg}'"));
+                    }
+                    v.use_config(cfg);
+                }
+                let k = c.link["comp"].as_str().unwrap_or(ROOT);
+                let mut comp = v.comp(k)?.clone();
+                comp.id = c.id.clone();
+                let scope = v.scope();
+                let mut plugins = v.plugins.clone();
+                for (n, p) in self.lib.read().iter() {
+                    plugins.entry(n.clone()).or_insert_with(|| (String::new(), p.source.to_string()));
+                }
+                let key = def_key(&comp, &scope, &plugins) ^ 0x5bd1e995;
+                Ok(Arc::new(Source { comp, scope, blobs: st.blobs.clone(), plugins, key }))
+            })();
+            src.insert(c.id.clone(), r);
+        }
+        (view, blobs, src)
+    }
+
+    /// Recomputes components whose definition changed, each on its own thread, and publishes a new state.
+    /// With `only`, returns as soon as that component is ready; others continue on their own threads.
+    pub fn recompute(&self, d: &Arc<Doc>, only: Option<&str>) -> Arc<Snap> {
+        let (view, blobs, src) = self.full_view(d);
         let scope = view.scope();
         let mut plugins = view.plugins.clone();
         for c in view.comps.values().flat_map(|c| &c.features).filter(|f| f.ty == "custom") {
@@ -529,7 +626,7 @@ impl Engine {
             view.comps
                 .values()
                 .filter(|c| only.is_none_or(|o| o == c.id))
-                .map(|c| (c.id.clone(), def_key(c, &scope, &plugins)))
+                .map(|c| (c.id.clone(), match src.get(&c.id) { Some(Ok(x)) => x.key, Some(Err(e)) => fnv(e.as_bytes(), 3), None => def_key(c, &scope, &plugins) }))
                 .filter(|(id, k)| r.get(id).is_none_or(|x| x.0 != *k))
                 .collect()
         };
@@ -544,7 +641,11 @@ impl Engine {
                 let cache = d.caches.lock().entry(id.clone()).or_default().clone();
                 let r = {
                     let mut c = cache.lock();
-                    Arc::new(evaluate(&view.comps[id], &scope, &blobs, &plugins, &mut c, None, &stop))
+                    match src.get(id) {
+                        Some(Ok(x)) => Arc::new(evaluate(&x.comp, &x.scope, &x.blobs, &x.plugins, &mut c, None, &stop)),
+                        Some(Err(e)) => Arc::new(CompResult::failed(e)),
+                        None => Arc::new(evaluate(&view.comps[id], &scope, &blobs, &plugins, &mut c, None, &stop)),
+                    }
                 };
                 d.results.lock().insert(id.clone(), (*key, r));
                 let mut b = d.busy.lock();
@@ -556,15 +657,30 @@ impl Engine {
                 }
             });
         }
-        self.publish(d, false)
+        let snap = self.publish(d, false);
+        let pk = fnv(format!("{:?}", snap.scope.vals).as_bytes(), 1);
+        let params_changed = d.params_key.swap(pk, Ordering::Relaxed) != pk;
+        if !todo.is_empty() || params_changed {
+            self.dependents(d);
+        }
+        snap
+    }
+
+    /// Documents that link to this one follow it.
+    fn dependents(&self, d: &Arc<Doc>) {
+        let path = d.path.lock().clone();
+        let mine = |l: &Value| l["doc"] == d.id.as_str() || (path.is_some() && l["file"].as_str().is_some_and(|f| path.as_ref().is_some_and(|p| p.ends_with(f))));
+        let l: Vec<Arc<Doc>> = self.docs.read().values().filter(|x| x.id != d.id).filter(|x| { let v = &x.snap().view; v.comps.values().any(|c| mine(&c.link)) || v.param_links.iter().any(mine) }).cloned().collect();
+        for x in l {
+            let e = self.arc();
+            std::thread::Builder::new().stack_size(32 << 20).spawn(move || drop(e.recompute(&x, None))).ok();
+        }
     }
 
     fn publish(&self, d: &Arc<Doc>, early: bool) -> Arc<Snap> {
         let _g = d.publish.lock();
-        let (view, rev) = {
-            let s = d.store.lock();
-            (s.view(), d.rev.load(Ordering::Relaxed))
-        };
+        let rev = d.rev.load(Ordering::Relaxed);
+        let view = self.full_view(d).0;
         let scope = view.scope();
         let results: Results = {
             let mut r = d.results.lock();
@@ -589,10 +705,7 @@ impl Engine {
 
     /// State of a component as it was right after (or before) a feature.
     pub fn state_at(&self, d: &Arc<Doc>, comp: &str, feature: &str, before: bool) -> R<CompResult> {
-        let (view, blobs) = {
-            let s = d.store.lock();
-            (s.view(), s.blobs.clone())
-        };
+        let (view, blobs, _) = self.full_view(d);
         let scope = view.scope();
         let plugins = self.all_plugins(&view);
         let mut c = view.comps.get(comp).ok_or("no such component")?.clone();
@@ -611,10 +724,7 @@ impl Engine {
 
     /// Computes a component with a feature added or changed, without touching the document.
     pub fn preview(&self, d: &Arc<Doc>, comp: &str, f: Feature, at: Option<&str>) -> R<CompResult> {
-        let (view, blobs) = {
-            let s = d.store.lock();
-            (s.view(), s.blobs.clone())
-        };
+        let (view, blobs, _) = self.full_view(d);
         let scope = view.scope();
         let plugins = self.all_plugins(&view);
         let mut c = view.comps.get(comp).ok_or("no such component")?.clone();

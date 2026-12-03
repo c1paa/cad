@@ -159,7 +159,7 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
   return (
     <Row d={act ? 1 : d} pad={d} k={path + c.id} shut={!!inst && !act} icon={c.instances.length ? "component" : "box"} name={inst ? inst.name : S.doc.value!.name} act={act} color={c.bodies.length && inst ? c.bodies[0].color : undefined} on={isSel(me.kind, me.ref, path)} dim={a.path !== "" && !(path.startsWith(a.path) || a.path.startsWith(path))}
       eye={!inst?.hidden && !h["c:" + path]} onEye={inst ? () => S.run("instance_edit", { instance: inst.id, hidden: !inst.hidden }) : () => S.toggleHidden("c:" + path)}
-      badge={<>{inst?.fixed && <span title={t("Ground")} style={{ color: "var(--faint)" }}><Icon n="anchor" size={13} /></span>}{bad && <span style={{ color: "var(--err)" }}><Icon n="warn" size={14} /></span>}{c.claim && <span class="badge" title={c.claim.note}>{c.claim.by}</span>}</>}
+      badge={<>{inst?.fixed && <span title={t("Ground")} style={{ color: "var(--faint)" }}><Icon n="anchor" size={13} /></span>}{bad && <span style={{ color: "var(--err)" }}><Icon n="warn" size={14} /></span>}{c.claim && <span class="badge" title={c.claim.note}>{c.claim.by}</span>}{c.link && <span class="badge" title={c.link.file}>{c.link.config ? "↗ " + c.link.config : "↗"}</span>}</>}
       onClick={pickRow(me)} onDbl={() => C.activate(c.id, path)} rename={inst ? (v: string) => { S.run("instance_edit", { instance: inst.id, name: v }); S.run("component_edit", { component: c.id, name: v }, true); } : (v: string) => S.run("doc_save", { name: v })}
       menu={() => [
         { label: t("Activate"), icon: "sketch", run: () => C.activate(c.id, path) },
@@ -171,9 +171,24 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
         { label: t("Colour"), icon: "shade", run: () => color(c.color || c.bodies[0]?.color, v => S.run("component_edit", { component: c.id, color: v })) },
         { label: t("Material") + "…", icon: "properties", run: async () => { const v = prompt(t("Material") + " (steel, aluminium, PLA, PETG, oak…)", c.material); if (v != null) S.run("component_edit", { component: c.id, material: v }); } },
         { label: t("Export") + "…", icon: "export", run: () => { C.activate(c.id, path); S.dialog.value = { kind: "export" }; } },
+        ...(inst ? [{ hr: true }, ...linkMenu(c)] : []),
         ...(inst ? [{ label: t("Delete"), icon: "close", run: () => S.run("instance_edit", { instance: inst.id, delete: true }) }] : []),
       ]} sub={kids} />
   );
+}
+function linkMenu(c: Comp): any[] {
+  const l = c.link;
+  if (!l) return [{ label: t("Open as separate part"), icon: "box", run: () => S.separate(c.id) }];
+  return [
+    { label: t("Open part"), icon: "doc", run: () => S.openPath(S.linkedPath(l.file)) },
+    { label: t("Configuration") + "…", icon: "properties", run: async () => {
+      const r = await api.tool("configure", { doc: l.doc }).catch(() => null);
+      const names = r?.configurations?.map((x: any) => x.name) ?? [];
+      const v = prompt(t("Configuration") + (names.length ? " (" + names.join(", ") + ")" : "") + "; " + t("empty for the default"), l.config ?? "");
+      if (v != null) S.run("component_link", { action: "config", component: c.id, config: v || null });
+    } },
+    { label: t("Bring back into assembly"), icon: "component", run: () => S.run("component_link", { action: "embed", component: c.id }) },
+  ];
 }
 const parentOf = (i: string) => Object.values(S.doc.value!.components).find(c => c.instances.some(x => x.id === i))?.id;
 function isolate(path: string) {
@@ -462,11 +477,39 @@ function Params() {
   return (
     <Win title={t("Parameters")} wide>
       <table><thead><tr><th style={{ width: "22%" }}>{t("Name")}</th><th>{t("Expression")}</th><th style={{ width: "14%", textAlign: "right" }}>{t("Value")}</th><th style={{ width: "30%" }}>{t("Note")}</th><th /></tr></thead><tbody>
-        {d.params.map(p => <tr key={p.id}><td><b>{p.name}</b></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
+        {d.params.map(p => String(p.id).startsWith("link:") ? <tr key={p.id}><td><b>{p.name}</b></td><td style={{ color: "var(--faint)" }}>{p.expr}</td><td class="n">{num(p.value)}</td><td style={{ color: "var(--faint)" }}>↗ {p.note}</td><td /></tr> : <tr key={p.id}><td><b>{p.name}</b></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
         <tr><td><input placeholder="width" value={n.value} onInput={x => (n.value = x.currentTarget.value)} /></td><td><input value={e.value} onInput={x => (e.value = x.currentTarget.value)} onKeyDown={x => x.key === "Enter" && n.value && set({ [n.value]: e.value }).then(r => r && (n.value = ""))} /></td><td /><td><button class="btn" disabled={!n.value} onClick={() => set({ [n.value]: e.value }).then(r => r && (n.value = ""))}>{t("Add")}</button></td><td /></tr>
       </tbody></table>
+      <Configs />
       <p>{lang.value === "ru" ? "В любом поле размера можно писать выражения: width/2 + 3, 1 in, sin(30)*r, max(a, b)." : "Any size field takes expressions: width/2 + 3, 1 in, sin(30)*r, max(a, b)."}</p>
     </Win>
+  );
+}
+/** Configurations: named sets of parameter values and switched-off features. Shared variables: parameters of another document. */
+function Configs() {
+  const d = S.doc.value!, cfgs = d.configs ?? [], links = d.param_links ?? [];
+  const own = d.params.filter(p => !String(p.id).startsWith("link:"));
+  const save = () => {
+    const n = prompt(t("Configuration name"), d.config || "");
+    if (n) S.run("configure", { action: "save", name: n, params: Object.fromEntries(own.map(p => [p.name, p.expr])) });
+  };
+  const use = async () => {
+    const p = await api.pickOpen(t("Document with variables"), ["tenon"]);
+    if (p) S.run("variables", { file: p });
+  };
+  return (
+    <div class="row" style={{ flexWrap: "wrap", gap: "6px", margin: "10px 0" }}>
+      <b>{t("Configuration")}</b>
+      <select value={d.config ?? ""} onChange={x => S.run("configure", { action: "use", name: x.currentTarget.value })}>
+        <option value="">{t("Default")}</option>
+        {cfgs.map(c => <option value={c.name}>{c.name}</option>)}
+      </select>
+      <button class="btn" onClick={save}>{t("Save values as configuration")}</button>
+      {d.config && <button class="btn" onClick={() => confirm(t("Delete") + " " + d.config + "?") && S.run("configure", { action: "delete", name: d.config })}>{t("Delete")}</button>}
+      <span style={{ flex: 1 }} />
+      {links.map(l => <span class="badge" title={l.file}>{l.file.split("/").pop()} <button class="ib" aria-label={t("Delete")} onClick={() => S.run("variables", { file: S.linkedPath(l.file), remove: true })}><Icon n="close" size={11} /></button></span>)}
+      <button class="btn" onClick={use}>{t("Use variables from…")}</button>
+    </div>
   );
 }
 function Library() {

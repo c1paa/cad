@@ -357,6 +357,9 @@ pub fn component(snap: &Snap, id: &str, full: bool) -> R<String> {
     } else {
         let _ = writeln!(o, ": {}, x {}..{} y {}..{} z {}..{}, volume {} cm³{}{}", size(hi - lo), n(lo.x), n(hi.x), n(lo.y), n(hi.y), n(lo.z), n(hi.z), n(vol / 1000.0), if known { format!(", mass {} g", n(mass)) } else { String::new() }, if c.material.is_empty() { String::new() } else { format!(", {}", c.material) });
     }
+    if id == crate::doc::ROOT && !snap.view.configs.is_empty() {
+        let _ = writeln!(o, "configurations: {} (active: {})", snap.view.configs.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join(", "), if snap.view.config.is_empty() { "none" } else { &snap.view.config });
+    }
     if id == crate::doc::ROOT && !snap.view.params.is_empty() {
         let _ = writeln!(o, "parameters: {}", snap.view.params.iter().map(|p| format!("{}={}", p.name, match snap.scope.vals.get(&p.name) { Some(Ok(v)) if p.expr.parse::<f64>().is_ok() => n(*v), Some(Ok(v)) => format!("{}(={})", p.expr, n(*v)), _ => format!("{} ERROR", p.expr) })).collect::<Vec<_>>().join(", "));
     }
@@ -423,6 +426,9 @@ pub fn component(snap: &Snap, id: &str, full: bool) -> R<String> {
 fn extras(_: &Snap, c: &Component, o: &mut String) {
     if !c.note.is_empty() {
         let _ = writeln!(o, "note: {}", c.note);
+    }
+    if c.link.is_object() {
+        let _ = writeln!(o, "linked from {} ({}){}: edit it there", c.link["file"].as_str().unwrap_or("?"), c.link["comp"].as_str().unwrap_or("root"), c.link["config"].as_str().map_or(String::new(), |x| format!(", configuration {x}")));
     }
 }
 
