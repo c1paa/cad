@@ -2,9 +2,23 @@
 # Builds dist/Tenon.app and dist/Tenon-VERSION-arm64.dmg
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# everything that could be missing is said before the long work begins
+miss=""
+for t in cmake cargo node npm; do command -v $t >/dev/null || miss="$miss $t"; done
+[ -z "$miss" ] || { echo "Missing:$miss. Install them first, see README, \"Install\"."; exit 1; }
+[ "$(uname -m)" = arm64 ] || echo "Note: only tried on Macs with Apple silicon."
+free=$(df -g . | awk 'NR==2 {print $4}')
+need=6; [ -f "${TENON_OCCT_DIR:-${TENON_BUILD_CACHE:-$HOME/Library/Caches/tenon-build}/occt}/lib/libTKernel.a" ] || need=14
+[ "$free" -ge "$need" ] || { echo "Only $free GB are free on this disk, the build needs about $need GB."; exit 1; }
+# compilers run side by side: leave 1.5 GB of memory for each
+mem=$(($(sysctl -n hw.memsize) / 1073741824)); jobs=$((mem * 2 / 3)); cpu=$(sysctl -n hw.ncpu)
+[ "$jobs" -lt "$cpu" ] || jobs=$cpu
+mkdir -p dist; LOG=dist/build.log
+{ date; sw_vers -productVersion; rustc --version; echo "memory $mem GB, free disk $free GB, $jobs jobs"; } > "$LOG"
+trap 'c=$?; [ $c = 0 ] || { echo; echo "The build stopped. The last lines of $LOG:"; tail -c 1500 "$LOG"; df -h . | tail -1; echo "Please send the file $LOG to the author."; }' EXIT
 scripts/build-occt.sh
 (cd ui && npm ci --silent --no-audit --no-fund && npm run --silent build)
-cargo build --release -p tenon
+cargo build --release -p tenon -j "$jobs" 2>&1 | tee -a "$LOG"
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=dist/Tenon.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

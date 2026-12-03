@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/doc", "crates/kernel", "crates/core", "crates/relay", "crates/app"]
+members = ["crates/doc", "crates/kernel", "crates/fem", "crates/core", "crates/relay", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,6 +21,9 @@ opt-level = 1
 debug = 0
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.dev.package.tenon-fem]
+opt-level = 3
 
 [profile.release]
 opt-level = 3
