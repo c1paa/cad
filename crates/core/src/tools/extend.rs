@@ -309,7 +309,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "batch", group: "automation",
         doc: "Runs many tool calls at once, much faster than one by one. Later steps use results of earlier ones through {name.path} in strings: {\"steps\":[{\"tool\":\"sketch\",\"as\":\"s\",\"args\":{...}},{\"tool\":\"feature_add\",\"as\":\"b\",\"args\":{\"type\":\"extrude\",\"params\":{\"profile\":\"{s.id}\",\"distance\":10}}},{\"tool\":\"feature_add\",\"args\":{\"type\":\"fillet\",\"params\":{\"edges\":\"{b.id}.end\",\"r\":2}}}]}. 'parallel' takes several step lists that run at the same time on different components or documents. After an error the steps before it stay done. 'doc' and 'component' apply to all steps.",
-        props: r#"{"doc":null,"component":null,"steps":{"type":"array","items":{"type":"object"},"description":"[{tool, args, as}]"},"parallel":{"type":"array","items":{"type":"array","items":{"type":"object"}},"description":"independent step lists"},"continue_on_error":{"type":"boolean","description":"default: stop at the first error"}}"#,
+        props: r#"{"doc":null,"component":null,"steps":{"type":"array","items":{"type":"object"},"description":"[{tool, args, as}]"},"parallel":{"type":"array","items":{"type":"array","items":{"type":"object"}},"description":"independent step lists"},"continue_on_error":{"type":"boolean","description":"default: stop at the first error"},"report":{"type":"string","enum":["brief","full"],"description":"full: every step with all faces and bodies; default: only the last one"}}"#,
         required: &[], read: false, run: batch,
     },
     Tool {

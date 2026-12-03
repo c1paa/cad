@@ -365,7 +365,7 @@ pub async fn start(port: u16) -> Result<Running, String> {
     let r = axum::Router::new()
         .route("/api/ping", get(|| async { "tenon" }))
         .route("/api/state", get(state))
-        .route("/api/tools", get(|| async { jres(Value::Array(mcp::tool_list())) }))
+        .route("/api/tools", get(|| async { jres(Value::Array(mcp::all_tools())) }))
         .route("/api/tool/{name}", post(tool))
         .route("/api/doc/{id}", get(doc))
         .route("/api/mesh/{uid}", get(mesh))

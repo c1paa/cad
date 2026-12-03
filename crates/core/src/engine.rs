@@ -30,6 +30,10 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// Parameters as a component sees them.
+    pub fn scope_of(&self, _comp: &str) -> &Scope {
+        &self.scope
+    }
     pub fn result(&self, comp: &str) -> R<&Arc<CompResult>> {
         self.results.get(comp).ok_or_else(|| "the component is not computed yet".into())
     }

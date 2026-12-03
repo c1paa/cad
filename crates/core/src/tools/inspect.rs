@@ -113,6 +113,14 @@ fn direction(st: &State, e: &Option<(usize, Kind, usize)>) -> Option<(DVec3, boo
     }
 }
 
+fn describe(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let id = comp_id(&s.view, a)?;
+    let t = if a["section"].is_null() { crate::describe::component(&s, &id, a["full"] == true)? } else { let q = &a["section"]; let p = if q["plane"].is_null() { q } else { &q["plane"] }; crate::describe::section(&s, &id, &crate::feature::resolve(&s.scope, p), s.scope.num(&q["offset"]).unwrap_or(0.0))? };
+    Ok(json!({ "text": t }).into())
+}
+
 fn measure(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
@@ -367,7 +375,7 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
         x => return Err(format!("unknown labels '{x}' (faces, edges, bodies)")),
     };
     let n = views.len();
-    let (dw, dh) = if n == 1 { (900, 680) } else { (600, 450) };
+    let (dw, dh) = if n == 1 { (640, 480) } else { (420, 320) };
     let w = a["width"].as_u64().unwrap_or(dw).clamp(160, 2000) as usize;
     let h = a["height"].as_u64().unwrap_or(w as u64 * dh / dw).clamp(120, 2000) as usize;
     let mut focus = None;
@@ -479,6 +487,12 @@ fn compare(c: &Cx, a: &Value) -> R<Reply> {
 
 pub static TOOLS: &[Tool] = &[
     Tool {
+        name: "describe", group: "inspect",
+        doc: "The model in words, for a fraction of what a picture costs: size, history, flat faces, holes, rounds, symmetry and thinnest wall of a part with references to use in features; parts, positions and joints of an assembly. With 'section', the outlines in a plane. Prefer this to render, and render when you need to judge looks.",
+        props: r#"{"doc":null,"component":null,"full":{"type":"boolean","description":"also small faces"},"section":{"description":"plane, or {plane, offset}: coordinates of the outlines in this plane"}}"#,
+        required: &[], read: true, run: describe,
+    },
+    Tool {
         name: "find_geometry", group: "inspect",
         doc: "Finds faces, edges or vertices and returns their references with positions. Queries: {\"faces\":{...}}, {\"edges\":{...}}, {\"vertices\":{}}.\nFace filters: type (plane, cylinder...), normal (\"Z\", \"-X\"), parallel, radius, area, hole, feature, max/min (\"Z\" picks the topmost), nearest [x,y,z] with count, inside [[min],[max]], body, not.\nEdge filters: type (line, circle, arc), parallel, perpendicular, convex, concave, length, radius, of (face), between [face, face], plus the common ones.\nThe same objects can be given directly to features instead of references, then they are evaluated again on each rebuild: {\"edges\":{\"parallel\":\"Z\",\"convex\":true}}.",
         props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance id or path: coordinates come out in the assembly"},"query":{"type":"object","description":"see above; default: all faces","additionalProperties":true},"limit":{"type":"integer","description":"default 40"}}"#, required: &[], read: true, run: find_geometry,
@@ -492,7 +506,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "render", group: "inspect",
         doc: "Draws pictures of a component, so that you see what you built. Up to six views in one image. Labels put numbers on faces, edges or bodies and return their references: the easiest way to find out what to fillet. Section cuts the model open.",
-        props: r#"{"doc":null,"component":null,"views":{"description":"list of iso, iso2, iso3, iso4, below, front, back, left, right, top, bottom, or [x,y,z] towards the viewer; default iso"},"labels":{"type":"string","enum":["none","faces","edges","bodies"],"description":"numbers with a legend"},"highlight":{"description":"references or selectors to paint orange"},"section":{"description":"plane, or {plane, offset, flip}: removes what lies in front of it"},"focus":{"description":"reference or [x,y,z] to zoom in on"},"zoom":{"type":"number","description":"default 1"},"explode":{"type":"number","description":"0.5 to 2 pulls the parts of an assembly apart"},"only":{"type":"array","items":{"type":"string"},"description":"show only these bodies or parts"},"width":{"type":"integer","description":"pixels per view"},"height":{"type":"integer","description":"pixels per view"},"path":{"type":"string","description":"also save the PNG here"}}"#,
+        props: r#"{"doc":null,"component":null,"views":{"description":"list of iso, iso2, iso3, iso4, below, front, back, left, right, top, bottom, or [x,y,z] towards the viewer; default iso"},"labels":{"type":"string","enum":["none","faces","edges","bodies"],"description":"numbers with a legend"},"highlight":{"description":"references or selectors to paint orange"},"section":{"description":"plane, or {plane, offset, flip}: removes what lies in front of it"},"focus":{"description":"reference or [x,y,z] to zoom in on"},"zoom":{"type":"number","description":"default 1"},"explode":{"type":"number","description":"0.5 to 2 pulls the parts of an assembly apart"},"only":{"type":"array","items":{"type":"string"},"description":"show only these bodies or parts"},"width":{"type":"integer","description":"pixels per view, default 640, with several views 420; a picture costs about width x height / 750 tokens"},"height":{"type":"integer","description":"pixels per view"},"path":{"type":"string","description":"also save the PNG here"}}"#,
         required: &[], read: true, run: render_tool,
     },
     Tool { name: "drawing", group: "inspect", doc: "Makes a drawing sheet with three views, an isometric view, overall dimensions and hole notes; returns SVG text or writes svg, pdf or dxf.", props: r#"{"doc":null,"component":null,"path":{"type":"string","description":"output file .svg, .pdf or .dxf"},"size":{"type":"string","description":"A4..A1, default automatic"},"projection":{"type":"string","enum":["first","third"],"description":"default first"},"note":{"type":"string","description":"text on the sheet"}}"#, required: &[], read: true, run: drawing },

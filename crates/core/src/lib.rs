@@ -1,5 +1,6 @@
 //! Tenon core: documents, features, assemblies, exchange and the tools that agents and the interface share.
 pub mod asm;
+pub mod describe;
 pub mod eval;
 pub mod feature;
 pub mod geo;
@@ -9,6 +10,7 @@ pub mod sketch;
 pub mod solver;
 pub mod spec;
 pub mod text;
+pub mod tri;
 pub mod engine;
 pub mod render;
 pub mod replay;
