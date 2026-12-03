@@ -14,7 +14,7 @@ fn examples_work() {
     let e = Engine::new(dir.join("home"));
     let s = Session::new("reader");
     let ok = |n: &str, a: Value| call(&e, &s, n, &a).map(|r| r.value).unwrap_or_else(|m| panic!("{n} {a}: {m}"));
-    for t in ["start", "references", "sketches", "assemblies", "teamwork", "plugins", "import", "api"] {
+    for t in ["start", "references", "sketches", "assemblies", "teamwork", "strength", "plugins", "import", "api"] {
         assert!(ok("guide", json!({"topic": t}))["text"].as_str().unwrap().len() > 500);
     }
     // start

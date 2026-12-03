@@ -45,3 +45,11 @@ Parameter types: `length`, `angle`, `number`, `int` (all take expressions; `min`
 
 Scripts run in a sandbox without files and network, for at most a minute. The standard library in `libs/` is written in
 the same way: `plugin_list {"name": "spur_gear", "source": true}` shows a complete example.
+
+## Catalogues
+
+`catalog {"query": "standoff"}` searches the Tenon catalogue (the `catalog/` folder of the repository), the servers where
+you are signed in and any catalogue you add with `catalog {"action": "sources", "add": "https://... or /a/folder"}`.
+`catalog {"action": "install", "name": "hex_standoff"}` checks the file against the checksum in the index, builds its
+example and puts it into your library. `catalog {"action": "publish", "name": "my_part"}` sends a file of your library to
+the catalogue of a Tenon server; only its author can replace it later.
