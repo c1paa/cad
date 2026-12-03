@@ -16,9 +16,13 @@
 | Folder | Contents |
 |---|---|
 | `crates/kernel` | C++ shim over OpenCASCADE and its safe Rust side: shapes, booleans, fillets, names of faces, meshes, file formats |
-| `crates/core` | Document, constraint solver, features, assemblies, import, drawings, pictures, plugins, all tools |
-| `crates/app` | Server, MCP, synchronisation, command line, native window |
-| `ui` | The interface, compiled into the binary |
+| `crates/doc` | The document: a store of objects that merges like a CRDT, versions, expressions |
+| `crates/fem` | Strength analysis on a regular grid of quadratic cells cut by the shape, and triangle trees for distances and collisions |
+| `crates/core` | Constraint solver, features, assemblies, couplings, motion, linked documents, import, drawings, pictures, plugins, all tools |
+| `crates/relay` | The server: rooms, accounts, roles and links, the web view, the catalogue |
+| `crates/app` | Local server, MCP, synchronisation, command line, native window |
+| `ui` | The interface and the web view, compiled into the binary |
+| `catalog` | Custom features to install from inside Tenon |
 | `libs` | Standard library of parts, in JavaScript |
 | `addons/fusion` | Add-in that writes a Fusion timeline as JSON |
 
@@ -75,10 +79,12 @@ scripts/package-mac.sh                    dist/Tenon.app and the disk image
 
 ## What comes next
 
+Done since 0.1: strength analysis, rights by link and accounts on the server, a web view without Tenon, versions and branches as a
+graph with three-way merges, parts in documents of their own, configurations, shared variables, gear, belt, rack and screw couplings,
+motion studies with collision checks, a catalogue of custom features, build workflows for three systems.
+
 1. Try the Fusion add-in and the Onshape import on real projects and fix what they show.
-2. A signed download, and automatic builds for Linux and Windows: the engine and the relay have no Mac-only parts.
-3. Accounts and rights on the relay, so that a link can be read-only.
-4. Configurations (one part in several sizes) and linked documents.
-5. Gear and belt couplings between joints, contact, animation.
-6. Surfaces and sheet metal.
-7. A public catalogue of plugins.
+2. Run the release workflow once on GitHub and fix what the Linux and Windows builds show; sign with a Developer ID.
+3. Surfaces and sheet metal.
+4. Contact between parts in strength analysis; forces in motion studies.
+5. Live presence in the web view (who looks where), comments there.

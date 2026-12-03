@@ -7,20 +7,23 @@ A light, open CAD for the Mac that people and AI agents use together. [По-ру
   <img alt="Tenon: a planetary gearbox on a stepper motor, lid and carrier hidden" src="docs/img/window-light.jpg">
 </picture>
 
-- **Parametric solids.** Sketches with constraints and dimensions, a history of features, parameters and expressions, parts, assemblies with joints, drawings, parts lists.
-- **Made for agents.** 42 tools over MCP, HTTP and the command line. An agent sees pictures of what it built, refers to faces by names that survive changes, and gets errors that say what to do instead.
+- **Parametric solids.** Sketches with constraints and dimensions, a history of features, parameters and expressions, configurations, parts, assemblies with joints, gears and belts between joints, motion studies with collision checks, drawings, parts lists.
+- **Strength.** Supports and loads on faces, stresses in colour and a safety factor, checked against textbook cases to within a few per cent.
+- **Made for agents.** 51 tools over MCP, HTTP and the command line. An agent reads the model in words (`describe`) or looks at pictures when looks matter, refers to faces by names that survive changes, and gets errors that say what to do instead. Answers are short text, so a session costs few tokens.
 - **Many at once.** Several agents and you work in one document, each on their own part, each with their own undo. Everybody sees every change immediately.
-- **Live collaboration without an account.** Share a document in the local network, or through a small relay that you run yourself. Offline work is merged later.
+- **Live collaboration.** Share a document in the local network without any account, or through a small server that you run yourself, with accounts and links that can only view, comment or edit. A `look` link shows the model in any web browser, without Tenon. Offline work is merged later.
+- **Versions and branches.** Branch from any version, merge back three ways with conflicts listed, history drawn as a graph. A part can be taken out of an assembly into a document of its own and linked back.
 - **Import with history.** FreeCAD files, Fusion timelines and Onshape feature lists arrive as editable features. Plain STEP can be turned back into features.
-- **Open to extend.** A custom part or feature is one JavaScript file. The library (gears, screws, bearings, profiles, motors, enclosures) is written the same way.
-- **Small.** One application of 38 MB that runs on your computer and starts in about a second. Documents are readable JSON files that work in git.
+- **Open to extend.** A custom part or feature is one JavaScript file. The library (gears, screws, bearings, profiles, motors, enclosures) is written the same way, and catalogues share them: [catalog/](catalog), a folder, or your own server.
+- **Small.** One application of 43 MB that runs on your computer and starts in about a second. Documents are readable JSON files that work in git.
 
-It is version 0.1: see [what is not there yet](#what-is-not-there-yet).
+See [what is not there yet](#what-is-not-there-yet).
 
 ## Install
 
-There is no ready download yet, so build it once on a Mac with Apple silicon. You need the Xcode command line tools, [Rust](https://rustup.rs),
-[Node.js](https://nodejs.org) 20 or newer and CMake.
+Builds for macOS, Linux and Windows come from GitHub Actions (`.github/workflows/release.yml`) as soon as a version is tagged.
+Until then, build it yourself. On a Mac you need the Xcode command line tools, [Rust](https://rustup.rs), [Node.js](https://nodejs.org)
+20 or newer and CMake:
 
 ```
 git clone https://github.com/c1paa/cad.git && cd cad
@@ -28,7 +31,9 @@ scripts/package-mac.sh
 ```
 
 The first run compiles the geometry kernel, which takes 30 to 60 minutes; after that a build takes a few minutes. The results are
-`dist/Tenon.app`, to be moved to Applications, and a disk image to give to others.
+`dist/Tenon.app`, to be moved to Applications, and a disk image to give to others. If the build stops, the end of `dist/build.log`
+says why. On Linux run `scripts/package-linux.sh` (needs `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev`), on Windows
+`scripts/package-windows.ps1` (needs Visual Studio 2022 with C++).
 
 The application is also the command line tool. To call it `tenon` in a terminal:
 
@@ -38,8 +43,10 @@ echo 'alias tenon=/Applications/Tenon.app/Contents/MacOS/tenon' >> ~/.zshrc
 
 ### Opening it the first time
 
-The application is not signed with a paid Apple certificate. On the computer that built it, it simply opens. On another one macOS
-refuses at first: open System Settings, Privacy & Security, scroll down and press Open Anyway next to Tenon.
+A build signed with an Apple Developer ID and notarized opens everywhere: set `CODESIGN_IDENTITY` and `NOTARY_KEY`,
+`NOTARY_KEY_ID`, `NOTARY_ISSUER` for `scripts/package-mac.sh`, or the secrets of the release workflow. Without them, the
+application opens on the computer that built it; on another one macOS refuses at first: open System Settings, Privacy & Security,
+scroll down and press Open Anyway next to Tenon.
 
 ## Connect an agent
 
@@ -87,27 +94,35 @@ Export: STEP, IGES, STL, 3MF, OBJ, GLB, BREP, DXF, SVG and PDF drawings.
 
 ## Work together
 
-Press **Share**. Others join with the link. Over the internet, run the relay on any server and use its address:
+Press **Share**.
+
+- **In the same network** nobody needs an account. Share from this computer and send the link, `http://192.168.1.20:7718/v/…#key`.
+  People nearby also see the document under Share and can ask to join; you let them in with a role.
+- **Roles.** Each link has one: look (the model in a web browser, nothing to install), view, comment, edit, owner. Links can
+  expire after some days and be withdrawn at once.
+- **Over the internet** run a server on any machine, sign in from the Share window and put documents there. The server keeps them
+  when everybody has left, has accounts by invitation, and shows look links to anybody with a browser:
 
 ```
-tenon sync-server 0.0.0.0:7719 /var/lib/tenon
+tenon server --listen 0.0.0.0:7719 --data /var/lib/tenon
 ```
 
 ## Documentation
 
 The guides are written for agents and people alike, are part of the program (tool `guide`), and their examples are tested.
 
-- [Start](docs/guide/start.md), [references](docs/guide/references.md), [sketches](docs/guide/sketches.md), [assemblies](docs/guide/assemblies.md)
-- [Several agents and people](docs/guide/teamwork.md), [custom features](docs/guide/plugins.md), [import](docs/guide/import.md), [interfaces and file format](docs/guide/api.md)
+- [Start](docs/guide/start.md), [references](docs/guide/references.md), [sketches](docs/guide/sketches.md), [assemblies, gears, motion, linked parts, configurations](docs/guide/assemblies.md), [strength](docs/guide/strength.md)
+- [Several agents and people, sharing, versions and branches](docs/guide/teamwork.md), [custom features](docs/guide/plugins.md), [import](docs/guide/import.md), [interfaces and file format](docs/guide/api.md)
 - [How it is built, and what comes next](docs/architecture.md)
 
 ## What is not there yet
 
-- Surface modelling, sheet metal, simulation and CAM.
+- Surface modelling, sheet metal and CAM. Strength analysis is linear and static: no contact, buckling or vibration.
+- Motion studies find collisions between parts but do not compute forces.
 - The Fusion add-in and the Onshape import are written to the published interfaces and tested on files made for that purpose. They
   have not been tried inside Fusion or with a real Onshape account yet. FreeCAD import was tested on real files.
-- Sharing has no user accounts and no rights: whoever has the link can edit.
-- Only macOS on Apple silicon is built and tested. The code avoids Mac-only parts where it can.
+- Only macOS on Apple silicon is built and tested by hand. The Linux and Windows builds and the notarized Mac build are set up in
+  GitHub Actions but have not run yet.
 
 ## License
 

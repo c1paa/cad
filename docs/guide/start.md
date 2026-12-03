@@ -27,7 +27,9 @@ the front: x right, z up, normal towards -Y), `YZ` (seen from the right).
 ]}
 ```
 
-4. Look at the picture. `render` with `"labels": "faces"` writes numbers on faces and returns their references.
+4. Check the result. `describe` gives the model in words for a fraction of what a picture costs: size, flat faces,
+   holes, rounds, thinnest wall, with references. `render` when looks matter; with `"labels": "faces"` it writes numbers
+   on faces and returns their references.
 5. `check`, then `export_file`.
 
 ## Things worth knowing
@@ -44,3 +46,6 @@ the front: x right, z up, normal towards -Y), `YZ` (seen from the right).
 - `undo` takes back only what you did.
 - Standard parts: `component_add {"plugin": "screw", "args": {"size": "M5", "length": 20}}`. See `plugin_list`.
 - For repeated or computed work use `script`: JavaScript that calls the same tools.
+- More custom features: `catalog {"query": "clip"}`, then `catalog {"action": "install", "name": ...}`.
+- Guide topics: `assemblies` (joints, gears, motion, linked parts, configurations), `strength`, `teamwork` (sharing,
+  versions, branches), `plugins`, `import`, `api`.

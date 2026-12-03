@@ -41,3 +41,42 @@ A screw in a hole:
 
 `find_geometry` and `measure` with `"instance": "i3"` give coordinates in the assembly. `check` reports parts that overlap (a screw in a hole for its thread is listed under `threads`),
 `bom` lists parts with masses, `render {"explode": 1}` pulls them apart.
+
+## Couplings: gears, belts, racks, screws
+
+A coupling makes one joint follow another. Give the joints by name:
+
+```json
+{"type": "gear", "a": "Motor shaft", "b": "Wheel shaft", "teeth": [12, 48]}
+{"type": "belt", "a": "Pulley 1", "b": "Pulley 2", "d": [20, 60]}
+{"type": "rack", "a": "Pinion", "b": "Rack guide", "d": 30}
+{"type": "screw", "a": "Spindle", "b": "Nut slide", "lead": 2}
+```
+
+Gears turn the other way, belts the same way; `reverse` changes that, `ratio` sets it directly. A rack moves its slider
+by the pitch circumference per turn, a screw by its `lead`. Nothing jumps when a coupling is made: the follower keeps
+where it is. Couplings work inside closed loops and in chains (motor, gear, belt, rack). Move the driving joint; moving
+the follower is refused.
+
+## Motion studies
+
+`motion {"joint": "Crank"}` turns the joint once round in 24 steps (a slider needs `to`), lets couplings and closed
+loops follow and answers in a few lines: how far each part travels, which parts run into each other and at which
+values, and which joints come apart. Nothing in the model changes. `from`, `to`, `steps` set the range; `param` drives a
+parameter instead (joints follow, shapes are not rebuilt). `"action": "save", "name": "Lift"` keeps the study: the app and
+the web view can then play it, and `motion {"name": "Lift"}` runs it again after changes.
+
+## Parts in documents of their own
+
+`component_link {"action": "extract", "component": "Arm"}` moves a component into a document of its own next to the
+assembly and links it back. Open it, work on it alone, with its own versions and branches: the assembly follows every
+change. `component_link {"action": "embed", "component": "Arm"}` brings the features back into the assembly for small
+changes in place. `component_link {"file": "bolt.tenon"}` inserts a part of another document as a link.
+
+## Configurations and shared variables
+
+`configure {"action": "save", "name": "Long", "params": {"length": 120}, "suppress": ["Slot"]}` keeps a named set of
+parameter values and switched-off features, so one document describes a family of parts. `configure {"action": "use",
+"name": "Long"}` makes it active. A linked part chooses its own: `component_link {"action": "config", "component": "Arm",
+"config": "Long"}`. `variables {"file": "sizes.tenon"}` uses the parameters of another document: change them there and
+every document that uses them follows.
