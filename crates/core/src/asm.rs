@@ -92,7 +92,12 @@ impl J<'_> {
 
 fn side(view: &View, results: &Results, asm: &Component, v: &Value) -> Result<(Option<String>, Frame), String> {
     let on = v["on"].as_str().unwrap_or("");
-    let r = if v["ref"].is_null() { json!("origin") } else { v["ref"].clone() };
+    let mut r = if v["ref"].is_null() { json!("origin") } else { v["ref"].clone() };
+    // a point may contain expressions: [0, 0, "height"]
+    if r.as_array().is_some_and(|a| a.len() == 3 && a.iter().any(|x| x.is_number())) {
+        let p = crate::feature::nums3(&view.scope(), &r)?;
+        r = json!([p.x, p.y, p.z]);
+    }
     if on.is_empty() {
         let res = results.get(&asm.id).ok_or("the assembly is not computed yet")?;
         return Ok((None, res.state.frame_of(&r)?));

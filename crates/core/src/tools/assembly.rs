@@ -16,13 +16,15 @@ pub fn new_instance(s: &crate::doc::Store, v: &View, parent: &str, comp: &str, n
     let id = s.new_id("i", taken);
     taken.push(id.clone());
     let cp = &v.comps[parent];
-    let names: Vec<&str> = cp.instances.iter().map(|i| i.name.as_str()).collect();
+    let names: Vec<&str> = cp.instances.iter().map(|i| i.name.as_str()).chain(taken.iter().map(|t| t.as_str())).collect();
+    let name = free_name(name, &names);
+    taken.push(name.clone());
     let pos = between(cp.instances.last().map_or("", |i| &i.pos), None);
     vec![
         set(&id, "kind", json!("instance")),
         set(&id, "parent", json!(parent)),
         set(&id, "component", json!(comp)),
-        set(&id, "name", json!(free_name(name, &names))),
+        set(&id, "name", json!(name)),
         set(&id, "at", json!(at)),
         set(&id, "rot", json!(rot)),
         set(&id, "pos", json!(pos)),
@@ -213,9 +215,8 @@ fn instance_add(c: &Cx, a: &Value) -> R<Reply> {
                 None => vec![(at, rot)],
             };
             let mut pos = v.comps[&parent].instances.last().map_or(String::new(), |i| i.pos.clone());
-            for (k, (at, rot)) in places.into_iter().enumerate() {
-                let name = a["name"].as_str().unwrap_or(&comp.name);
-                let mut i = new_instance(s, v, &parent, &comp.id, &if k > 0 { format!("{name} {}", k + 1) } else { name.to_string() }, at, rot, &mut taken);
+            for (at, rot) in places {
+                let mut i = new_instance(s, v, &parent, &comp.id, a["name"].as_str().unwrap_or(&comp.name), at, rot, &mut taken);
                 pos = between(&pos, None);
                 i.last_mut().unwrap().2 = json!(pos);
                 if a["fixed"].as_bool() == Some(true) {

@@ -399,6 +399,10 @@ const SCREWS: [(&str, [f64; 8]); 11] = [
     ("M16", [16., 17., 17.5, 18.5, 14., 26., 16.6, 33.6]),
     ("M20", [20., 21., 22., 24., 17.5, 33., 20.6, 40.32]),
 ];
+/// The thread that a ring between these two diameters belongs to.
+pub fn thread_between(inner: f64, outer: f64) -> Option<&'static str> {
+    SCREWS.iter().find(|s| (s.1[0] - outer).abs() < 0.02 * outer && (0.76..0.9).contains(&(inner / outer))).map(|s| s.0)
+}
 pub fn screw(n: &str) -> Option<[f64; 8]> {
     let n = n.trim().to_ascii_uppercase();
     let n = n.split(['X', '-', ' ']).next().unwrap_or("").to_string();
@@ -1071,7 +1075,12 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
         }
         "custom" => {
             let out = crate::plugin::build(&p.str("plugin"), &p.raw("args"), st, cx)?;
-            let tools: Vec<Shape> = out.shapes.iter().map(|s| s.with_prefix(id)).collect();
+            let mut tools: Vec<Shape> = out.shapes.iter().map(|s| s.with_prefix(id)).collect();
+            if ["plane", "at", "angle"].iter().any(|k| p.has(k)) {
+                let fr = st.plane(&p.raw("plane"))?;
+                let x = Xf::from_frame(&Frame { o: fr.at3(p.vec("at")?), ..fr }).mul(&Xf::rotate(DVec3::ZERO, DVec3::Z, p.num("angle")?));
+                tools = tools.iter().map(|s| s.transform(&x)).collect::<Result<_, _>>()?;
+            }
             warn.extend(out.warnings);
             let op = if p.has("op") { p.op(st) } else { out.op.unwrap_or(None) };
             if tools.is_empty() {

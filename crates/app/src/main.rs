@@ -20,6 +20,7 @@ const HELP: &str = "Tenon CAD
   tenon setup                   show how to connect Claude and other agents
   tenon serve [--port N]        run without a window (http://127.0.0.1:7717)
   tenon call TOOL [JSON]        call a tool; pictures are written next to --out FILE
+  tenon run FILE.js             run a script that calls tools, see examples/
   tenon tools [TOOL]            list tools, or describe one
   tenon convert IN OUT          import a file and export it in another format
   tenon onshape URL OUT.json    save an Onshape part studio with its features (needs your API keys)
@@ -43,6 +44,7 @@ fn main() {
         }
         Some("serve") => serve(opt("--port").and_then(|p| p.parse().ok()).unwrap_or(7717), a.iter().any(|x| x == "--background")),
         Some("call") => call(&a),
+        Some("run") => run_script(&a),
         Some("tools") => list(a.get(1)),
         Some("convert") => convert(&a),
         Some("onshape") => fetch_onshape(&a),
@@ -125,6 +127,15 @@ fn call(a: &[String]) -> Result<(), String> {
         std::fs::write(&f, base64::engine::general_purpose::STANDARD.decode(p.as_str().unwrap_or("")).map_err(|e| e.to_string())?).map_err(|e| format!("{f}: {e}"))?;
         eprintln!("picture: {f}");
     }
+    Ok(())
+}
+
+/// A script file, the same language as the tool `script`.
+fn run_script(a: &[String]) -> Result<(), String> {
+    let f = a.get(1).ok_or("run FILE.js")?;
+    let code = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+    let r = client::tool("script", &json!({"code": code, "timeout_s": 600}))?;
+    println!("{}", serde_json::to_string_pretty(&r["value"]).unwrap_or_default());
     Ok(())
 }
 

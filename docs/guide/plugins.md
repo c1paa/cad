@@ -27,6 +27,7 @@ feature({
 
 Save it with `plugin_save {"source": "..."}`, or put the file into the plugin folder (`plugin_list` shows where). Use it as
 `component_add {"plugin": "spacer", "args": {...}}` or `feature_add {"type": "custom", "params": {"plugin": "spacer", "args": {...}}}`.
+A custom feature takes `plane`, `at` and `angle` to stand somewhere else, and `op` to be joined to the model or cut from it.
 
 ## `c`: building
 
