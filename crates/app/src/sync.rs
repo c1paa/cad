@@ -330,7 +330,7 @@ impl Hub {
                 }
             } else if Access::load(&h.access_file(&d)).on {
                 if let Err(e) = h.host(&dc) {
-                    eprintln!("sharing: {e}");
+                    tenon_core::log::error(&format!("sharing: {e}"));
                 }
             }
         });
@@ -554,7 +554,7 @@ impl Hub {
                 Ok(())
             })();
             if let Err(e) = r {
-                eprintln!("picture for the web: {e}");
+                tenon_core::log::warn(&format!("picture for the web: {e}"));
             }
         }
     }

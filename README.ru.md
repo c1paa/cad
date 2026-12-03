@@ -30,7 +30,7 @@ git clone https://github.com/c1paa/cad.git && cd cad
 scripts/package-mac.sh
 ```
 
-В первый раз собирается геометрическое ядро, это 30–60 минут. Потом сборка занимает несколько минут. Получатся `dist/Tenon.app`, его нужно
+Версию Rust задаёт `rust-toolchain.toml`, rustup поставит её сам (на Rust 1.99 сборке не хватает памяти). В первый раз собирается геометрическое ядро, это 30–60 минут. Потом сборка занимает несколько минут. Получатся `dist/Tenon.app`, его нужно
 перенести в «Программы», и образ диска, который можно передать другим. Если сборка остановилась, причина в конце `dist/build.log`.
 На Linux: `scripts/package-linux.sh` (нужны `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev`), на Windows: `scripts/package-windows.ps1`
 (нужна Visual Studio 2022 с C++).
@@ -45,6 +45,10 @@ echo 'alias tenon=/Applications/Tenon.app/Contents/MacOS/tenon' >> ~/.zshrc
 `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` для `scripts/package-mac.sh` или секреты в workflow. Без них приложение просто откроется
 на компьютере, где его собрали, а на другом macOS сначала откажет: откройте Системные настройки → Конфиденциальность и безопасность,
 прокрутите вниз и нажмите «Всё равно открыть» рядом с Tenon.
+
+**Если что-то пошло не так.** Tenon записывает свои действия, ошибки и падения в `~/Library/Logs/Tenon/tenon.log` (на Linux и
+Windows в папку `logs/` рядом с данными). Меню Help → Show Logs открывает папку, `tenon logs` печатает конец файла. После падения
+окно скажет об этом при следующем запуске. Пришлите файл и опишите, что вы делали.
 
 ## Подключить агента
 

@@ -1,6 +1,6 @@
 import { batch, computed, signal } from "@preact/signals";
 import * as api from "./api";
-import { t } from "./i18n";
+import { lang, t } from "./i18n";
 
 export type V3 = [number, number, number];
 export interface Frame { o: V3; x: V3; y: V3; z: V3 }
@@ -110,6 +110,7 @@ export function refresh(): Promise<void> {
 export async function loadState() {
   const s = await api.get("/api/state");
   api.setMe(s.me);
+  if (s.crashed && !app.value) toast(lang.value === "ru" ? "В прошлый раз Tenon закрылся с ошибкой. Журнал: меню Help → Show Logs" : "Tenon did not close normally last time. The log: Help → Show Logs", "error");
   app.value = s;
   docs.value = s.docs;
   const last = localStorage.getItem("doc");

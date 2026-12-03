@@ -23,3 +23,6 @@ font8x8 = "0.3"
 ttf-parser = "0.25"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

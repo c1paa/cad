@@ -80,6 +80,19 @@ pub fn schema(t: &Tool) -> Value {
 
 /// Runs a tool by name.
 pub fn call(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Reply> {
+    let t0 = std::time::Instant::now();
+    let r = checked(e, s, name, args);
+    let who = if s.agent.is_empty() { "you" } else { s.agent.as_str() };
+    let ms = t0.elapsed().as_millis();
+    match &r {
+        Err(x) if x.starts_with("internal error") => crate::log::error(&format!("tool {name} by {who}, {ms} ms: {x}\n  arguments: {}", cut(&args.to_string(), 2000))),
+        Err(x) => crate::log::info(&format!("tool {name} by {who}, {ms} ms, refused: {}", cut(x, 300))),
+        Ok(_) => crate::log::info(&format!("tool {name} by {who}, {ms} ms")),
+    }
+    r
+}
+
+fn checked(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Reply> {
     let t = all().into_iter().find(|t| t.name == name).ok_or_else(|| {
         let near: Vec<&str> = all().iter().map(|t| t.name).filter(|n| n.contains(name) || name.split('_').any(|w| w.len() > 3 && n.contains(w))).collect();
         format!("unknown tool '{name}'{}", if near.is_empty() { String::new() } else { format!(". Did you mean {}?", near.join(", ")) })
@@ -106,6 +119,13 @@ pub fn call(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Re
         let m = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
         Err(format!("internal error in '{name}': {m}"))
     })
+}
+
+fn cut(s: &str, n: usize) -> String {
+    match s.char_indices().nth(n) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
 }
 
 impl Cx<'_> {

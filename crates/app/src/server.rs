@@ -144,7 +144,16 @@ async fn mcp_post(State(a): S, h: HeaderMap, body: Bytes) -> Response {
 async fn state(State(a): S) -> Response {
     let docs: Vec<Value> = a.e.docs.read().values().map(|d| json!({"id": d.id, "name": d.snap().view.name, "file": *d.path.lock(), "branch": d.store.lock().get(tenon_core::doc::META, "branch")})).collect();
     let s = settings::load();
-    jres(json!({"version": env!("CARGO_PKG_VERSION"), "docs": docs, "me": settings::user_name(), "settings": s, "agents": a.e.agents.lock().keys().collect::<Vec<_>>(), "feature_types": tenon_core::spec::SPECS.iter().map(tenon_core::spec::describe).collect::<Vec<_>>(), "home": std::env::var("HOME").unwrap_or_default(), "exe": std::env::current_exe().ok(), "gui": cfg!(feature = "gui")}))
+    jres(json!({"version": env!("CARGO_PKG_VERSION"), "docs": docs, "me": settings::user_name(), "settings": s, "agents": a.e.agents.lock().keys().collect::<Vec<_>>(), "feature_types": tenon_core::spec::SPECS.iter().map(tenon_core::spec::describe).collect::<Vec<_>>(), "home": std::env::var("HOME").unwrap_or_default(), "exe": std::env::current_exe().ok(), "gui": cfg!(feature = "gui"), "log": tenon_core::log::path(), "crashed": tenon_core::log::crashed()}))
+}
+
+/// Errors of the interface itself (the web page), so that they land in the same log.
+async fn ui_log(body: Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let m = v["message"].as_str().unwrap_or("");
+    let st = v["stack"].as_str().map(|s| format!("\n{}", s.chars().take(3000).collect::<String>())).unwrap_or_default();
+    tenon_core::log::write(if v["level"] == "warn" { "WARN" } else { "ERROR" }, &format!("interface: {}{st}", m.chars().take(1000).collect::<String>()));
+    StatusCode::OK.into_response()
 }
 
 async fn doc(State(a): S, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -373,7 +382,7 @@ pub async fn start(port: u16) -> Result<Running, String> {
             let draft = p.starts_with(e2.dir.join("drafts"));
             let r = if draft { tenon_core::engine::read_store(&p, &e2.actor).map(|s| drop(e2.insert_doc(s, None))) } else { e2.open(&p).map(|_| ()) };
             if let Err(x) = r {
-                eprintln!("{}: {x}", p.display());
+                tenon_core::log::error(&format!("reopening {}: {x}", p.display()));
             }
         }
     })
@@ -396,6 +405,8 @@ pub async fn start(port: u16) -> Result<Running, String> {
         .route("/api/settings", post(set_settings))
         .route("/api/sign_in", post(sign_in))
         .route("/api/knock", post(knock))
+        .route("/api/log", post(ui_log))
+        .route("/api/show_logs", post(|| async { tenon_core::log::reveal(); StatusCode::OK }))
         .route("/ws", get(events))
         .route("/mcp", post(mcp_post).get(|| async { StatusCode::METHOD_NOT_ALLOWED }).delete(|| async { StatusCode::OK }))
         .fallback(get(asset))
@@ -434,7 +445,7 @@ impl Running {
         let docs: Vec<_> = self.app.e.docs.read().values().cloned().collect();
         for d in docs {
             if let Err(e) = self.app.e.save(&d) {
-                eprintln!("{e}");
+                tenon_core::log::error(&format!("saving on exit: {e}"));
             }
         }
         let f = client::info_file();
