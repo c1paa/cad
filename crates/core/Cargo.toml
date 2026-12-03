@@ -1,0 +1,21 @@
+[package]
+name = "tenon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tenon-kernel = { path = "../kernel" }
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+base64 = "0.22"
+flate2 = "1"
+png = "0.17"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+rquickjs = { version = "0.9", features = ["classes", "properties"] }
+font8x8 = "0.3"
+ttf-parser = "0.25"

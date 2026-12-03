@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/kernel", "crates/core", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/c1paa/cad"
+
+[workspace.dependencies]
+glam = { version = "0.30", features = ["serde"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+parking_lot = "0.12"
+rayon = "1"
+
+# one profile for everyday work: optimised code, no debug info, incremental
+[profile.dev]
+opt-level = 1
+debug = 0
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+debug = 0
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = true
