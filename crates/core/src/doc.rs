@@ -327,15 +327,18 @@ pub fn between(a: &str, b: Option<&str>) -> String {
             Some(s) => at(s, i).unwrap_or(0),
             None => 36,
         };
-        if hi > lo + 1 {
-            // appending grows slowly: step by one instead of halving the space
-            let m = if b.is_none() && i == 0 { (lo + 1).min(35) } else { (lo + hi) / 2 };
-            if b.is_none() && i == 0 && lo + 1 >= 35 {
-                out.push('z');
-                i += 1;
-                continue;
+        if b.is_none() {
+            // appending steps by one, so keys stay short: 35 of them per character
+            if lo + 1 < 36 {
+                out.push(D[lo + 1] as char);
+                return out;
             }
-            out.push(D[m] as char);
+            out.push('z');
+            i += 1;
+            continue;
+        }
+        if hi > lo + 1 {
+            out.push(D[(lo + hi) / 2] as char);
             return out;
         }
         out.push(D[lo] as char);

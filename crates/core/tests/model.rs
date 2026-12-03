@@ -1,0 +1,270 @@
+//! End-to-end checks of modelling: document in, solid out, numbers compared with hand calculations.
+use serde_json::{json, Value};
+use std::f64::consts::PI;
+use std::sync::atomic::AtomicBool;
+use tenon_core::doc::{between, Store};
+use tenon_core::eval::{evaluate, Cache, CompResult};
+use tenon_core::sketch::Maker;
+
+struct T {
+    s: Store,
+    c: Cache,
+}
+
+impl T {
+    fn new(params: &[(&str, &str)]) -> T {
+        let mut s = Store::new("test", "qq");
+        s.tag = String::new();
+        for (i, (n, e)) in params.iter().enumerate() {
+            s.commit("p", "t", vec![(format!("v{i}"), "kind".into(), json!("param")), (format!("v{i}"), "name".into(), json!(n)), (format!("v{i}"), "expr".into(), json!(e))]);
+        }
+        T { s, c: Cache::default() }
+    }
+    fn add(&mut self, ty: &str, p: Value) -> String {
+        let mut p = p.as_object().unwrap().clone();
+        let id = self.s.new_id("f", &[]);
+        let v = self.s.view();
+        let pos = between(v.comps["root"].features.last().map_or("", |f| f.pos.as_str()), None);
+        let mut sets: Vec<(String, String, Value)> = vec![];
+        let mut set = |k: &str, v: Value| sets.push((id.clone(), k.into(), v));
+        set("kind", json!("feature"));
+        set("component", json!("root"));
+        set("type", json!(ty));
+        set("name", json!(format!("{ty} {id}")));
+        set("pos", json!(pos));
+        if ty == "sketch" {
+            let sc = v.scope();
+            let mut m = Maker::new(vec![], vec![], &sc, "");
+            for s in p.remove("shapes").unwrap().as_array().unwrap() {
+                m.add(s).unwrap();
+            }
+            for (k, v) in m.ents {
+                set(&format!("e.{k}"), v);
+            }
+            for (k, v) in m.cons {
+                set(&format!("c.{k}"), v);
+            }
+        }
+        tenon_core::spec::validate(ty, &p, false).unwrap();
+        for (k, v) in p {
+            set(&format!("p.{k}"), v);
+        }
+        self.s.commit("add", "t", sets);
+        id
+    }
+    fn set(&mut self, o: &str, k: &str, v: Value) {
+        self.s.commit("set", "t", vec![(o.into(), k.into(), v)]);
+    }
+    fn raw(&mut self) -> CompResult {
+        let v = self.s.view();
+        evaluate(&v.comps["root"], &v.scope(), &self.s.blobs, &v.plugins, &mut self.c, None, &AtomicBool::new(false))
+    }
+    fn ok(&mut self) -> CompResult {
+        let r = self.raw();
+        for s in &r.status {
+            assert!(s.state != "error", "{}: {:?}", s.id, s.messages);
+        }
+        for b in &r.state.bodies {
+            assert_eq!(b.shape.check(), None, "body {} is invalid", b.id);
+        }
+        r
+    }
+    fn vol(&mut self) -> f64 {
+        self.ok().state.bodies.iter().map(|b| b.shape.props().volume).sum()
+    }
+}
+
+fn near(a: f64, b: f64) {
+    assert!((a - b).abs() < 1e-4 * b.abs().max(1.0), "{a} is not {b}");
+}
+
+#[test]
+fn plate_with_hole_and_fillets() {
+    let mut t = T::new(&[("w", "60"), ("d", "10")]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "center": [0, 0], "w": "w", "h": 40}, {"type": "circle", "center": [0, 0], "d": "d"}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 5}));
+    near(t.vol(), (2400.0 - PI * 25.0) * 5.0);
+    t.add("fillet", json!({"edges": {"parallel": "Z", "convex": true}, "r": 4}));
+    let corner = (16.0 - PI * 4.0) * 4.0;
+    near(t.vol(), (2400.0 - PI * 25.0 - corner) * 5.0);
+    // a parameter change reaches everything
+    t.set("v0", "expr", json!("100"));
+    near(t.vol(), (4000.0 - PI * 25.0 - corner) * 5.0);
+}
+
+#[test]
+fn face_names_survive_dimension_changes() {
+    let mut t = T::new(&[("w", "40")]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "corner": [0, 0], "w": "w", "h": 30}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 10}));
+    let r = t.ok();
+    let names: Vec<String> = r.state.topo(0).faces.iter().map(|f| f.name.clone()).collect();
+    for n in ["f2.start", "f2.end", "f2.e1", "f2.e2", "f2.e3", "f2.e4"] {
+        assert!(names.contains(&n.to_string()), "{n} in {names:?}");
+    }
+    // the edge between the top and the right side
+    t.add("chamfer", json!({"edges": ["f2.e2|f2.end"], "d": 2}));
+    near(t.vol(), 40.0 * 30.0 * 10.0 - 2.0 * 30.0);
+    t.set("v0", "expr", json!("75"));
+    near(t.vol(), 75.0 * 30.0 * 10.0 - 2.0 * 30.0);
+    let r = t.ok();
+    let c = r.state.topo(0);
+    let cf = c.faces.iter().find(|f| f.name.starts_with("f3.")).unwrap();
+    assert!((cf.center.x - 74.0).abs() < 1e-6, "{cf:?}");
+}
+
+#[test]
+fn sketch_on_face_cut_and_boss() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 10]}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "circle", "center": [10, 5], "d": 8}]}));
+    t.add("extrude", json!({"profile": "f2", "distance": 4, "op": "cut"}));
+    near(t.vol(), 16000.0 - PI * 16.0 * 4.0);
+    // the hole is where the model coordinates say
+    let r = t.ok();
+    let topo = r.state.topo(0);
+    let h = topo.faces.iter().find(|f| f.kind == "cylinder").unwrap();
+    assert!((h.origin.unwrap().x - 10.0).abs() < 1e-9 && (h.origin.unwrap().y - 5.0).abs() < 1e-9 && h.inner);
+    t.add("extrude", json!({"profile": "f2", "extent": "through", "op": "cut"}));
+    near(t.vol(), 16000.0 - PI * 16.0 * 10.0);
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "rect", "center": [-10, 0], "w": 6, "h": 6}]}));
+    t.add("extrude", json!({"profile": "f5", "distance": 7}));
+    near(t.vol(), 16000.0 - PI * 160.0 + 36.0 * 7.0);
+    assert_eq!(t.ok().state.bodies.len(), 1);
+}
+
+#[test]
+fn revolve_sweep_loft_coil() {
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XZ", "shapes": [{"type": "rect", "corner": [10, 0], "w": 5, "h": 20}]}));
+    t.add("revolve", json!({"profile": "f1", "axis": "Z"}));
+    near(t.vol(), PI * (225.0 - 100.0) * 20.0);
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XZ", "shapes": [{"type": "line", "a": [0, 0], "b": [0, 50]}]}));
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "circle", "center": [0, 0], "d": 10}, {"type": "circle", "center": [0, 0], "d": 6}]}));
+    t.add("sweep", json!({"profile": "f2", "path": "f1"}));
+    near(t.vol(), PI * (25.0 - 9.0) * 50.0);
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "center": [0, 0], "w": 20, "h": 20}]}));
+    t.add("plane", json!({"base": "XY", "offset": 30}));
+    t.add("sketch", json!({"plane": "f2", "shapes": [{"type": "rect", "center": [0, 0], "w": 10, "h": 10}]}));
+    t.add("loft", json!({"sections": ["f1", "f3"], "ruled": true}));
+    near(t.vol(), 30.0 / 3.0 * (400.0 + 100.0 + 200.0));
+    let mut t = T::new(&[]);
+    t.add("coil", json!({"diameter": 20, "pitch": 4, "turns": 5, "size": 2}));
+    let len = 5.0 * ((PI * 20.0).powi(2) + 16.0f64).sqrt();
+    let v = t.vol();
+    assert!((v - PI * len).abs() < 0.01 * v, "{v} vs {}", PI * len);
+}
+
+#[test]
+fn holes_patterns_mirror() {
+    let mut t = T::new(&[("n", "6")]);
+    t.add("cylinder", json!({"d": 60, "h": 8}));
+    t.add("hole", json!({"on": "f1.top", "at": [[22, 0]], "d": 5}));
+    t.add("pattern_circular", json!({"features": ["f2"], "axis": "Z", "count": "n"}));
+    let disc = PI * 900.0 * 8.0;
+    near(t.vol(), disc - 6.0 * PI * 6.25 * 8.0);
+    t.set("v0", "expr", json!("8"));
+    near(t.vol(), disc - 8.0 * PI * 6.25 * 8.0);
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 30, 20]}));
+    t.add("hole", json!({"on": "f1.top", "at": [[20, 0]], "screw": "M5", "kind": "counterbore"}));
+    t.add("mirror", json!({"features": ["f2"], "plane": "YZ"}));
+    let one = PI * 2.75f64.powi(2) * (20.0 - 5.4) + PI * 25.0 * 5.4;
+    near(t.vol(), 36000.0 - 2.0 * one);
+    t.add("pattern_linear", json!({"bodies": "f1/1", "dir": "Y", "count": 2, "spacing": 50, "op": "new"}));
+    assert_eq!(t.ok().state.bodies.len(), 2);
+}
+
+#[test]
+fn shell_draft_split_offset_delete() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 30, 20]}));
+    t.add("shell", json!({"open": "f1.top", "t": 2}));
+    near(t.vol(), 24000.0 - 36.0 * 26.0 * 18.0);
+    t.add("split", json!({"by": "YZ"}));
+    assert_eq!(t.ok().state.bodies.len(), 2);
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 30, 20]}));
+    t.add("offset_face", json!({"faces": "f1.right", "d": 5}));
+    near(t.vol(), 45.0 * 30.0 * 20.0);
+    // the moved face keeps its name
+    t.add("offset_face", json!({"faces": "f1.right", "d": -10}));
+    near(t.vol(), 35.0 * 30.0 * 20.0);
+    t.add("hole", json!({"on": "f1.top", "at": [[0, 0]], "d": 6}));
+    t.add("offset_face", json!({"faces": {"type": "cylinder"}, "d": -1}));
+    near(t.vol(), 21000.0 - PI * 16.0 * 20.0);
+    t.add("delete_face", json!({"faces": {"type": "cylinder"}}));
+    near(t.vol(), 21000.0);
+    t.add("draft", json!({"faces": "f1.left", "neutral": "XY", "angle": 5}));
+    assert!((t.vol() - 21000.0).abs() > 100.0);
+}
+
+#[test]
+fn extrude_extents_and_taper() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 10], "at": [0, 0, 50]}));
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    t.add("extrude", json!({"profile": "f2", "extent": "to", "to": "f1.bottom"}));
+    near(t.vol(), 16000.0 + PI * 25.0 * 50.0);
+    assert_eq!(t.ok().state.bodies.len(), 1);
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "center": [0, 0], "w": 20, "h": 20}]}));
+    t.add("extrude", json!({"profile": "f1", "extent": "symmetric", "distance": 10}));
+    let r = t.ok();
+    assert!((r.state.bounds().0.z + 5.0).abs() < 1e-6);
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "center": [0, 0], "w": 20, "h": 20}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 10, "taper": -10}));
+    let b = 20.0 - 2.0 * 10.0 * (10f64).to_radians().tan();
+    near(t.vol(), 10.0 / 3.0 * (400.0 + b * b + 20.0 * b));
+}
+
+#[test]
+fn errors_explain_themselves() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 10]}));
+    t.add("fillet", json!({"edges": "f1.nose", "r": 2}));
+    let r = t.raw();
+    assert!(r.status[1].messages[0].contains("f1.top"), "{:?}", r.status[1]);
+    // the model before the broken feature stays
+    assert_eq!(r.state.bodies.len(), 1);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "circle", "center": [100, 0], "d": 8}]}));
+    t.add("extrude", json!({"profile": "f3", "distance": 5, "op": "cut"}));
+    let r = t.raw();
+    assert!(r.status[3].messages[0].contains("removes nothing"), "{:?}", r.status[3]);
+    t.add("fillet", json!({"edges": "f1.top", "r": 30}));
+    assert_eq!(t.raw().status[4].state, "error");
+}
+
+#[test]
+fn regions_and_text() {
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "circle", "center": [0, 0], "d": 20}, {"type": "circle", "center": [12, 0], "d": 20}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 1, "regions": [[6, 0]]}));
+    let (r, d) = (10.0f64, 12.0f64);
+    let lens = 2.0 * r * r * (d / 2.0 / r).acos() - d / 2.0 * (4.0 * r * r - d * d).sqrt();
+    near(t.vol(), lens);
+    t.add("extrude", json!({"profile": "f1", "distance": 2, "op": "new"}));
+    near(t.vol(), lens + 2.0 * (2.0 * PI * 100.0 - lens));
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [80, 20, 4]}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "text", "text": "TENON 8", "size": 8, "at": [-30, -4]}]}));
+    t.add("extrude", json!({"profile": "f2", "distance": 1}));
+    let v = t.vol();
+    assert!(v > 6400.0 + 80.0 && v < 6400.0 + 400.0, "{v}");
+}
+
+#[test]
+fn cache_reuses_what_did_not_change() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 10]}));
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "circle", "center": [0, 0], "d": 8}]}));
+    t.add("fillet", json!({"edges": "f1.top", "r": 2}));
+    t.ok();
+    // an unused sketch costs only itself
+    t.set("f2", "p.offset", json!(5));
+    let r = t.ok();
+    assert_eq!(r.status.iter().map(|s| s.cached).collect::<Vec<_>>(), [true, false, true]);
+}

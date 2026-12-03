@@ -1,0 +1,377 @@
+//! Catalogue of feature types. One table drives validation, the agent documentation and the dialogs of the interface.
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ty {
+    Length,
+    Angle,
+    Number,
+    Int,
+    Bool,
+    Text,
+    Enum,
+    /// sketch or flat faces
+    Profile,
+    Regions,
+    Sketch,
+    Plane,
+    Axis,
+    Point,
+    /// [x, y, z] of lengths
+    Vec,
+    Faces,
+    Edges,
+    Bodies,
+    Features,
+    Any,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Param {
+    pub name: &'static str,
+    #[serde(rename = "type")]
+    pub ty: Ty,
+    pub label: &'static str,
+    /// JSON text; empty when there is no default
+    pub default: &'static str,
+    pub required: bool,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub options: &'static str,
+    pub doc: &'static str,
+    /// shown only when another parameter has one of these values: "extent=blind,symmetric"
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub when: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Spec {
+    #[serde(rename = "type")]
+    pub ty: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+    pub doc: &'static str,
+    pub params: &'static [Param],
+    /// JSON example of params
+    pub example: &'static str,
+}
+
+const fn p(name: &'static str, ty: Ty, label: &'static str, default: &'static str, doc: &'static str) -> Param {
+    Param { name, ty, label, default, required: false, options: "", doc, when: "" }
+}
+const fn req(name: &'static str, ty: Ty, label: &'static str, doc: &'static str) -> Param {
+    Param { name, ty, label, default: "", required: true, options: "", doc, when: "" }
+}
+const fn en(name: &'static str, label: &'static str, options: &'static str, default: &'static str, doc: &'static str) -> Param {
+    Param { name, ty: Ty::Enum, label, default, required: false, options, doc, when: "" }
+}
+const fn when(q: Param, when: &'static str) -> Param {
+    Param { when, ..q }
+}
+
+const OP: Param = en("op", "Operation", "join,cut,intersect,new", "", "join adds to existing bodies, cut removes, new starts a separate body. Default: join, or new when there is no body yet");
+const TARGETS: Param = p("targets", Ty::Bodies, "Bodies", "", "bodies to change; default: every body the tool touches");
+const PROFILE: Param = req("profile", Ty::Profile, "Profile", "sketch id or name, or a flat face reference");
+const REGIONS: Param = p("regions", Ty::Regions, "Regions", "\"outer\"", "which closed regions of the sketch: \"outer\" (filled outlines with their holes), \"all\", a list of [x,y] points inside the wanted regions, or {\"bounded_by\":[\"e1\",...]}");
+
+pub static SPECS: &[Spec] = &[
+    Spec {
+        ty: "sketch", label: "Sketch", group: "create",
+        doc: "2D drawing on a plane or a flat face. Use the sketch tools to fill it. On a face, coordinates are the projection of the model origin, so they match the model.",
+        params: &[req("plane", Ty::Plane, "Plane", "XY (top view), XZ (front view, x right, z up), YZ (right view), a datum plane, or a flat face"), p("offset", Ty::Length, "Offset", "0", "moves the sketch along the plane normal")],
+        example: r#"{"plane":"XY"}"#,
+    },
+    Spec {
+        ty: "extrude", label: "Extrude", group: "create",
+        doc: "Pushes a profile along its normal. Positive distance goes out of the plane or face; a cut on a face goes into the body by itself.",
+        params: &[
+            PROFILE, REGIONS,
+            en("extent", "Extent", "blind,symmetric,two_sides,through,to", "\"blind\"", "blind: one distance; symmetric: distance is the total, centred on the plane; through: all the way; to: up to a face"),
+            when(p("distance", Ty::Length, "Distance", "10", "length of the extrusion; negative reverses it"), "extent=blind,symmetric,two_sides"),
+            when(p("distance2", Ty::Length, "Second distance", "10", "length on the other side"), "extent=two_sides"),
+            when(p("to", Ty::Faces, "Up to face", "", "face that stops the extrusion"), "extent=to"),
+            p("reverse", Ty::Bool, "Reverse", "false", "go the other way"),
+            p("taper", Ty::Angle, "Taper", "0", "draft angle: positive widens along the way, negative narrows"),
+            p("start", Ty::Length, "Start offset", "0", "gap between the sketch plane and the start"),
+            OP, TARGETS,
+        ],
+        example: r#"{"profile":"f1","distance":"height","op":"join"}"#,
+    },
+    Spec {
+        ty: "revolve", label: "Revolve", group: "create",
+        doc: "Turns a profile about an axis. The profile has to lie on one side of the axis.",
+        params: &[
+            PROFILE, REGIONS, req("axis", Ty::Axis, "Axis", "X, Y, Z, a sketch line such as f1.e2, a datum axis, an edge or a cylindrical face"),
+            p("angle", Ty::Angle, "Angle", "360", "degrees"), p("symmetric", Ty::Bool, "Symmetric", "false", "half of the angle to each side"), p("reverse", Ty::Bool, "Reverse", "false", "turn the other way"),
+            OP, TARGETS,
+        ],
+        example: r#"{"profile":"f1","axis":"Z"}"#,
+    },
+    Spec {
+        ty: "sweep", label: "Sweep", group: "create",
+        doc: "Moves a profile along a path. The profile should sit at the start of the path and cross it.",
+        params: &[
+            PROFILE, REGIONS, req("path", Ty::Any, "Path", "sketch whose open curves form the path, a list of sketch curves [\"f2.e1\"], or edges of a body"),
+            en("twist", "Orientation", "minimal,frenet,discrete", "\"minimal\"", "how the profile turns along the path; frenet suits helices"), OP, TARGETS,
+        ],
+        example: r#"{"profile":"f2","path":"f1"}"#,
+    },
+    Spec {
+        ty: "loft", label: "Loft", group: "create",
+        doc: "Blends two or more profiles on different planes.",
+        params: &[
+            req("sections", Ty::Any, "Sections", "ordered list of sketches or flat faces; the first or last may be a point"),
+            p("ruled", Ty::Bool, "Straight", "false", "straight sides instead of smooth ones"), p("closed", Ty::Bool, "Closed", "false", "join the last section to the first"), OP, TARGETS,
+        ],
+        example: r#"{"sections":["f1","f2"]}"#,
+    },
+    Spec {
+        ty: "coil", label: "Coil", group: "create",
+        doc: "Helix with a round, square or triangular section: springs and modelled threads.",
+        params: &[
+            p("axis", Ty::Axis, "Axis", "\"Z\"", "axis of the helix"), p("at", Ty::Vec, "Start", "[0,0,0]", "point on the axis where the helix starts"),
+            req("diameter", Ty::Length, "Diameter", "diameter of the centre line"), req("pitch", Ty::Length, "Pitch", "rise per turn"), p("turns", Ty::Number, "Turns", "5", "number of turns"),
+            en("section", "Section", "circle,square,triangle_out,triangle_in", "\"circle\"", "shape of the wire; triangles point away from or towards the axis"), req("size", Ty::Length, "Section size", "diameter or side of the section"),
+            p("taper", Ty::Angle, "Taper", "0", "cone angle"), p("left", Ty::Bool, "Left-handed", "false", "turn the other way"), OP, TARGETS,
+        ],
+        example: r#"{"diameter":20,"pitch":4,"turns":8,"size":2}"#,
+    },
+    Spec {
+        ty: "box", label: "Box", group: "primitives", doc: "Rectangular block.",
+        params: &[
+            p("plane", Ty::Plane, "Plane", "\"XY\"", "base plane or flat face"), p("at", Ty::Vec, "Position", "[0,0,0]", "position in plane coordinates (x, y, height)"),
+            req("size", Ty::Vec, "Size", "[x, y, z]"), p("centered", Ty::Bool, "Centred", "true", "centre the base on the position; false puts a corner there"), OP, TARGETS,
+        ],
+        example: r#"{"size":[40,20,10]}"#,
+    },
+    Spec {
+        ty: "cylinder", label: "Cylinder", group: "primitives", doc: "Cylinder or cone.",
+        params: &[
+            p("plane", Ty::Plane, "Plane", "\"XY\"", "base plane or flat face"), p("at", Ty::Vec, "Position", "[0,0,0]", "centre of the base in plane coordinates"),
+            req("d", Ty::Length, "Diameter", "diameter of the base"), p("d2", Ty::Length, "Top diameter", "", "makes a cone; 0 for a point"), req("h", Ty::Length, "Height", "height"), OP, TARGETS,
+        ],
+        example: r#"{"d":20,"h":30}"#,
+    },
+    Spec {
+        ty: "sphere", label: "Sphere", group: "primitives", doc: "Ball.",
+        params: &[p("at", Ty::Vec, "Centre", "[0,0,0]", "centre"), req("d", Ty::Length, "Diameter", "diameter"), OP, TARGETS],
+        example: r#"{"d":20}"#,
+    },
+    Spec {
+        ty: "torus", label: "Torus", group: "primitives", doc: "Ring.",
+        params: &[p("plane", Ty::Plane, "Plane", "\"XY\"", "plane of the ring"), p("at", Ty::Vec, "Centre", "[0,0,0]", "centre in plane coordinates"), req("d", Ty::Length, "Ring diameter", "diameter of the centre line"), req("d2", Ty::Length, "Tube diameter", "diameter of the tube"), OP, TARGETS],
+        example: r#"{"d":40,"d2":6}"#,
+    },
+    Spec {
+        ty: "hole", label: "Hole", group: "modify",
+        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw size such as M5 fills in the right diameters.",
+        params: &[
+            req("on", Ty::Plane, "Face", "flat face or plane where the holes start; they go into the material"),
+            req("at", Ty::Any, "Positions", "list of [x,y] in plane coordinates, or a sketch whose points and circle centres mark the holes"),
+            en("kind", "Type", "simple,counterbore,countersink", "\"simple\"", "head shape"),
+            p("screw", Ty::Text, "Screw", "", "M2..M20: sets diameters; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw, or tap for a thread-cutting hole"),
+            p("d", Ty::Length, "Diameter", "", "hole diameter"), p("depth", Ty::Length, "Depth", "", "depth of the cylindrical part; empty means through"),
+            p("tip", Ty::Angle, "Drill tip", "118", "tip angle of a blind hole; 180 is flat"),
+            when(p("head_d", Ty::Length, "Head diameter", "", "counterbore or countersink diameter"), "kind=counterbore,countersink"),
+            when(p("head_depth", Ty::Length, "Head depth", "", "counterbore depth"), "kind=counterbore"),
+            when(p("head_angle", Ty::Angle, "Head angle", "90", "countersink angle"), "kind=countersink"),
+            p("thread", Ty::Text, "Thread note", "", "for example M5x0.8; kept for drawings, not modelled"), TARGETS,
+        ],
+        example: r#"{"on":"f2.end","at":[[10,10],[-10,10]],"kind":"counterbore","screw":"M4"}"#,
+    },
+    Spec {
+        ty: "fillet", label: "Fillet", group: "modify", doc: "Rounds edges. Tangent neighbours follow along.",
+        params: &[req("edges", Ty::Edges, "Edges", "edge references, a face (all its edges), or a selector"), req("r", Ty::Length, "Radius", "radius"), p("r2", Ty::Length, "End radius", "", "makes the radius change along the edge")],
+        example: r#"{"edges":{"parallel":"Z","convex":true},"r":3}"#,
+    },
+    Spec {
+        ty: "chamfer", label: "Chamfer", group: "modify", doc: "Bevels edges.",
+        params: &[req("edges", Ty::Edges, "Edges", "edge references, a face, or a selector"), req("d", Ty::Length, "Distance", "distance"), p("d2", Ty::Length, "Second distance", "", "for an unequal chamfer"), p("angle", Ty::Angle, "Angle", "", "instead of the second distance")],
+        example: r#"{"edges":"f2.end","d":1}"#,
+    },
+    Spec {
+        ty: "shell", label: "Shell", group: "modify", doc: "Hollows a body, leaving walls of the given thickness.",
+        params: &[p("open", Ty::Faces, "Open faces", "", "faces to remove; none makes a closed cavity"), req("t", Ty::Length, "Thickness", "wall thickness"), p("outside", Ty::Bool, "Outside", "false", "grow the walls outwards"), p("body", Ty::Bodies, "Body", "", "needed when no face is open and there are several bodies")],
+        example: r#"{"open":"f2.end","t":2}"#,
+    },
+    Spec {
+        ty: "draft", label: "Draft", group: "modify", doc: "Tilts faces for moulding.",
+        params: &[req("faces", Ty::Faces, "Faces", "faces to tilt"), req("neutral", Ty::Plane, "Neutral plane", "plane where the size stays"), req("angle", Ty::Angle, "Angle", "degrees"), p("reverse", Ty::Bool, "Reverse", "false", "tilt the other way")],
+        example: r#"{"faces":{"parallel":"Z"},"neutral":"XY","angle":2}"#,
+    },
+    Spec {
+        ty: "thicken", label: "Thicken", group: "create", doc: "Makes a solid by giving faces a thickness.",
+        params: &[req("faces", Ty::Faces, "Faces", "faces to thicken"), req("t", Ty::Length, "Thickness", "thickness, negative goes inwards"), p("both", Ty::Bool, "Both sides", "false", "half to each side"), OP, TARGETS],
+        example: r#"{"faces":"f2.end","t":2,"op":"new"}"#,
+    },
+    Spec {
+        ty: "offset_face", label: "Press Pull", group: "modify", doc: "Moves flat or cylindrical faces along their normal. Works on imported geometry without any history.",
+        params: &[req("faces", Ty::Faces, "Faces", "flat faces, or complete cylinders (a positive distance makes a hole smaller and a boss larger)"), req("d", Ty::Length, "Distance", "outwards is positive")],
+        example: r#"{"faces":"f2.end","d":5}"#,
+    },
+    Spec {
+        ty: "delete_face", label: "Delete Face", group: "modify", doc: "Removes faces and heals the body: takes away holes, fillets and bosses from imported geometry.",
+        params: &[req("faces", Ty::Faces, "Faces", "faces to remove")],
+        example: r#"{"faces":{"type":"cylinder","radius":3}}"#,
+    },
+    Spec {
+        ty: "combine", label: "Combine", group: "modify", doc: "Boolean operation between bodies.",
+        params: &[req("target", Ty::Bodies, "Target", "body that is changed"), req("tools", Ty::Bodies, "Tools", "other bodies"), en("op", "Operation", "join,cut,intersect", "\"join\"", "operation"), p("keep", Ty::Bool, "Keep tools", "false", "leave the tool bodies in place")],
+        example: r#"{"target":"f2/1","tools":["f4/1"],"op":"cut"}"#,
+    },
+    Spec {
+        ty: "split", label: "Split", group: "modify", doc: "Cuts bodies in two with a plane or a surface.",
+        params: &[p("bodies", Ty::Bodies, "Bodies", "", "bodies to split; default: all"), req("by", Ty::Any, "Splitting plane", "plane, datum or face; a curved face is used as a surface"), en("keep", "Keep", "both,positive,negative", "\"both\"", "which side stays")],
+        example: r#"{"by":"XZ"}"#,
+    },
+    Spec {
+        ty: "move", label: "Move/Copy", group: "modify", doc: "Moves or copies bodies.",
+        params: &[req("bodies", Ty::Bodies, "Bodies", "bodies"), p("by", Ty::Vec, "Translation", "[0,0,0]", "translation"), p("axis", Ty::Axis, "Rotation axis", "", "axis of rotation"), p("angle", Ty::Angle, "Angle", "0", "rotation angle"), p("copy", Ty::Bool, "Copy", "false", "leave the original")],
+        example: r#"{"bodies":"f2/1","by":[0,0,20],"copy":true}"#,
+    },
+    Spec {
+        ty: "scale", label: "Scale", group: "modify", doc: "Scales bodies.",
+        params: &[p("bodies", Ty::Bodies, "Bodies", "", "bodies; default: all"), req("factor", Ty::Any, "Factor", "number, or [x,y,z]"), p("about", Ty::Point, "About", "[0,0,0]", "fixed point")],
+        example: r#"{"factor":25.4}"#,
+    },
+    Spec {
+        ty: "mirror", label: "Mirror", group: "pattern", doc: "Mirrors features or bodies.",
+        params: &[p("features", Ty::Features, "Features", "", "features that add or remove material"), p("bodies", Ty::Bodies, "Bodies", "", "or whole bodies"), req("plane", Ty::Plane, "Plane", "mirror plane"), en("op", "Result", "join,new", "\"join\"", "for bodies: merge with the original or stay separate"), TARGETS],
+        example: r#"{"features":["f3"],"plane":"YZ"}"#,
+    },
+    Spec {
+        ty: "pattern_linear", label: "Linear Pattern", group: "pattern", doc: "Repeats features or bodies along one or two directions.",
+        params: &[
+            p("features", Ty::Features, "Features", "", "features that add or remove material"), p("bodies", Ty::Bodies, "Bodies", "", "or whole bodies"),
+            req("dir", Ty::Axis, "Direction", "direction"), req("count", Ty::Int, "Count", "number including the original"), req("spacing", Ty::Length, "Spacing", "distance between neighbours"), p("centered", Ty::Bool, "Centred", "false", "spread to both sides of the original"),
+            p("dir2", Ty::Axis, "Second direction", "", "direction"), p("count2", Ty::Int, "Second count", "1", "number"), p("spacing2", Ty::Length, "Second spacing", "10", "distance"),
+            en("op", "Result", "join,new", "\"join\"", "for bodies: merge or stay separate"), TARGETS,
+        ],
+        example: r#"{"features":["f3"],"dir":"X","count":4,"spacing":12}"#,
+    },
+    Spec {
+        ty: "pattern_circular", label: "Circular Pattern", group: "pattern", doc: "Repeats features or bodies around an axis.",
+        params: &[
+            p("features", Ty::Features, "Features", "", "features that add or remove material"), p("bodies", Ty::Bodies, "Bodies", "", "or whole bodies"),
+            req("axis", Ty::Axis, "Axis", "axis"), req("count", Ty::Int, "Count", "number including the original"), p("angle", Ty::Angle, "Total angle", "360", "a full turn is divided evenly; a smaller angle includes both ends"),
+            en("op", "Result", "join,new", "\"join\"", "for bodies: merge or stay separate"), TARGETS,
+        ],
+        example: r#"{"features":["f3"],"axis":"Z","count":6}"#,
+    },
+    Spec {
+        ty: "delete_body", label: "Remove Body", group: "modify", doc: "Removes bodies from here on.",
+        params: &[req("bodies", Ty::Bodies, "Bodies", "bodies")],
+        example: r#"{"bodies":["f2/1"]}"#,
+    },
+    Spec {
+        ty: "plane", label: "Datum Plane", group: "construct", doc: "Reference plane.",
+        params: &[
+            p("base", Ty::Plane, "Base", "\"XY\"", "plane or flat face to start from"), p("offset", Ty::Length, "Offset", "0", "distance along the normal"),
+            p("axis", Ty::Axis, "Tilt axis", "", "axis to turn about"), p("angle", Ty::Angle, "Angle", "0", "turn angle"),
+            p("mid", Ty::Plane, "Midplane with", "", "second plane: the result lies halfway"), p("points", Ty::Any, "Through points", "", "three points instead of a base"),
+        ],
+        example: r#"{"base":"XY","offset":25}"#,
+    },
+    Spec {
+        ty: "axis", label: "Datum Axis", group: "construct", doc: "Reference axis.",
+        params: &[p("of", Ty::Axis, "Along", "", "edge, cylindrical face, sketch line or direction"), p("at", Ty::Point, "Through", "", "point it passes through"), p("to", Ty::Point, "Second point", "", "makes the axis pass through two points"), p("planes", Ty::Any, "Planes", "", "two planes: the axis is their intersection")],
+        example: r#"{"of":"Z","at":[10,0,0]}"#,
+    },
+    Spec {
+        ty: "point", label: "Datum Point", group: "construct", doc: "Reference point.",
+        params: &[req("at", Ty::Point, "At", "[x,y,z], vertex, centre of a circular edge or a sketch point")],
+        example: r#"{"at":[0,0,10]}"#,
+    },
+    Spec {
+        ty: "import", label: "Imported Body", group: "insert", doc: "Geometry that came from a file. Made by the import tool.",
+        params: &[req("blob", Ty::Text, "Data", "content hash"), p("source", Ty::Text, "Source", "", "file it came from"), OP],
+        example: r#"{"blob":"..."}"#,
+    },
+    Spec {
+        ty: "custom", label: "Custom Feature", group: "insert", doc: "Feature written in JavaScript: standard parts, gears and everything from the plugin library. See guide 'plugins'.",
+        params: &[req("plugin", Ty::Text, "Plugin", "name of the plugin feature"), p("args", Ty::Any, "Arguments", "{}", "arguments that the plugin declares"), OP, TARGETS],
+        example: r#"{"plugin":"spur_gear","args":{"module":2,"teeth":24,"width":10}}"#,
+    },
+];
+
+pub fn spec(ty: &str) -> Option<&'static Spec> {
+    SPECS.iter().find(|s| s.ty == ty)
+}
+
+/// Full description of a type, for agents and dialogs.
+pub fn describe(s: &Spec) -> Value {
+    let params: Vec<Value> = s
+        .params
+        .iter()
+        .map(|q| {
+            let mut m = Map::new();
+            m.insert("name".into(), json!(q.name));
+            m.insert("type".into(), json!(q.ty));
+            m.insert("label".into(), json!(q.label));
+            if q.required {
+                m.insert("required".into(), json!(true));
+            }
+            if !q.default.is_empty() {
+                m.insert("default".into(), serde_json::from_str(q.default).unwrap_or(Value::Null));
+            }
+            if !q.options.is_empty() {
+                m.insert("options".into(), json!(q.options.split(',').collect::<Vec<_>>()));
+            }
+            if !q.when.is_empty() {
+                m.insert("when".into(), json!(q.when));
+            }
+            m.insert("doc".into(), json!(q.doc));
+            Value::Object(m)
+        })
+        .collect();
+    json!({"type": s.ty, "label": s.label, "group": s.group, "doc": s.doc, "params": params, "example": serde_json::from_str::<Value>(s.example).unwrap_or(Value::Null)})
+}
+
+/// Checks names and presence of parameters before anything is stored.
+pub fn validate(ty: &str, p: &Map<String, Value>, partial: bool) -> Result<(), String> {
+    let s = spec(ty).ok_or_else(|| format!("unknown feature type '{ty}'. Types: {}", SPECS.iter().map(|s| s.ty).collect::<Vec<_>>().join(", ")))?;
+    for (k, v) in p {
+        let Some(q) = s.params.iter().find(|q| q.name == k) else {
+            return Err(format!("'{ty}' has no parameter '{k}'. Parameters: {}", s.params.iter().map(|q| q.name).collect::<Vec<_>>().join(", ")));
+        };
+        if v.is_null() {
+            continue;
+        }
+        let bad = |what: &str| Err(format!("{ty}.{k} must be {what}, got {v}"));
+        match q.ty {
+            Ty::Length | Ty::Angle | Ty::Number | Ty::Int if !(v.is_number() || v.is_string()) => return bad("a number or an expression"),
+            Ty::Bool if !v.is_boolean() => return bad("true or false"),
+            Ty::Text if !v.is_string() => return bad("text"),
+            Ty::Enum if !v.as_str().is_some_and(|x| q.options.split(',').any(|o| o == x)) => return bad(&format!("one of {}", q.options)),
+            Ty::Vec if v.as_array().is_none_or(|a| a.len() != 3) => return bad("[x, y, z]"),
+            _ => {}
+        }
+    }
+    if !partial {
+        for q in s.params.iter().filter(|q| q.required) {
+            if p.get(q.name).is_none_or(|v| v.is_null()) {
+                return Err(format!("{ty} needs '{}': {}", q.name, q.doc));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn table_is_consistent() {
+        for s in SPECS {
+            let e: Value = serde_json::from_str(s.example).unwrap_or_else(|_| panic!("{} example", s.ty));
+            validate(s.ty, e.as_object().unwrap(), false).unwrap();
+            for q in s.params {
+                assert!(q.default.is_empty() || serde_json::from_str::<Value>(q.default).is_ok(), "{}.{} default", s.ty, q.name);
+                if let Some((k, _)) = q.when.split_once('=') {
+                    assert!(s.params.iter().any(|x| x.name == k), "{}.{} when", s.ty, q.name);
+                }
+            }
+        }
+    }
+}

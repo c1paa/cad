@@ -15,7 +15,7 @@ def ty(t):
     return cur
 
 out = ["// Generated from cpp/shim.h by scripts/gen-ffi.py. Do not edit.", "#![allow(dead_code)]",
-       "use std::os::raw::{c_char, c_int, c_void};", "", "#[repr(C)]", "pub struct TnShape {", "    _p: [u8; 0],", "}", "",
+       "use std::os::raw::{c_char, c_int};", "", "#[repr(C)]", "pub struct TnShape {", "    _p: [u8; 0],", "}", "",
        "#[repr(C)]", "pub struct TnMesh {"]
 for m in re.finditer(r"(\w+)(\*?)\s+(\w+);", re.sub(r"//[^\n]*", "", re.search(r"struct TnMesh \{(.*?)\};", h, re.S).group(1))):
     out.append(f"    pub {m[3]}: {'*mut ' if m[2] else ''}{T[m[1]]},")
