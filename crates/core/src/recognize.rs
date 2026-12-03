@@ -20,6 +20,8 @@ struct Hole {
     /// into the material
     dir: DVec3,
     p: Value,
+    /// cylinders and cones that fill it again: from, radius, to, radius
+    plugs: Vec<[f64; 4]>,
 }
 
 struct Blend {
@@ -184,7 +186,18 @@ fn undress(s: &Shape) -> Plan {
         }
     }
     if !gone.is_empty() {
-        match cur.delete_faces(&gone) {
+        // one union with plugs is much faster than healing hole by hole
+        let plug = || -> R<Shape> {
+            let mut l = vec![];
+            for h in &holes {
+                for [z0, r0, z1, r1] in &h.plugs {
+                    l.push(Shape::cylinder(&Frame::from_normal(h.at + h.dir * *z0, h.dir), *r0, *r1, z1 - z0, "plug")?);
+                }
+            }
+            Shape::boolean(tenon_kernel::BoolOp::Join, &[cur.clone()], &l, true)
+        };
+        let good = |n: &Shape| n.check().is_none() && n.solid_count() == 1 && !n.topo().faces.iter().any(|f| f.name.starts_with("plug"));
+        match plug().ok().filter(good).map_or_else(|| cur.delete_faces(&gone), Ok) {
             Ok(n) if n.check().is_none() && n.solid_count() == 1 => cur = n,
             _ => holes.clear(),
         }
@@ -229,6 +242,16 @@ fn read_hole(t: &tenon_kernel::Topology, g: &[usize], o: DVec3, ax: DVec3) -> Op
         }
     }
     cyl.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut plugs: Vec<[f64; 4]> = cyl.iter().map(|c| [c.0, c.2, c.1, c.2]).collect();
+    for i in g.iter().filter(|i| t.faces[**i].kind == "cone") {
+        let mut e: Vec<(f64, f64)> = t.faces[*i].edges.iter().filter(|e| t.edges[**e].kind == "circle").map(|e| (depth(h(t.edges[*e].origin.unwrap())), t.edges[*e].radius.unwrap_or(0.0))).collect();
+        e.sort_by(|a, b| a.0.total_cmp(&b.0));
+        match e.len() {
+            2 => plugs.push([e[0].0, e[0].1, e[1].0, e[1].1]),
+            1 => plugs.push([e[0].0, e[0].1, e[0].0 + e[0].1 / t.faces[*i].radius2?.abs().to_radians().tan(), 0.0]),
+            _ => {}
+        }
+    }
     let last = *cyl.last()?;
     if through && cones.iter().any(|c| c.0 > 1e-6) {
         return None; // a drill tip that just breaks through is no plain hole
@@ -254,7 +277,7 @@ fn read_hole(t: &tenon_kernel::Topology, g: &[usize], o: DVec3, ax: DVec3) -> Op
         }
         _ => return None,
     }
-    Some(Hole { at: o + ax * h0, dir, p })
+    Some(Hole { at: o + ax * h0, dir, p, plugs })
 }
 
 /// Heights along a direction at which the cross-section changes, when the solid is made of straight layers.
