@@ -87,6 +87,12 @@ impl Store {
         }
         s
     }
+    /// A replica that knows nothing yet.
+    pub fn empty(id: &str, actor: &str) -> Store {
+        let mut s = Store { id: id.into(), ..Default::default() };
+        s.set_actor(actor);
+        s
+    }
     pub fn set_actor(&mut self, actor: &str) {
         self.actor = actor.to_string();
         self.tag = actor.chars().take(2).collect();

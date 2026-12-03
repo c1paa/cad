@@ -3,6 +3,27 @@ name = "tenon"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Light, local, open CAD for people and AI agents"
+
+[features]
+default = ["gui"]
+gui = ["dep:wry", "dep:tao", "dep:muda", "dep:rfd"]
 
 [dependencies]
 tenon-core = { path = "../core" }
+tenon-kernel = { path = "../kernel" }
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal"] }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
+include_dir = "0.7"
+base64 = "0.22"
+wry = { version = "0.53", optional = true }
+tao = { version = "0.34", optional = true }
+muda = { version = "0.17", optional = true }
+rfd = { version = "0.15", optional = true }
