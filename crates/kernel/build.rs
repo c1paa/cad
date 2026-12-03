@@ -12,7 +12,7 @@ fn main() {
     });
     let inc = occt.join("include/opencascade");
     let lib = occt.join("lib");
-    if !lib.join("libTKernel.a").exists() {
+    if !lib.join("libTKernel.a").exists() && !lib.join("TKernel.lib").exists() {
         panic!("OpenCASCADE is not built yet: run scripts/build-occt.sh (looked in {})", occt.display());
     }
     let mut b = cc::Build::new();
@@ -35,13 +35,27 @@ fn main() {
         "TKBRep", "TKGeomBase", "TKG3d", "TKG2d", "TKMath", "TKernel",
     ];
     for l in order {
-        if lib.join(format!("lib{l}.a")).exists() {
+        // libTKernel.a with Unix compilers, TKernel.lib with Visual C++
+        if lib.join(format!("lib{l}.a")).exists() || lib.join(format!("{l}.lib")).exists() {
             println!("cargo:rustc-link-lib=static={l}");
         }
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        println!("cargo:rustc-link-lib=framework=AppKit");
-        println!("cargo:rustc-link-lib=framework=IOKit");
-        println!("cargo:rustc-link-lib=objc");
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => {
+            println!("cargo:rustc-link-lib=framework=AppKit");
+            println!("cargo:rustc-link-lib=framework=IOKit");
+            println!("cargo:rustc-link-lib=objc");
+        }
+        Ok("linux") => {
+            for l in ["pthread", "dl", "rt"] {
+                println!("cargo:rustc-link-lib=dylib={l}");
+            }
+        }
+        Ok("windows") => {
+            for l in ["user32", "advapi32", "gdi32", "ws2_32", "shell32", "ole32", "psapi", "wsock32"] {
+                println!("cargo:rustc-link-lib=dylib={l}");
+            }
+        }
+        _ => {}
     }
 }

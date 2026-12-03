@@ -503,3 +503,31 @@ fn gears_racks_and_motion() {
     let sc = tenon_core::publish::scene(&snap, "root", "t").unwrap();
     assert_eq!(sc.value["motions"][0]["frames"].as_array().unwrap().len(), 9);
 }
+
+#[test]
+fn catalogue_in_a_folder() {
+    let a = A::new("catalog");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let dir = a.dir.join("cat");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["index.json", "hex_standoff.js", "cable_clip.js"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    let at = dir.to_string_lossy().to_string();
+    a.ok("catalog", json!({"action": "sources", "add": at}));
+    a.ok("catalog", json!({"action": "sources", "remove": tenon_core::tools::catalog::DEFAULT}));
+    let f = a.ok("catalog", json!({"query": "cable"}));
+    assert_eq!(f["packages"].as_array().unwrap().len(), 1, "{f}");
+    assert_eq!(f["packages"][0]["installed"], false);
+    let i = a.ok("catalog", json!({"action": "install", "name": "cable_clip"}));
+    assert_eq!(i["features"], json!(["cable_clip"]), "{i}");
+    assert_eq!(a.ok("catalog", json!({"query": "cable"}))["packages"][0]["installed"], true);
+    a.ok("doc_new", json!({"name": "Clip"}));
+    let c = a.ok("component_add", json!({"plugin": "cable_clip", "args": {"d": 8}}));
+    assert!(c.to_string().contains("cable_clip") || !c["component"].is_null(), "{c}");
+    // a file that does not match its checksum is not installed
+    std::fs::write(dir.join("hex_standoff.js"), std::fs::read_to_string(dir.join("hex_standoff.js")).unwrap().replace("Hexagonal", "Evil")).unwrap();
+    let e = a.err("catalog", json!({"action": "install", "name": "hex_standoff"}));
+    assert!(e.contains("does not match its checksum"), "{e}");
+    assert!(!a.dir.join("home/plugins/hex_standoff.js").exists());
+}

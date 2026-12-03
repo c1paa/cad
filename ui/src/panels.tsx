@@ -585,7 +585,7 @@ function Configs() {
   );
 }
 function Library() {
-  const q = useSignal(""), pick = useSignal<any>(null), args = useSignal<any>({}), list = useSignal<any[]>([]);
+  const q = useSignal(""), pick = useSignal<any>(null), args = useSignal<any>({}), list = useSignal<any[]>([]), shop = useSignal(false);
   useEffect(() => { api.tool("plugin_list", { doc: S.docId.value }).then(async r => { list.value = r.plugins; }); }, []);
   if (pick.value) {
     const face = Object.values(pick.value.params ?? {}).some((d: any) => d.type === "face"), root = S.active.value.comp;
@@ -595,8 +595,24 @@ function Library() {
     </Win>;
   }
   const g = list.value.filter(p => !q.value || JSON.stringify(p).toLowerCase().includes(q.value.toLowerCase()));
-  return <Win title={t("Library")} wide><input autofocus placeholder={t("Search")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} />
+  const tabs = <div class="row" style={{ marginBottom: "8px" }}><button class={"btn" + (!shop.value ? " pri" : "")} onClick={() => (shop.value = false)}>{t("Installed")}</button><button class={"btn" + (shop.value ? " pri" : "")} onClick={() => (shop.value = true)}>{t("Catalogue")}</button></div>;
+  if (shop.value) return <Win title={t("Library")} wide>{tabs}<Catalogue reload={() => api.tool("plugin_list", { doc: S.docId.value }).then(r => (list.value = r.plugins))} /></Win>;
+  return <Win title={t("Library")} wide>{tabs}<input autofocus placeholder={t("Search")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} />
     <div class="cards">{g.map(p => <button class="card" onClick={async () => { pick.value = await api.tool("plugin_list", { name: p.name, doc: S.docId.value }); args.value = {}; }}><b>{p.label}</b><small>{p.doc.split(/(?<=\.)\s/)[0]}</small></button>)}</div></Win>;
+}
+/** Packages that others share: from the Tenon catalogue, your servers and the catalogues you added. */
+function Catalogue({ reload }: { reload: () => void }) {
+  const q = useSignal(""), r = useSignal<any>(null), busy = useSignal(""), ru = lang.value === "ru";
+  const find = () => { r.value = null; api.tool("catalog", { query: q.value }).then(x => (r.value = x)).catch(e => (r.value = { packages: [], unreachable: [String(e)] })); };
+  useEffect(find, []);
+  const install = async (p: any) => { busy.value = p.name; const x = await S.run("catalog", { action: "install", name: p.name, source: p.source }); busy.value = ""; if (x) { S.toast((ru ? "Установлено: " : "Installed: ") + x.features.join(", ")); reload(); find(); } };
+  const add = () => { const u = prompt(ru ? "Адрес каталога или папка с index.json" : "Catalogue address, or a folder with index.json"); if (u) S.run("catalog", { action: "sources", add: u }).then(find); };
+  return <>
+    <div class="row"><input class="grow" autofocus placeholder={t("Search")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} onKeyDown={e => e.key === "Enter" && find()} /><button class="btn" onClick={find}>{t("Search")}</button><button class="btn" onClick={add}>{ru ? "Добавить каталог" : "Add catalogue"}</button></div>
+    {!r.value ? <p>{ru ? "Ищу…" : "Looking…"}</p> : <div class="cards">{r.value.packages.map((p: any) => <div class="card"><b>{p.label || p.name}</b><small>{p.doc}</small><small style={{ color: "var(--faint)" }}>{p.author} · v{p.version}</small><button class="btn" disabled={p.installed || busy.value === p.name} onClick={() => install(p)}>{p.installed ? (ru ? "Установлено" : "Installed") : busy.value === p.name ? "…" : ru ? "Установить" : "Install"}</button></div>)}</div>}
+    {r.value?.packages.length === 0 && <p>{ru ? "Ничего не нашлось." : "Nothing found."}</p>}
+    {r.value?.unreachable?.length > 0 && <p style={{ color: "var(--faint)", fontSize: "12px" }}>{ru ? "Недоступно: " : "Could not reach: "}{r.value.unreachable.join("; ")}</p>}
+  </>;
 }
 function InstanceDlg() {
   const d = S.doc.value!;
