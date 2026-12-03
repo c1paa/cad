@@ -157,7 +157,7 @@ async fn doc(State(a): S, Path(id): Path<String>, Query(q): Query<HashMap<String
 }
 
 async fn mesh(State(a): S, Path(uid): Path<u64>) -> Response {
-    match heavy(move || a.e.shape_by_uid(uid).ok_or_else(|| "gone".to_string()).and_then(|s| view::mesh(&s))).await {
+    match heavy(move || a.e.shape_by_uid(uid).ok_or_else(|| "gone".to_string()).and_then(|s| tenon_core::publish::mesh(&s))).await {
         Ok(Ok(b)) => ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
         Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
         Err(r) => r,
@@ -259,6 +259,23 @@ async fn set_settings(body: Bytes) -> Response {
     }
 }
 
+/// Things only the person at this computer decides: signing in and letting somebody in. Not a tool for agents.
+async fn sign_in(State(a): S, body: Bytes) -> Response {
+    match heavy(move || serde_json::from_slice::<Value>(&body).map_err(|e| e.to_string()).and_then(|v| a.hub.sign_in(&v))).await {
+        Ok(Ok(v)) => jres(v),
+        Ok(Err(e)) => jerr(e),
+        Err(r) => r,
+    }
+}
+async fn knock(State(a): S, body: Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let role = v["role"].as_str().map(tenon_relay::access::Role::parse).transpose();
+    match role.and_then(|r| a.hub.rooms.answer(v["knock"].as_u64().unwrap_or(0), r)) {
+        Ok(()) => jres(json!({"ok": true})),
+        Err(e) => jerr(e),
+    }
+}
+
 async fn events(State(a): S, ws: WebSocketUpgrade) -> Response {
     use axum::extract::ws::Message;
     ws.on_upgrade(move |s| async move {
@@ -311,9 +328,10 @@ fn remember(e: &Engine) {
 
 /// Starts the server on this computer. Documents that were open last time come back.
 pub async fn start(port: u16) -> Result<Running, String> {
+    let _ = tenon_core::publish::PAGE.set(tenon_relay::web::standalone());
     let e = Engine::new(tenon_core::engine::data_dir());
     let (ui, _) = tokio::sync::broadcast::channel(1024);
-    let hub = sync::Hub::new(Some(&e), None, ui.clone());
+    let hub = sync::Hub::new(&e, ui.clone());
     let w = Arc::downgrade(&e);
     e.listen(move |ev| {
         let m = match ev {
@@ -342,7 +360,7 @@ pub async fn start(port: u16) -> Result<Running, String> {
     })
     .await;
 
-    let token = tenon_core::doc::rand_id(32);
+    let token = tenon_core::doc::secret(32);
     let a = Arc::new(App { e, sessions: Default::default(), hub, token: token.clone(), last: Mutex::new(Instant::now()), windows: Default::default() });
     let r = axum::Router::new()
         .route("/api/ping", get(|| async { "tenon" }))
@@ -356,6 +374,8 @@ pub async fn start(port: u16) -> Result<Running, String> {
         .route("/api/state_at", post(state_at))
         .route("/api/solve", post(solve))
         .route("/api/settings", post(set_settings))
+        .route("/api/sign_in", post(sign_in))
+        .route("/api/knock", post(knock))
         .route("/ws", get(events))
         .route("/mcp", post(mcp_post).get(|| async { StatusCode::METHOD_NOT_ALLOWED }).delete(|| async { StatusCode::OK }))
         .fallback(get(asset))

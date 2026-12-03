@@ -1,0 +1,23 @@
+[package]
+name = "tenon-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sharing of Tenon documents: rooms, rights, accounts, web view. No geometry kernel."
+
+[[bin]]
+name = "tenon-server"
+path = "src/main.rs"
+
+[dependencies]
+tenon-doc = { path = "../doc" }
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal"] }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+include_dir = "0.7"
+base64 = "0.22"
+argon2 = { version = "0.5", features = ["std"] }
+sha2 = "0.10"

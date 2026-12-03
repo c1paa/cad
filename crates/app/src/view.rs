@@ -1,11 +1,11 @@
 //! Data for the window: the whole document as one JSON value, meshes as compact binary.
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-use tenon_core::engine::{mesh_tol, Doc, Engine, Snap};
+use tenon_core::engine::{Doc, Engine, Snap};
 use tenon_core::eval::CompResult;
 use tenon_core::geo::{Datum, SketchOut};
 use tenon_core::{asm, export};
-use tenon_kernel::{Frame, Shape};
+use tenon_kernel::Frame;
 
 fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
@@ -131,23 +131,4 @@ pub fn doc(e: &Engine, d: &Arc<Doc>, me: &str) -> Value {
         "comments": v.comments, "versions": v.versions, "log": log, "can_undo": u, "can_redo": r, "saved": d.is_saved(),
         "plugins": e.plugins(Some(v)).into_iter().map(|(k, p)| (k, p.meta)).collect::<Map<_, _>>(),
     })
-}
-
-/// counts: vertices, indices, faces, edge points, edges; then positions, normals, indices, face offsets, edge points, edge offsets.
-pub fn mesh(s: &Shape) -> Result<Vec<u8>, String> {
-    let (l, a) = mesh_tol(s);
-    let m = s.mesh(l, a)?;
-    let mut o: Vec<u8> = Vec::with_capacity(m.pos.len() * 24 + m.idx.len() * 4 + m.epos.len() * 12 + 64);
-    for n in [m.pos.len(), m.idx.len(), m.face_start.len() - 1, m.epos.len(), m.edge_start.len() - 1] {
-        o.extend((n as u32).to_le_bytes());
-    }
-    let f = |v: &[[f32; 3]], o: &mut Vec<u8>| v.iter().flatten().for_each(|x| o.extend(x.to_le_bytes()));
-    let u = |v: &[u32], o: &mut Vec<u8>| v.iter().for_each(|x| o.extend(x.to_le_bytes()));
-    f(&m.pos, &mut o);
-    f(&m.nrm, &mut o);
-    u(&m.idx, &mut o);
-    u(&m.face_start, &mut o);
-    f(&m.epos, &mut o);
-    u(&m.edge_start, &mut o);
-    Ok(o)
 }

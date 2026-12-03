@@ -204,6 +204,29 @@ fn doc_save(c: &Cx, a: &Value) -> R<Reply> {
     Ok(json!({"file": d.path.lock().clone().unwrap_or_else(|| c.e.draft_path(&d)), "draft": d.path.lock().is_none()}).into())
 }
 
+/// An own copy of a document, for instance of one that may only be looked at.
+fn doc_copy(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let mut s = d.store.lock().clone();
+    s.id = crate::doc::rand_id(12);
+    let name = a["name"].as_str().map_or_else(|| format!("{} copy", d.snap().view.name), String::from);
+    s.commit("name", c.by(), vec![set(META, "name", json!(name))]);
+    let n = c.e.insert_doc(s, None);
+    n.touch();
+    if let Some(p) = a["path"].as_str() {
+        let mut p = expand(p);
+        if p.is_dir() {
+            p = p.join(format!("{name}.tenon"));
+        }
+        if p.exists() {
+            return Err(format!("{} already exists", p.display()));
+        }
+        c.e.save_as(&n, &p)?;
+    }
+    *c.s.doc.lock() = Some(n.id.clone());
+    Ok(json!({"doc": n.id, "name": name, "file": *n.path.lock()}).into())
+}
+
 fn doc_close(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     c.e.close(&d)?;
@@ -439,6 +462,7 @@ pub static TOOLS: &[Tool] = &[
         required: &[], read: true, run: doc_overview,
     },
     Tool { name: "doc_save", group: "documents", doc: "Saves a draft to a file, saves a copy under a new path, or renames the document. Ordinary changes are saved automatically.", props: r#"{"doc":null,"path":{"type":"string","description":"file or folder"},"name":{"type":"string","description":"new document name"},"overwrite":{"type":"boolean","description":"replace an existing file"}}"#, required: &[], read: false, run: doc_save },
+    Tool { name: "doc_copy", group: "documents", doc: "Makes an independent copy of a document and continues in it. Works for documents that may only be viewed.", props: r#"{"doc":null,"name":{"type":"string","description":"name of the copy"},"path":{"type":"string","description":"file or folder; without it a draft"}}"#, required: &[], read: false, run: doc_copy },
     Tool { name: "doc_close", group: "documents", doc: "Saves and closes a document.", props: r#"{"doc":null}"#, required: &[], read: false, run: doc_close },
     Tool {
         name: "doc_merge", group: "documents",
@@ -462,7 +486,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "export_file", group: "documents",
-        doc: "Exports a component or the whole product. Format by extension: step, iges, brep, stl, 3mf, obj, glb; svg, pdf, dxf make a drawing sheet with dimensions. With 'sketch' or 'face', dxf and svg hold the bare outline in real size for cutting.",
+        doc: "Exports a component or the whole product. Format by extension: step, iges, brep, stl, 3mf, obj, glb; html is one page that shows the model in any browser; svg, pdf, dxf make a drawing sheet with dimensions. With 'sketch' or 'face', dxf and svg hold the bare outline in real size for cutting.",
         props: r#"{"doc":null,"component":null,"path":{"type":"string","description":"output file"},"bodies":{"type":"array","items":{"type":"string"},"description":"only these bodies"},"quality":{"type":"number","description":"mesh fineness, default 2"},"hidden":{"type":"boolean","description":"include hidden bodies"},"sketch":{"type":"string","description":"sketch to export as outline"},"face":{"description":"flat face to export as outline"},"size":{"type":"string","description":"sheet size A4..A1"},"projection":{"type":"string","enum":["first","third"],"description":"drawing projection"},"note":{"type":"string","description":"text on the drawing"}}"#,
         required: &["path"], read: true, run: export_file,
     },

@@ -49,6 +49,11 @@ pub struct Tx {
     pub prev: Vec<Value>,
 }
 
+/// Fields that hold the hash of binary data.
+pub fn is_blob_key(k: &str) -> bool {
+    k == "p.blob" || k == "blob"
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -68,6 +73,13 @@ pub fn rand_id(n: usize) -> String {
             b"abcdefghijkmnpqrstuvwxyz"[((z ^ (z >> 31)) % 24) as usize] as char
         })
         .collect()
+}
+
+/// An unguessable word for keys and tokens.
+pub fn secret(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).expect("the system gives no random numbers");
+    b.into_iter().map(|x| b"abcdefghijkmnpqrstuvwxyz23456789"[(x % 32) as usize] as char).collect()
 }
 
 impl Store {
@@ -213,7 +225,7 @@ impl Store {
             let common = count.iter().max_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0))).map(|x| x.0.clone()).unwrap_or_default();
             let mut over = Map::new();
             for (k, (v, t)) in keep {
-                if k == "p.blob" {
+                if is_blob_key(k) {
                     if let Some(h) = v.as_str() {
                         used.insert(h.to_string());
                     }
