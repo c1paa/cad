@@ -82,3 +82,5 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .log { display: flex; flex-direction: column; gap: 2px; } .log div { display: flex; gap: 8px; padding: 3px 0; color: var(--dim); } .log b { color: var(--text); font-weight: 550; } .log time { margin-left: auto; color: var(--faint); white-space: nowrap; }
 .spin { width: 13px; height: 13px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: sp .8s linear infinite; } @keyframes sp { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition: none !important; } }
+
+.knocks { position: fixed; top: 124px; left: 50%; transform: translateX(-50%); z-index: 70; display: grid; gap: 8px; } .knocks > div { display: flex; align-items: center; gap: 9px; background: var(--pane-solid); box-shadow: var(--shadow); border-radius: 10px; padding: 10px 14px; }

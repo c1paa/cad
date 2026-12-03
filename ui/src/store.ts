@@ -16,7 +16,7 @@ export interface Comp {
 }
 export interface Doc {
   id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[];
-  log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; plugins: Record<string, any>;
+  log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 
 /** What can be selected: geometry carries a reference that the tools understand. */
@@ -48,6 +48,7 @@ export const toasts = signal<{ id: number; text: string; kind: "error" | "info" 
 export const busy = signal(0);
 export const panel = signal<string | null>(null);
 export const dialog = signal<any>(null);
+export const knocks = signal<any[]>([]);
 export const menu = signal<{ x: number; y: number; items: any[] } | null>(null);
 export const people = signal<Record<string, any>>({});
 export const agents = signal<Record<string, number>>({});
@@ -137,6 +138,8 @@ export function start() {
       }
     } else if (m.t === "presence" && m.doc === docId.value) people.value = { ...people.value, [m.who.peer ?? m.who.id]: m.who };
     else if (m.t === "bye") { const p = { ...people.value }; delete p[m.peer]; people.value = p; }
+    else if (m.t === "knock") knocks.value = m.gone ? knocks.value.filter(k => k.knock !== m.knock) : [...knocks.value, m];
+    else if (m.t === "ended") toast(m.text, "error");
     else if (m.t === "people") panel.value === "share" && (panel.value = null, panel.value = "share");
     else if (m.t === "open") show(m.id);
   }, ok => { online.value = ok; if (ok) { loadState(); refresh(); } });
