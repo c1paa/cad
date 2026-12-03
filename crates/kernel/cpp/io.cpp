@@ -1,0 +1,350 @@
+// Files (BREP, STEP, IGES, meshes) and drawing views (hidden line removal, sections).
+#include "common.h"
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAlgoAPI_Section.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepGProp.hxx>
+#include <BRepLib.hxx>
+#include <BRepTools.hxx>
+#include <BinTools.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <GProp_GProps.hxx>
+#include <HLRAlgo_Projector.hxx>
+#include <HLRBRep_Algo.hxx>
+#include <HLRBRep_HLRToShape.hxx>
+#include <IFSelect_ReturnStatus.hxx>
+#include <IGESCAFControl_Reader.hxx>
+#include <IGESCAFControl_Writer.hxx>
+#include <IGESControl_Controller.hxx>
+#include <Interface_Static.hxx>
+#include <Message.hxx>
+#include <Message_Messenger.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Quantity_Color.hxx>
+#include <STEPCAFControl_Reader.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <STEPControl_Controller.hxx>
+#include <ShapeFix_Solid.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <TDF_Label.hxx>
+#include <NCollection_Sequence.hxx>
+#include <TDF_Tool.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <XCAFApp_Application.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <sstream>
+
+static std::mutex g_io; // the exchange library keeps global state
+
+extern "C" {
+
+uint8_t* tn_to_brep(const TnShape* t, size_t* len) {
+  TN_TRY
+  std::ostringstream os(std::ios::binary);
+  BinTools::Write(t->s, os, false, false, BinTools_FormatVersion_CURRENT);
+  std::string s = os.str();
+  uint8_t* p = (uint8_t*)malloc(s.size() + 1);
+  memcpy(p, s.data(), s.size());
+  *len = s.size();
+  return p;
+  TN_CATCH(nullptr)
+}
+
+TnShape* tn_from_brep(const uint8_t* d, size_t len) {
+  TN_TRY
+  TnShape* r = new TnShape;
+  std::string head((const char*)d, std::min<size_t>(len, 64));
+  std::istringstream is(std::string((const char*)d, len), std::ios::binary);
+  if (head.find("DBRep_DrawableShape") != std::string::npos || head.find("CASCADE Topology") != std::string::npos) {
+    BRep_Builder b;
+    BRepTools::Read(r->s, is, b);
+  } else BinTools::Read(r->s, is);
+  if (r->s.IsNull()) { delete r; TN_FAIL("the BREP data could not be read"); }
+  return r;
+  TN_CATCH(nullptr)
+}
+
+TnShape* tn_from_mesh(const float* p, uint32_t np, const uint32_t* idx, uint32_t ni, int* solid) {
+  TN_TRY
+  *solid = 0;
+  BRep_Builder b;
+  TnShape* r = new TnShape;
+  if (ni / 3 <= 60000) {
+    double xmin = 1e300, xmax = -1e300;
+    for (uint32_t i = 0; i < np * 3; i++) { xmin = std::min(xmin, (double)p[i]); xmax = std::max(xmax, (double)p[i]); }
+    BRepBuilderAPI_Sewing sew(std::max(1e-5, (xmax - xmin) * 1e-6));
+    for (uint32_t i = 0; i + 2 < ni; i += 3) {
+      gp_Pnt q[3];
+      for (int k = 0; k < 3; k++) { const float* v = p + 3 * idx[i + k]; q[k] = gp_Pnt(v[0], v[1], v[2]); }
+      if (q[0].Distance(q[1]) < 1e-7 || q[1].Distance(q[2]) < 1e-7 || q[0].Distance(q[2]) < 1e-7) continue;
+      gp_Vec n = gp_Vec(q[0], q[1]).Crossed(gp_Vec(q[0], q[2]));
+      if (n.Magnitude() < 1e-14) continue;
+      BRepBuilderAPI_MakePolygon poly(q[0], q[1], q[2], true);
+      BRepBuilderAPI_MakeFace mf(gp_Pln(q[0], gp_Dir(n)), poly.Wire());
+      if (mf.IsDone()) sew.Add(mf.Face());
+    }
+    sew.Perform();
+    TopoDS_Shape s = sew.SewedShape();
+    TopoDS_Compound c; b.MakeCompound(c);
+    int closed = 0, open = 0;
+    for (TopExp_Explorer ex(s, TopAbs_SHELL); ex.More(); ex.Next()) {
+      TopoDS_Shell sh = TopoDS::Shell(ex.Current());
+      if (BRep_Tool::IsClosed(sh)) {
+        ShapeFix_Solid fs;
+        TopoDS_Solid so = fs.SolidFromShell(sh);
+        b.Add(c, so); closed++;
+      } else open++;
+    }
+    if (closed && !open) {
+      ShapeUpgrade_UnifySameDomain u(c, true, true, false);
+      u.SetAngularTolerance(1e-4);
+      try { u.Build(); r->s = u.Shape(); } catch (...) { r->s = c; }
+      *solid = 1;
+      return r;
+    }
+  }
+  // not watertight or too large: keep as a triangulated face
+  occ::handle<Poly_Triangulation> tri = new Poly_Triangulation(np, ni / 3, false);
+  for (uint32_t i = 0; i < np; i++) tri->SetNode(i + 1, gp_Pnt(p[3 * i], p[3 * i + 1], p[3 * i + 2]));
+  for (uint32_t i = 0; i + 2 < ni; i += 3) tri->SetTriangle(i / 3 + 1, Poly_Triangle(idx[i] + 1, idx[i + 1] + 1, idx[i + 2] + 1));
+  tri->ComputeNormals();
+  TopoDS_Face f; b.MakeFace(f, tri);
+  r->s = f;
+  return r;
+  TN_CATCH(nullptr)
+}
+
+void tn_free_list(TnShape** l) { free(l); }
+
+static std::string label_name(const TDF_Label& l) {
+  occ::handle<TDataStd_Name> n;
+  if (l.FindAttribute(TDataStd_Name::GetID(), n)) {
+    TCollection_AsciiString s(n->Get(), 0);
+    const TCollection_ExtendedString& e = n->Get();
+    std::string r(e.LengthOfCString() + 1, '\0');
+    char* buf = &r[0];
+    int len = e.ToUTF8CString(buf);
+    r.resize(len);
+    return r;
+  }
+  return "";
+}
+
+struct Reader {
+  occ::handle<XCAFDoc_ShapeTool> st;
+  occ::handle<XCAFDoc_ColorTool> ct;
+  std::vector<TnShape*> shapes;
+  std::map<std::string, int> seen;
+  void color(std::string& o, const TDF_Label& l, const TopoDS_Shape& s) {
+    Quantity_Color c;
+    if (ct->GetColor(l, XCAFDoc_ColorSurf, c) || ct->GetColor(l, XCAFDoc_ColorGen, c) || (!s.IsNull() && (ct->GetColor(s, XCAFDoc_ColorSurf, c) || ct->GetColor(s, XCAFDoc_ColorGen, c)))) {
+      double r, g, b;
+      c.Values(r, g, b, Quantity_TOC_sRGB);
+      char h[8]; snprintf(h, sizeof h, "%02x%02x%02x", (int)(r * 255 + .5), (int)(g * 255 + .5), (int)(b * 255 + .5));
+      o += ",\"color\":\"#"; o += h; o += "\"";
+    }
+  }
+  void node(std::string& o, const TDF_Label& l, int depth) {
+    TDF_Label ref = l;
+    if (st->IsReference(l)) st->GetReferredShape(l, ref);
+    TopLoc_Location loc = st->GetLocation(l);
+    std::string nm = label_name(l), rn = label_name(ref);
+    if (nm.empty()) nm = rn;
+    o += "{\"name\":"; tn_jstr(o, nm);
+    o += ",\"part\":"; tn_jstr(o, rn);
+    TCollection_AsciiString entry; TDF_Tool::Entry(ref, entry);
+    o += ",\"key\":"; tn_jstr(o, entry.ToCString());
+    const gp_Trsf& t = loc.Transformation();
+    o += ",\"xf\":[";
+    for (int i = 1; i <= 3; i++) for (int j = 1; j <= 4; j++) { if (i > 1 || j > 1) o += ','; tn_jnum(o, t.Value(i, j)); }
+    o += "]";
+    if (st->IsAssembly(ref) && depth < 64) {
+      o += ",\"children\":[";
+      NCollection_Sequence<TDF_Label> cs; st->GetComponents(ref, cs);
+      for (int i = 1; i <= cs.Length(); i++) { if (i > 1) o += ','; node(o, cs.Value(i), depth + 1); }
+      o += "]";
+    } else {
+      auto it = seen.find(entry.ToCString());
+      int k;
+      TopoDS_Shape s = st->GetShape(ref);
+      if (it == seen.end()) {
+        k = shapes.size(); seen[entry.ToCString()] = k;
+        TnShape* x = new TnShape; x->s = s; shapes.push_back(x);
+      } else k = it->second;
+      o += ",\"shape\":" + std::to_string(k);
+      color(o, ref, s);
+    }
+    o += "}";
+  }
+};
+
+static occ::handle<TDocStd_Document> new_doc() {
+  occ::handle<TDocStd_Document> doc;
+  XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", doc);
+  return doc;
+}
+
+char* tn_read_cad(const char* path, int iges, TnShape*** out, int* n) {
+  std::lock_guard<std::mutex> g(g_io);
+  TN_TRY
+  Message::DefaultMessenger()->ChangePrinters().Clear();
+  occ::handle<TDocStd_Document> doc = new_doc();
+  if (iges) {
+    IGESCAFControl_Reader r;
+    r.SetNameMode(true); r.SetColorMode(true);
+    if (r.ReadFile(path) != IFSelect_RetDone) TN_FAIL("the IGES file could not be read");
+    if (!r.Transfer(doc)) TN_FAIL("the IGES file has no usable geometry");
+  } else {
+    STEPCAFControl_Reader r;
+    r.SetNameMode(true); r.SetColorMode(true);
+    if (r.ReadFile(path) != IFSelect_RetDone) TN_FAIL("the STEP file could not be read");
+    if (!r.Transfer(doc)) TN_FAIL("the STEP file has no usable geometry");
+  }
+  Reader rd;
+  rd.st = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+  rd.ct = XCAFDoc_DocumentTool::ColorTool(doc->Main());
+  NCollection_Sequence<TDF_Label> free_;
+  rd.st->GetFreeShapes(free_);
+  std::string o = "[";
+  for (int i = 1; i <= free_.Length(); i++) { if (i > 1) o += ','; rd.node(o, free_.Value(i), 0); }
+  o += "]";
+  *n = rd.shapes.size();
+  *out = (TnShape**)malloc(sizeof(TnShape*) * (rd.shapes.size() + 1));
+  for (size_t i = 0; i < rd.shapes.size(); i++) (*out)[i] = rd.shapes[i];
+  XCAFApp_Application::GetApplication()->Close(doc);
+  return tn_dup(o);
+  TN_CATCH(nullptr)
+}
+
+// nodes: parent[i] < i or -1; shapes[i] may be NULL for a pure assembly node; the same pointer may repeat (shared part)
+int tn_write_cad(const char* path, int iges, const TnShape* const* shapes, const char* const* names, const double* colors, const double* xf, const int* parent, int n) {
+  std::lock_guard<std::mutex> g(g_io);
+  TN_TRY
+  Message::DefaultMessenger()->ChangePrinters().Clear();
+  occ::handle<TDocStd_Document> doc = new_doc();
+  occ::handle<XCAFDoc_ShapeTool> st = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+  occ::handle<XCAFDoc_ColorTool> ct = XCAFDoc_DocumentTool::ColorTool(doc->Main());
+  XCAFDoc_ShapeTool::SetAutoNaming(false);
+  std::vector<TDF_Label> def(n);
+  std::map<const TnShape*, TDF_Label> parts;
+  auto nm = [&](const TDF_Label& l, const char* s) { TDataStd_Name::Set(l, TCollection_ExtendedString(s, true)); };
+  for (int i = 0; i < n; i++) {
+    if (shapes[i]) {
+      auto it = parts.find(shapes[i]);
+      if (it == parts.end()) {
+        def[i] = st->AddShape(shapes[i]->s, false);
+        nm(def[i], names[i]);
+        if (colors[3 * i] >= 0) ct->SetColor(def[i], Quantity_Color(colors[3 * i], colors[3 * i + 1], colors[3 * i + 2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
+        parts[shapes[i]] = def[i];
+      } else def[i] = it->second;
+    } else { def[i] = st->NewShape(); nm(def[i], names[i]); }
+    if (parent[i] >= 0) {
+      const double* m = xf + 12 * i;
+      gp_Trsf t; t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+      TDF_Label c = st->AddComponent(def[parent[i]], def[i], TopLoc_Location(t));
+      nm(c, names[i]);
+    }
+  }
+  st->UpdateAssemblies();
+  bool ok;
+  if (iges) {
+    IGESControl_Controller::Init();
+    IGESCAFControl_Writer w; w.SetColorMode(true); w.SetNameMode(true);
+    ok = w.Transfer(doc) && w.Write(path);
+  } else {
+    STEPControl_Controller::Init();
+    Interface_Static::SetIVal("write.surfacecurve.mode", 1);
+    Interface_Static::SetCVal("write.step.schema", "AP214IS");
+    STEPCAFControl_Writer w; w.SetColorMode(true); w.SetNameMode(true);
+    ok = w.Transfer(doc, STEPControl_AsIs) && w.Write(path) == IFSelect_RetDone;
+  }
+  XCAFApp_Application::GetApplication()->Close(doc);
+  if (!ok) { tn_set_error("the file could not be written"); return 0; }
+  return 1;
+  TN_CATCH(0)
+}
+
+// ---- drawing -------------------------------------------------------------------------------
+static void edge2d(std::string& o, const TopoDS_Edge& e, double tol, bool& first, const char* kind) {
+  BRepAdaptor_Curve c(e);
+  double u0 = c.FirstParameter(), u1 = c.LastParameter();
+  if (!std::isfinite(u0) || !std::isfinite(u1) || u1 - u0 < 1e-12) return;
+  if (!first) o += ','; first = false;
+  o += "{\"k\":\""; o += kind; o += "\",";
+  auto pt = [&](const gp_Pnt& p) { tn_jnum(o, p.X()); o += ','; tn_jnum(o, p.Y()); };
+  if (c.GetType() == GeomAbs_Line) { o += "\"t\":\"line\",\"p\":["; pt(c.Value(u0)); o += ','; pt(c.Value(u1)); o += "]}"; return; }
+  if (c.GetType() == GeomAbs_Circle) {
+    gp_Circ k = c.Circle();
+    if (std::fabs(std::fabs(k.Axis().Direction().Z()) - 1) < 1e-6) {
+      bool full = std::fabs(u1 - u0 - 2 * M_PI) < 1e-6;
+      o += full ? "\"t\":\"circle\",\"p\":[" : "\"t\":\"arc\",\"p\":[";
+      pt(k.Location()); o += ','; tn_jnum(o, k.Radius());
+      if (!full) {
+        gp_Pnt a = c.Value(u0), b = c.Value(u1);
+        double a0 = std::atan2(a.Y() - k.Location().Y(), a.X() - k.Location().X()), a1 = std::atan2(b.Y() - k.Location().Y(), b.X() - k.Location().X());
+        if (k.Axis().Direction().Z() < 0) std::swap(a0, a1);
+        while (a1 <= a0 + 1e-12) a1 += 2 * M_PI;
+        o += ','; tn_jnum(o, a0); o += ','; tn_jnum(o, a1);
+      }
+      o += "]}"; return;
+    }
+  }
+  GCPnts_TangentialDeflection d(c, 0.15, tol);
+  o += "\"t\":\"poly\",\"p\":[";
+  for (int i = 1; i <= d.NbPoints(); i++) { if (i > 1) o += ','; pt(d.Value(i)); }
+  o += "]}";
+}
+
+char* tn_hlr(const TnShape* const* l, int n, const double fr[12], double tol) {
+  TN_TRY
+  // frame: z towards the viewer, x to the right
+  gp_Ax3 f = tn_ax3(fr);
+  occ::handle<HLRBRep_Algo> h = new HLRBRep_Algo;
+  for (int i = 0; i < n; i++) h->Add(l[i]->s);
+  h->Projector(HLRAlgo_Projector(f.Ax2()));
+  h->Update();
+  h->Hide();
+  HLRBRep_HLRToShape s(h);
+  std::string o = "["; bool first = true;
+  auto put = [&](TopoDS_Shape c, const char* k) {
+    if (c.IsNull()) return;
+    BRepLib::BuildCurves3d(c);
+    for (TopExp_Explorer ex(c, TopAbs_EDGE); ex.More(); ex.Next()) edge2d(o, TopoDS::Edge(ex.Current()), tol, first, k);
+  };
+  put(s.VCompound(), "visible");
+  put(s.OutLineVCompound(), "visible");
+  put(s.Rg1LineVCompound(), "smooth");
+  put(s.HCompound(), "hidden");
+  put(s.OutLineHCompound(), "hidden");
+  o += "]";
+  return tn_dup(o);
+  TN_CATCH(nullptr)
+}
+
+char* tn_section(const TnShape* t, const double pl[12], double tol) {
+  TN_TRY
+  gp_Ax3 f = tn_ax3(pl);
+  BRepAlgoAPI_Section sec(t->s, gp_Pln(f), false);
+  sec.ComputePCurveOn1(false); sec.Approximation(true);
+  sec.Build();
+  if (!sec.IsDone()) TN_FAIL("section failed");
+  gp_Trsf tr; tr.SetTransformation(f);
+  TopoDS_Shape s = sec.Shape().Moved(TopLoc_Location(tr));
+  std::string o = "["; bool first = true;
+  for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) edge2d(o, TopoDS::Edge(ex.Current()), tol, first, "section");
+  o += "]";
+  return tn_dup(o);
+  TN_CATCH(nullptr)
+}
+
+} // extern C
