@@ -164,6 +164,25 @@ async fn mesh(State(a): S, Path(uid): Path<u64>) -> Response {
     }
 }
 
+/// The last strength result of a document: counts, positions, normals, displacements, stresses, triangles.
+async fn analysis(Path(id): Path<String>) -> Response {
+    let Some(x) = tenon_core::strength::LAST.lock().as_ref().and_then(|m| m.get(&id).cloned()) else { return StatusCode::NOT_FOUND.into_response() };
+    let f = &x.field;
+    let mut o: Vec<u8> = Vec::with_capacity(f.pos.len() * 40 + f.idx.len() * 4 + 16);
+    for v in [f.pos.len() as u32, (f.idx.len() / 3) as u32] {
+        o.extend(v.to_le_bytes());
+    }
+    for v in [x.max_s as f32, x.max_u as f32] {
+        o.extend(v.to_le_bytes());
+    }
+    for l in [&f.pos, &f.nrm, &f.u] {
+        l.iter().flatten().for_each(|v| o.extend(v.to_le_bytes()));
+    }
+    f.s.iter().for_each(|v| o.extend(v.to_le_bytes()));
+    f.idx.iter().for_each(|v| o.extend(v.to_le_bytes()));
+    ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], o).into_response()
+}
+
 async fn topo(State(a): S, Path(uid): Path<u64>) -> Response {
     match heavy(move || a.e.shape_by_uid(uid).map(|s| serde_json::to_string(&*s.topo()).unwrap_or_default())).await {
         Ok(Some(t)) => ([(header::CONTENT_TYPE, "application/json")], t).into_response(),
@@ -370,6 +389,7 @@ pub async fn start(port: u16) -> Result<Running, String> {
         .route("/api/doc/{id}", get(doc))
         .route("/api/mesh/{uid}", get(mesh))
         .route("/api/topo/{uid}", get(topo))
+        .route("/api/analysis/{doc}", get(analysis))
         .route("/api/preview", post(preview))
         .route("/api/state_at", post(state_at))
         .route("/api/solve", post(solve))

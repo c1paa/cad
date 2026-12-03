@@ -15,6 +15,15 @@ pub struct Item {
     pub hot_edges: Vec<usize>,
     /// drawn as a pale ghost
     pub ghost: bool,
+    /// triangles in place of the body, in world coordinates, with a colour per corner
+    pub paint: Option<Arc<Paint>>,
+}
+
+pub struct Paint {
+    pub pos: Vec<[f32; 3]>,
+    pub nrm: Vec<[f32; 3]>,
+    pub idx: Vec<u32>,
+    pub col: Vec<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +85,7 @@ struct Tri {
     p: [Vec3; 3],
     n: [Vec3; 3],
     c: [u8; 3],
+    vc: Option<[[u8; 3]; 3]>,
     id: u32,
     ghost: bool,
 }
@@ -125,6 +135,17 @@ pub fn view(items: &[Item], dir: &Value, o: &Opts) -> Result<(Image, Vec<Value>)
     let mut ids: Vec<(usize, usize)> = vec![(usize::MAX, 0)]; // item, face
     for (k, (it, m)) in items.iter().zip(&meshes).enumerate() {
         let v3 = |p: &[f32; 3]| DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64);
+        if let Some(pt) = &it.paint {
+            let id = ids.len() as u32;
+            ids.push((k, 0));
+            let pos: Vec<Vec3> = pt.pos.iter().map(|p| to(v3(p))).collect();
+            let nrm: Vec<Vec3> = pt.nrm.iter().map(|n| { let q = v3(n); Vec3::new(q.dot(right) as f32, q.dot(upv) as f32, q.dot(d) as f32) }).collect();
+            for t in pt.idx.chunks(3) {
+                let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+                tris.push(Tri { p: [pos[a], pos[b], pos[c]], n: [nrm[a], nrm[b], nrm[c]], c: pt.col[a], vc: Some([pt.col[a], pt.col[b], pt.col[c]]), id, ghost: false });
+            }
+            continue;
+        }
         let pos: Vec<Vec3> = m.pos.iter().map(|p| to(it.xf.pt(v3(p)))).collect();
         let nrm: Vec<Vec3> = m.nrm.iter().map(|n| { let q = it.xf.dir(v3(n)); Vec3::new(q.dot(right) as f32, q.dot(upv) as f32, q.dot(d) as f32) }).collect();
         for f in 0..m.face_start.len() - 1 {
@@ -133,7 +154,7 @@ pub fn view(items: &[Item], dir: &Value, o: &Opts) -> Result<(Image, Vec<Value>)
             let col = if it.hot_faces.contains(&f) { HOT } else { it.color };
             for t in m.idx[m.face_start[f] as usize..m.face_start[f + 1] as usize].chunks(3) {
                 let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
-                tris.push(Tri { p: [pos[a], pos[b], pos[c]], n: [nrm[a], nrm[b], nrm[c]], c: col, id, ghost: it.ghost });
+                tris.push(Tri { p: [pos[a], pos[b], pos[c]], n: [nrm[a], nrm[b], nrm[c]], c: col, vc: None, id, ghost: it.ghost });
             }
         }
     }
@@ -217,7 +238,11 @@ pub fn view(items: &[Item], dir: &Value, o: &Opts) -> Result<(Image, Vec<Value>)
                         } else {
                             dep[i] = z;
                             idb[i] = t.id;
-                            col[i] = [s(t.c[0]) as u8, s(t.c[1]) as u8, s(t.c[2]) as u8];
+                            let c = match t.vc {
+                                Some(v) => std::array::from_fn(|q| (v[0][q] as f32 * w0 + v[1][q] as f32 * w1 + v[2][q] as f32 * w2) as u8),
+                                None => t.c,
+                            };
+                            col[i] = [s(c[0]) as u8, s(c[1]) as u8, s(c[2]) as u8];
                         }
                     }
                 }

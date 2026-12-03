@@ -211,6 +211,12 @@ export async function measure(l: Sel[]) {
   if (g[1]) { a.b = S.asRef(g[1]); if (g[1].path && g[1].path !== g[0].path) a.b_instance = g[1].path; }
   S.measured.value = await S.run("measure", a, true);
 }
+/** Strength: faces for supports and loads are clicked in the view. */
+export function startStudy() {
+  endCommand();
+  const st = S.doc.value?.studies?.[0]?.p;
+  S.cmd.value = { kind: "study", comp: S.active.value.comp, field: st ? null : "support", supports: st?.supports ?? [], loads: st?.loads ?? [], quality: st?.quality ?? "normal", result: null, scale: 0 };
+}
 export function startJoint(editing?: S.Joint) {
   endCommand();
   const p = editing?.params ?? {};
@@ -240,6 +246,15 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
   if (!s) return c.kind !== "measure" ? true : false;
   if (c.kind === "sketchplane") { if (frameOf(s) && (s.comp === c.comp)) newSketch(s); return true; }
   if (c.kind === "measure") { const l = c.picks.some((p: Sel) => S.same(p, s)) ? c.picks.filter((p: Sel) => !S.same(p, s)) : [...c.picks.slice(-1), s]; measure(l); return true; }
+  if (c.kind === "study") {
+    if (s.kind !== "face" || !c.field) return true;
+    const a = S.active.value.path, rest = a ? s.path.slice(a.length + 1) : s.path;
+    const v: any = { faces: S.asRef(s) };
+    if (rest) v.on = rest;
+    if (c.field === "support") S.cmd.value = { ...c, supports: [...c.supports, { ...v, kind: "fixed" }] };
+    else S.cmd.value = { ...c, loads: [...c.loads, { ...v, force: 100 }] };
+    return true;
+  }
   if (c.kind === "joint" && c.field) {
     const a = S.active.value.path, rest = a ? s.path.slice(a.length + 1) : s.path;
     const v: any = { ref: S.asRef(s) };
@@ -275,6 +290,7 @@ export function allowed(): (k: Sel["kind"]) => boolean {
   if (c.kind === "sketchplane") return k => k === "plane" || k === "face";
   if (c.kind === "measure") return k => ["face", "edge", "vertex"].includes(k);
   if (c.kind === "joint") return k => !!c.field && ["face", "edge", "vertex"].includes(k);
+  if (c.kind === "study") return k => !!c.field && k === "face";
   if (c.kind === "move") return () => false;
   if (c.type === "hole") return k => k === "face" || k === "sketch";
   const p = c.spec?.params.find((p: any) => p.name === c.field);

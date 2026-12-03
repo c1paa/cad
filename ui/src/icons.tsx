@@ -39,6 +39,7 @@ const I: Record<string, [string?, string?, string?]> = {
   measure: ["M3 15L15 3l6 6L9 21z", "M3 15L15 3l6 6L9 21zM6.500 11.500l2 2M9.500 8.500l3 3M12.500 5.500l2 2"],
   section: ["M4 8l8-4v16l-8-4z", "M12 4l8 4v8l-8 4-8-4V8z", "M12 2v20"],
   properties: ["M4 4h16v16H4z", "M4 4h16v16H4z", "M8 9h8M8 12h8M8 15h5"],
+  stress: ["M3 15h18v4H3z", "M3 15h18v4H3zM6 15v-3M12 11V4M9 7l3-3 3 3M18 15v-3"],
   check: ["M3 12a9 9 0 1018 0 9 9 0 00-18 0z", "M3 12a9 9 0 1018 0 9 9 0 00-18 0z", "M8 12l3 3 5-6"],
   bom: ["M4 4h16v4H4z", "M4 4h16v16H4zM4 8h16M4 12h16M4 16h16M9 8v12"],
   drawing: ["M14 15h7v5h-7z", "M3 4h18v16H3zM14 15h7M14 15v5", "M6 8h5v4H6zM6 15h5M14 8h4"],

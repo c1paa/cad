@@ -505,6 +505,30 @@ export class Viewport {
     into.add(l);
   }
 
+  /** Colours of a strength result in place of the bodies. */
+  field: THREE.Mesh | null = null;
+  showField(b: ArrayBuffer | null, scale = 0) {
+    if (this.field) { this.scene.remove(this.field); this.field.geometry.dispose(); this.field = null; }
+    this.bodies.visible = !b;
+    if (b) {
+      const h = new Uint32Array(b, 0, 2), top = new Float32Array(b, 8, 2)[0], nv = h[0], nt = h[1];
+      let o = 16;
+      const F = (k: number) => { const a = new Float32Array(b.slice(o, o + k * 4)); o += k * 4; return a; };
+      const pos = F(nv * 3), nrm = F(nv * 3), u = F(nv * 3), s = F(nv), idx = new Uint32Array(b.slice(o, o + nt * 12));
+      if (scale) for (let i = 0; i < pos.length; i++) pos[i] += u[i] * scale;
+      const col = new Float32Array(nv * 3), K = [[0, 40, 80, 220], [0.25, 30, 190, 230], [0.5, 60, 200, 80], [0.75, 245, 210, 40], [1, 225, 40, 30]];
+      for (let i = 0; i < nv; i++) {
+        const t = Math.min(1, Math.max(0, s[i] / top)), k = Math.min(3, Math.floor(t * 4)), f = (t - K[k][0]) * 4;
+        for (let c = 0; c < 3; c++) col[i * 3 + c] = (K[k][c + 1] + (K[k + 1][c + 1] - K[k][c + 1]) * f) / 255;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+      this.field = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+      this.scene.add(this.field);
+    }
+    this.invalidate();
+  }
+
   setClip(f: Frame | null, flip = false) {
     this.clip = f ? new THREE.Plane(V(f.z).multiplyScalar(flip ? 1 : -1), V(f.o).dot(V(f.z)) * (flip ? -1 : 1)) : null;
     this.mats.clear();
