@@ -65,7 +65,8 @@ TnShape* tn_from_brep(const uint8_t* d, size_t len) {
   TnShape* r = new TnShape;
   std::string head((const char*)d, std::min<size_t>(len, 64));
   std::istringstream is(std::string((const char*)d, len), std::ios::binary);
-  if (head.find("DBRep_DrawableShape") != std::string::npos || head.find("CASCADE Topology") != std::string::npos) {
+  // both flavours mention "CASCADE Topology", the binary one starts with "Open"
+  if (head.find("DBRep_DrawableShape") != std::string::npos || (head.find("CASCADE Topology") != std::string::npos && head.find("Open CASCADE") == std::string::npos)) {
     BRep_Builder b;
     BRepTools::Read(r->s, is, b);
   } else BinTools::Read(r->s, is);

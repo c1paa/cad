@@ -410,6 +410,45 @@ fn far(st: &State, o: DVec3) -> f64 {
     ((hi - lo).length() + (o - (lo + hi) / 2.0).length()) * 1.5 + 10.0
 }
 
+/// Geometry of the model projected into a sketch plane.
+pub fn external(st: &State, fr: &Frame, v: &Value) -> R<Curve> {
+    if let Some(s) = v.as_str().or(v["ref"].as_str()) {
+        // geometry of another sketch
+        if let Some((a, e)) = s.split_once('.') {
+            if let Some(k) = st.sketches.get(st.fid(a)) {
+                if let Some(en) = k.solved.ent(e) {
+                    if let Some(Curve::Line { a, b }) = en.curves.first() {
+                        let (x, y) = (fr.to2d(k.frame.at(a[0], a[1])), fr.to2d(k.frame.at(b[0], b[1])));
+                        return Ok(Curve::Line { a: [x.0, x.1], b: [y.0, y.1] });
+                    }
+                    if k.frame.z.dot(fr.z).abs() > 0.9999 {
+                        if let Some(Curve::Circle { c, r }) = en.curves.first() {
+                            let x = fr.to2d(k.frame.at(c[0], c[1]));
+                            return Ok(Curve::Circle { c: [x.0, x.1], r: *r });
+                        }
+                    }
+                }
+                let q = st.point(v)?;
+                let x = fr.to2d(q);
+                return Ok(Curve::Line { a: [x.0, x.1], b: [x.0, x.1] });
+            }
+        }
+        if kind_of(s) == "vertex" {
+            let x = fr.to2d(st.vertex(s, v.get("at").and_then(vec3))?);
+            return Ok(Curve::Line { a: [x.0, x.1], b: [x.0, x.1] });
+        }
+    }
+    let a = st.edges(v)?[0];
+    st.bodies[a.body].shape.project_edge(a.idx, fr)
+}
+
+/// Plane of a sketch feature.
+pub fn sketch_frame(st: &State, p: &Map<String, Value>, scope: &Scope) -> R<Frame> {
+    let fr = st.plane(p.get("plane").unwrap_or(&Value::Null))?;
+    let o = p.get("offset").filter(|v| !v.is_null()).map_or(Ok(0.0), |v| scope.num(v)).map_err(|e| format!("offset: {e}"))?;
+    Ok(fr.offset(o))
+}
+
 /// Runs a feature. Returns warnings.
 pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
     let spec = spec::spec(&f.ty).ok_or_else(|| format!("unknown feature type '{}'", f.ty))?;
@@ -424,38 +463,8 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
     let targets = p.raw("targets");
     match f.ty.as_str() {
         "sketch" => {
-            let mut fr = st.plane(&p.raw("plane"))?;
-            fr = fr.offset(p.num("offset")?);
-            let ext = |v: &Value| -> R<Curve> {
-                if let Some(s) = v.as_str().or(v["ref"].as_str()) {
-                    // geometry of another sketch
-                    if let Some((a, e)) = s.split_once('.') {
-                        if let Some(k) = st.sketches.get(st.fid(a)) {
-                            if let Some(en) = k.solved.ent(e) {
-                                if let Some(Curve::Line { a, b }) = en.curves.first() {
-                                    let (x, y) = (fr.to2d(k.frame.at(a[0], a[1])), fr.to2d(k.frame.at(b[0], b[1])));
-                                    return Ok(Curve::Line { a: [x.0, x.1], b: [y.0, y.1] });
-                                }
-                                if k.frame.z.dot(fr.z).abs() > 0.9999 {
-                                    if let Some(Curve::Circle { c, r }) = en.curves.first() {
-                                        let x = fr.to2d(k.frame.at(c[0], c[1]));
-                                        return Ok(Curve::Circle { c: [x.0, x.1], r: *r });
-                                    }
-                                }
-                            }
-                            let q = st.point(v)?;
-                            let x = fr.to2d(q);
-                            return Ok(Curve::Line { a: [x.0, x.1], b: [x.0, x.1] });
-                        }
-                    }
-                    if kind_of(s) == "vertex" {
-                        let x = fr.to2d(st.vertex(s, v.get("at").and_then(vec3))?);
-                        return Ok(Curve::Line { a: [x.0, x.1], b: [x.0, x.1] });
-                    }
-                }
-                let a = st.edges(v)?[0];
-                st.bodies[a.body].shape.project_edge(a.idx, &fr)
-            };
+            let fr = sketch_frame(st, &f.p, cx.scope)?;
+            let ext = |v: &Value| external(st, &fr, v);
             let solved = sketch::solve(&f.ents, &f.cons, cx.scope, &ext, None);
             let errs = solved.errors.clone();
             st.sketches.insert(id.into(), Arc::new(SketchOut { frame: fr, solved, regions: OnceLock::new() }));

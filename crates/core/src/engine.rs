@@ -73,6 +73,8 @@ pub enum Event {
 }
 
 type Listener = Box<dyn Fn(&Event) + Send + Sync>;
+/// Network functions live in the application: (action, document, arguments).
+pub type Net = Box<dyn Fn(&str, Option<&str>, &Value) -> R<Value> + Send + Sync>;
 
 pub struct Engine {
     pub docs: RwLock<BTreeMap<String, Arc<Doc>>>,
@@ -83,6 +85,7 @@ pub struct Engine {
     /// shapes shown outside of documents: previews
     pub extra: Mutex<VecDeque<Shape>>,
     pub agents: Mutex<BTreeMap<String, Instant>>,
+    pub net: RwLock<Option<Net>>,
     me: Weak<Engine>,
 }
 
@@ -135,6 +138,7 @@ impl Engine {
             lib: Default::default(),
             extra: Default::default(),
             agents: Default::default(),
+            net: Default::default(),
             me: me.clone(),
         });
         e.reload_library();
@@ -390,14 +394,14 @@ impl Engine {
 
     /// The only way to change a document. `f` turns the current state into field assignments.
     /// Returns the document state after recomputation of what the edit touched.
-    pub fn edit<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>)> {
+    pub fn edit<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>, Option<Tx>)> {
         let (tx, t) = {
             let mut s = d.store.lock();
             let v = s.view();
             let (sets, t) = f(&mut s, &v)?;
             (s.commit(label, by, sets), t)
         };
-        let Some(tx) = tx else { return Ok((t, d.snap())) };
+        let Some(tx) = tx else { return Ok((t, d.snap(), None)) };
         d.rev.fetch_add(1, Ordering::Relaxed);
         d.dirty.store(true, Ordering::Relaxed);
         let mut objects: Vec<String> = tx.ops.iter().map(|o| o.o.clone()).collect();
@@ -414,13 +418,35 @@ impl Engine {
         {
             let mut u = d.undo.lock();
             let e = u.entry(by.to_string()).or_default();
-            e.0.push(tx);
+            e.0.push(tx.clone());
             e.1.clear();
             if e.0.len() > 500 {
                 e.0.remove(0);
             }
         }
-        Ok((t, self.recompute(d, None)))
+        Ok((t, self.recompute(d, None), Some(tx)))
+    }
+
+    /// Takes back a transaction that turned out bad, as if it had never been made.
+    pub fn rollback(&self, d: &Arc<Doc>, by: &str, tx: &Tx) -> Arc<Snap> {
+        let back = d.store.lock().revert(tx, "rollback", by);
+        if let Some(e) = d.undo.lock().get_mut(by) {
+            if let Some(i) = e.0.iter().rposition(|x| x.ops.first() == tx.ops.first()) {
+                e.0.remove(i);
+            }
+        }
+        {
+            let mut l = d.log.lock();
+            if let Some(i) = l.iter().rposition(|x| x.label == tx.label && x.by == by && x.time == tx.time) {
+                l.remove(i);
+            }
+        }
+        if let Some(b) = back {
+            self.emit(Event::Ops(d.id.clone(), Arc::new(b.ops)));
+            d.rev.fetch_add(1, Ordering::Relaxed);
+            return self.recompute(d, None);
+        }
+        d.snap()
     }
 
     /// Undoes or redoes the last own change of an author.
