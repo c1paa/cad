@@ -13,6 +13,11 @@ import type { Sel, V3 } from "./store";
 import { camTick, THREE, vec, Viewport } from "./viewport";
 
 if (api.isNative) document.documentElement.classList.add("native");
+// errors of the interface go to the same log as the program's
+let sent = 0;
+const report = (message: string, stack?: string) => { if (sent++ < 50) api.post("/api/log", { message, stack }).catch(() => {}); };
+addEventListener("error", e => report(String(e.message), e.error?.stack));
+addEventListener("unhandledrejection", e => report("unhandled: " + String(e.reason?.message ?? e.reason), e.reason?.stack));
 const mq = matchMedia("(prefers-color-scheme: dark)");
 const dark = () => (S.opts.value.theme === "system" ? mq.matches : S.opts.value.theme === "dark");
 

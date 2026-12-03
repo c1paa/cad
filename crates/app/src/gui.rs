@@ -59,11 +59,14 @@ fn menu() -> Menu {
     let _ = view.append_items(&[&item("fit", "Fit", Some((cmd, Code::Digit0))), &item("palette", "Commands…", Some((cmd, Code::KeyK))), &PredefinedMenuItem::separator(), &PredefinedMenuItem::fullscreen(None)]);
     let win = Submenu::new("Window", true);
     let _ = win.append_items(&[&PredefinedMenuItem::minimize(None), &PredefinedMenuItem::maximize(None)]);
-    let _ = m.append_items(&[&app, &file, &edit, &view, &win]);
+    let help = Submenu::new("Help", true);
+    let _ = help.append_items(&[&item("show_logs", "Show Logs", None)]);
+    let _ = m.append_items(&[&app, &file, &edit, &view, &win, &help]);
     m
 }
 
 pub fn run(file: Option<String>) -> Result<(), String> {
+    tenon_core::log::window_opened();
     let rt = crate::runtime();
     // a server started by an agent keeps running; the window then shows its documents
     let own = match client::running() {
@@ -122,6 +125,7 @@ pub fn run(file: Option<String>) -> Result<(), String> {
         *flow = ControlFlow::Wait;
         let js = |s: String| drop(view.evaluate_script(&s));
         match e {
+            Event::UserEvent(Msg::Menu(id)) if id == "show_logs" => tenon_core::log::reveal(),
             Event::UserEvent(Msg::Menu(id)) => js(format!("window.__menu&&window.__menu({})", json!(id))),
             Event::UserEvent(Msg::Ipc(v)) => {
                 let id = v["id"].as_u64().unwrap_or(0);
@@ -167,6 +171,7 @@ pub fn run(file: Option<String>) -> Result<(), String> {
                 if let Some(s) = &own {
                     s.stop();
                 }
+                tenon_core::log::window_closed();
             }
             _ => {}
         }

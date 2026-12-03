@@ -100,8 +100,10 @@ try:
     carl.call("feature_add", doc=copy, type="box", params={"size": [1, 1, 1], "at": [90, 0, 0]})
     print("ok   an own copy can be changed")
     # found in the local network, let in by the person there
-    wait("documents nearby are found", lambda: [n["name"] for n in carl.call("share", action="nearby")["nearby"]], ["Shared"])
-    near = carl.call("share", action="nearby")["nearby"][0]["url"].replace(re.findall(r"//([^:/]+)", carl.call("share", action="nearby")["nearby"][0]["url"])[0], "127.0.0.1")
+    # other copies of Tenon in the same network may share documents too
+    wait("documents nearby are found", lambda: "Shared" in [n["name"] for n in carl.call("share", action="nearby")["nearby"]], True)
+    near = [n["url"] for n in carl.call("share", action="nearby")["nearby"] if n["name"] == "Shared"][0]
+    near = near.replace(re.findall(r"//([^:/]+)", near)[0], "127.0.0.1")
     ask = subprocess.Popen([exe, "call", "share", json.dumps({"action": "join", "url": near})], env=carl.env, stdout=subprocess.PIPE, text=True)
     wait("somebody knocks", lambda: [k["name"] for k in anna.call("share")["knocking"]] != [], True)
     srv = json.load(open(os.path.join(anna.env["TENON_HOME"], "server.json")))

@@ -376,7 +376,7 @@ impl Engine {
                 }
             }
             if let Err(e) = self.save(&d) {
-                eprintln!("autosave: {e}");
+                crate::log::error(&format!("autosave: {e}"));
             }
             if stale && { let v = &d.snap().view; v.comps.values().any(|c| c.link.is_object()) || !v.param_links.is_empty() } {
                 self.recompute(&d, None);

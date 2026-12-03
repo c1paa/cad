@@ -30,6 +30,7 @@ git clone https://github.com/c1paa/cad.git && cd cad
 scripts/package-mac.sh
 ```
 
+The Rust version comes from `rust-toolchain.toml` and rustup installs it by itself (Rust 1.99 runs out of memory on this project).
 The first run compiles the geometry kernel, which takes 30 to 60 minutes; after that a build takes a few minutes. The results are
 `dist/Tenon.app`, to be moved to Applications, and a disk image to give to others. If the build stops, the end of `dist/build.log`
 says why. On Linux run `scripts/package-linux.sh` (needs `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev`), on Windows
@@ -47,6 +48,12 @@ A build signed with an Apple Developer ID and notarized opens everywhere: set `C
 `NOTARY_KEY_ID`, `NOTARY_ISSUER` for `scripts/package-mac.sh`, or the secrets of the release workflow. Without them, the
 application opens on the computer that built it; on another one macOS refuses at first: open System Settings, Privacy & Security,
 scroll down and press Open Anyway next to Tenon.
+
+### When something goes wrong
+
+Tenon writes what it does, its errors and its crashes to `~/Library/Logs/Tenon/tenon.log` (on Linux and Windows `logs/` in the
+data folder). Help → Show Logs opens the folder, `tenon logs` prints the end of the file. After a crash the window says so the next
+time it opens. Send the file along with what you were doing.
 
 ## Connect an agent
 

@@ -5,6 +5,7 @@ pub mod eval;
 pub mod feature;
 pub mod motion;
 pub mod geo;
+pub mod log;
 pub mod plugin;
 pub mod publish;
 pub mod sketch;

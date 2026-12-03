@@ -3901,6 +3901,7 @@ dependencies = [
  "flate2",
  "font8x8",
  "glam",
+ "libc",
  "parking_lot",
  "png",
  "rayon",

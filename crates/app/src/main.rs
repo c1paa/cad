@@ -25,6 +25,7 @@ const HELP: &str = "Tenon CAD
   tenon convert IN OUT          import a file and export it in another format
   tenon onshape URL OUT.json    save an Onshape part studio with its features (needs your API keys)
   tenon server [--help]         server for sharing: live collaboration, web view, accounts, catalogue
+  tenon logs [N]                where the log is, and its last N lines (crashes and errors)
   tenon version
 ";
 
@@ -37,12 +38,28 @@ fn runtime() -> tokio::runtime::Runtime {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn")).collect();
     let opt = |n: &str| a.iter().position(|x| x == n).and_then(|i| a.get(i + 1)).cloned();
+    let background = a.iter().any(|x| x == "--background");
+    use tenon_core::log;
+    match a.first().map(|s| s.as_str()) {
+        Some("mcp") => log::init("mcp", false),
+        Some("serve") => log::init("server", background),
+        Some("server" | "sync-server") => log::init("relay", false),
+        Some("call" | "run" | "convert" | "onshape") => log::init("cli", false),
+        Some("tools" | "setup" | "version" | "--version" | "-V" | "help" | "--help" | "-h" | "logs") => {}
+        _ => log::init("window", true),
+    }
     let r: Result<(), String> = match a.first().map(|s| s.as_str()) {
         Some("mcp") => {
             mcp::stdio(opt("--name"));
             Ok(())
         }
-        Some("serve") => serve(opt("--port").and_then(|p| p.parse().ok()).unwrap_or(7717), a.iter().any(|x| x == "--background")),
+        Some("serve") => serve(opt("--port").and_then(|p| p.parse().ok()).unwrap_or(7717), background),
+        Some("logs") => {
+            let p = log::path();
+            println!("{}\n", log::tail(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(60)));
+            println!("The log: {}\nOlder ones next to it. Send it with a description of what happened.", p.display());
+            Ok(())
+        }
         Some("call") => call(&a),
         Some("run") => run_script(&a),
         Some("tools") => list(a.get(1)),
@@ -76,6 +93,7 @@ fn main() {
         f => window(f.map(String::from)),
     };
     if let Err(e) = r {
+        log::error(&e);
         eprintln!("{e}");
         std::process::exit(1);
     }
@@ -113,6 +131,7 @@ fn serve(port: u16, background: bool) -> Result<(), String> {
             }
         }
         s.stop();
+        tenon_core::log::info("the server stopped");
         Ok(())
     })
 }

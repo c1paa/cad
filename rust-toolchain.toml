@@ -1,0 +1,5 @@
+# The compiler every build uses: rustup installs it by itself. 1.99 runs out of memory on the AppKit
+# bindings (objc2-app-kit) and macOS kills it; change this only after a full build with the new version.
+[toolchain]
+channel = "1.98.1"
+profile = "minimal"

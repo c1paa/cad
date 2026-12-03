@@ -6,6 +6,14 @@ cd "$(dirname "$0")/.."
 miss=""
 for t in cmake cargo node npm; do command -v $t >/dev/null || miss="$miss $t"; done
 [ -z "$miss" ] || { echo "Missing:$miss. Install them first, see README, \"Install\"."; exit 1; }
+# rustup takes the compiler named in rust-toolchain.toml; another one may not build Tenon
+want=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+if command -v rustup >/dev/null; then
+  rustup toolchain install "$want" --profile minimal >/dev/null 2>&1 || rustup show >/dev/null
+elif ! rustc --version | grep -q " $want "; then
+  echo "Note: Tenon is built with Rust $want, this computer has $(rustc --version | cut -d' ' -f2). Rust 1.99 runs out of memory"
+  echo "on it. Install Rust from https://rustup.rs to get the right version by itself."
+fi
 [ "$(uname -m)" = arm64 ] || echo "Note: only tried on Macs with Apple silicon."
 free=$(df -g . | awk 'NR==2 {print $4}')
 need=6; [ -f "${TENON_OCCT_DIR:-${TENON_BUILD_CACHE:-$HOME/Library/Caches/tenon-build}/occt}/lib/libTKernel.a" ] || need=14
@@ -22,7 +30,11 @@ scripts/build-occt.sh
 if ! cargo build --release -p tenon -j "$jobs" 2>&1 | tee -a "$LOG"; then
   grep -q "SIGKILL" "$LOG" || exit 1
   echo "The system ran out of memory and stopped a compiler. Going on with 2 at a time…" | tee -a "$LOG"
-  cargo build --release -p tenon -j 2 2>&1 | tee -a "$LOG"
+  if ! cargo build --release -p tenon -j 2 2>&1 | tee -a "$LOG"; then
+    [ "$(grep -c SIGKILL "$LOG")" -ge 2 ] || exit 1
+    echo "Again. Going on with one at a time; close other programs if you can…" | tee -a "$LOG"
+    cargo build --release -p tenon -j 1 2>&1 | tee -a "$LOG"
+  fi
 fi
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=dist/Tenon.app
