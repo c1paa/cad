@@ -219,6 +219,20 @@ fn extrude_extents_and_taper() {
     t.add("extrude", json!({"profile": "f1", "distance": 10, "taper": -10}));
     let b = 20.0 - 2.0 * 10.0 * (10f64).to_radians().tan();
     near(t.vol(), 10.0 / 3.0 * (400.0 + b * b + 20.0 * b));
+    // round and rounded profiles take other paths through the kernel
+    for (a, sh) in [(5.0f64, json!([{"type": "circle", "center": [0, 0], "d": 20}])), (-5.0, json!([{"type": "circle", "center": [0, 0], "d": 20}]))] {
+        let mut t = T::new(&[]);
+        t.add("sketch", json!({"plane": "XY", "shapes": sh}));
+        t.add("extrude", json!({"profile": "f1", "distance": 10, "taper": a}));
+        let r = 10.0 + 10.0 * a.to_radians().tan();
+        near(t.vol(), PI * 10.0 / 3.0 * (100.0 + r * r + 10.0 * r));
+    }
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "center": [0, 0], "w": 40, "h": 20, "r": 5}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 10, "taper": -5}));
+    let full = (800.0 - (100.0 - PI * 25.0)) * 10.0;
+    let v = t.vol();
+    assert!(v < full * 0.97 && v > full * 0.85, "{v} {full}");
 }
 
 #[test]

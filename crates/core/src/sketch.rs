@@ -1052,19 +1052,23 @@ impl<'a> Maker<'a> {
                 let a0 = ang.to_radians() - pi / 2.0 - pi / n as f64;
                 let p: Vec<Value> = (0..n).map(|i| { let t = a0 + 2.0 * pi * i as f64 / n as f64; json!([o[0] + rv * t.cos(), o[1] + rv * t.sin()]) }).collect();
                 let l: Vec<String> = (0..n).map(|i| self.ent(base(json!({"type": "line", "a": p[i], "b": p[(i + 1) % n]})))).collect();
-                let k = self.ent(json!({"type": "circle", "c": o, "r": size / 2.0, "construction": true}));
+                // vertices on one circle with equal sides: that is what makes a polygon regular
+                let k = self.ent(json!({"type": "circle", "c": o, "r": rv, "construction": true}));
                 for i in 0..n {
                     self.con("coincident", &[&format!("{}.b", l[i]), &format!("{}.a", l[(i + 1) % n])], None);
-                    if flats {
-                        self.con("tangent", &[&l[i], &k], None);
-                    } else {
-                        self.con("coincident", &[&format!("{}.a", l[i]), &k], None);
-                    }
+                    self.con("coincident", &[&format!("{}.a", l[i]), &k], None);
                 }
                 self.con("equal", &l.iter().map(|x| x.as_str()).collect::<Vec<_>>(), None);
                 if dims {
                     self.pin(&format!("{k}.c"), &c)?;
-                    self.con("diameter", &[&k], Some(if flats { &af } else { &d }));
+                    if flats {
+                        let q = self.ent(json!({"type": "circle", "c": o, "r": size / 2.0, "construction": true}));
+                        self.con("concentric", &[&format!("{q}.c"), &format!("{k}.c")], None);
+                        self.con("tangent", &[&l[0], &q], None);
+                        self.con("diameter", &[&q], Some(&af));
+                    } else {
+                        self.con("diameter", &[&k], Some(&d));
+                    }
                     if ang == 0.0 {
                         self.con("horizontal", &[&l[0]], None);
                     } else {
