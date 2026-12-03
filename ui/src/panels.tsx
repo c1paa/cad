@@ -118,12 +118,12 @@ export function TopBar() {
 
 // ---------------------------------------------------------------- browser
 const open = new Map<string, boolean>();
-function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, menu, badge, rename, color }: any) {
-  const tick = useSignal(0), ed = useSignal(false), isOpen = open.get(k) ?? (d < 2);
+function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, menu, badge, rename, color, shut, pad }: any) {
+  const tick = useSignal(0), ed = useSignal(false), isOpen = open.get(k) ?? (d < 2 && !shut);
   tick.value;
   return (
     <>
-      <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} style={{ paddingLeft: 4 + d * 13 + "px" }} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
+      <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} style={{ paddingLeft: 4 + (pad ?? d) * 13 + "px" }} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
         <span class={"tw" + (isOpen ? " open" : "")} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}>{sub ? <Icon n="chev" size={11} /> : null}</span>
         <span class="ic"><Icon n={icon} size={16} /></span>
         {color && <span class="sw" style={{ background: color }} />}
@@ -149,14 +149,14 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
       ))} />}
       {Object.keys(c.sketches).length > 0 && <Row d={d + 1} k={path + c.id + "s"} icon="folder" name={t("Sketches")} sub={() => c.features.filter(f => f.type === "sketch").map(f => <Row d={d + 2} k={f.id} icon="sketch" name={f.name} on={isSel("sketch", f.id, path)} eye={!(h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id))} onEye={() => { const cur = h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id); S.hiddenItems.value = { ...h, ["s:" + f.id]: !cur }; }} onClick={pickRow({ kind: "sketch", ref: f.id, comp: c.id, path })} onDbl={() => { if (act) C.editSketch(f.id); }} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
       {Object.keys(c.datums).length > 0 && <Row d={d + 1} k={path + c.id + "d"} icon="folder" name={t("Planes")} sub={() => c.features.filter(f => c.datums[f.id]).map(f => <Row d={d + 2} k={f.id} icon={f.type} name={f.name} on={isSel("plane", f.id, path)} eye={!h["s:" + f.id]} onEye={() => S.toggleHidden("s:" + f.id)} onClick={pickRow({ kind: "plane", ref: f.id, comp: c.id, path, info: c.datums[f.id] })} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
-      {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon="joint" name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => C.startJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => C.startJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
+      {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} shut={c.joints.length > 3} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon="joint" name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => C.startJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => C.startJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
       {c.instances.map(i => doc.components[i.component] && <CompRows c={doc.components[i.component]} path={path ? path + "/" + i.id : i.id} d={d + 1} inst={i} />)}
     </>
   );
   const me: Sel = inst ? { kind: "instance", ref: inst.id, comp: c.id, path } : { kind: "component", ref: c.id, comp: c.id, path };
   const bad = c.status.some(s => s.state === "error");
   return (
-    <Row d={d} k={path + c.id} icon={c.instances.length ? "component" : "box"} name={inst ? inst.name : S.doc.value!.name} act={act} color={c.bodies.length && inst ? c.bodies[0].color : undefined} on={isSel(me.kind, me.ref, path)} dim={a.path !== "" && !(path.startsWith(a.path) || a.path.startsWith(path))}
+    <Row d={act ? 1 : d} pad={d} k={path + c.id} shut={!!inst && !act} icon={c.instances.length ? "component" : "box"} name={inst ? inst.name : S.doc.value!.name} act={act} color={c.bodies.length && inst ? c.bodies[0].color : undefined} on={isSel(me.kind, me.ref, path)} dim={a.path !== "" && !(path.startsWith(a.path) || a.path.startsWith(path))}
       eye={!inst?.hidden && !h["c:" + path]} onEye={inst ? () => S.run("instance_edit", { instance: inst.id, hidden: !inst.hidden }) : () => S.toggleHidden("c:" + path)}
       badge={<>{inst?.fixed && <span title={t("Ground")} style={{ color: "var(--faint)" }}><Icon n="anchor" size={13} /></span>}{bad && <span style={{ color: "var(--err)" }}><Icon n="warn" size={14} /></span>}{c.claim && <span class="badge" title={c.claim.note}>{c.claim.by}</span>}</>}
       onClick={pickRow(me)} onDbl={() => C.activate(c.id, path)} rename={inst ? (v: string) => { S.run("instance_edit", { instance: inst.id, name: v }); S.run("component_edit", { component: c.id, name: v }, true); } : (v: string) => S.run("doc_save", { name: v })}
