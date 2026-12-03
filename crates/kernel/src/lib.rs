@@ -671,11 +671,12 @@ impl Shape {
     }
 
     // --- solids
+    /// A positive taper widens along the way.
     pub fn prism(&self, v: DVec3, taper_deg: f64, prefix: &str) -> Result<Shape> {
         if taper_deg.abs() < 1e-9 {
             Shape::wrap(unsafe { ffi::tn_prism(self.p(), v.as_ref().as_ptr(), cs(prefix).as_ptr()) })
         } else {
-            Shape::wrap(unsafe { ffi::tn_prism_taper(self.p(), v.as_ref().as_ptr(), taper_deg.to_radians(), cs(prefix).as_ptr()) })
+            Shape::wrap(unsafe { ffi::tn_prism_taper(self.p(), v.as_ref().as_ptr(), -taper_deg.to_radians(), cs(prefix).as_ptr()) })
         }
     }
     pub fn revolve(&self, o: DVec3, d: DVec3, deg: f64, prefix: &str) -> Result<Shape> {

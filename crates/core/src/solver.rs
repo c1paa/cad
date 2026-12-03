@@ -460,6 +460,9 @@ impl System {
                 break;
             }
         }
+        if eqs.iter().any(|i| matches!(self.res[*i].0, Res::Pull(..))) {
+            return; // dragging: the pull is never satisfied exactly, the caller solves again without it
+        }
         let err = hard(&r);
         rep.error = rep.error.max(err);
         let ok = err < 1e-6;
