@@ -3,6 +3,7 @@ mod client;
 #[cfg(feature = "gui")]
 mod gui;
 mod mcp;
+mod onshape;
 mod server;
 mod settings;
 mod sync;
@@ -21,6 +22,7 @@ const HELP: &str = "Tenon CAD
   tenon call TOOL [JSON]        call a tool; pictures are written next to --out FILE
   tenon tools [TOOL]            list tools, or describe one
   tenon convert IN OUT          import a file and export it in another format
+  tenon onshape URL OUT.json    save an Onshape part studio with its features (needs your API keys)
   tenon sync-server [ADDR] [DIR]  relay for live collaboration (default 0.0.0.0:7719 ./tenon-sync)
   tenon version
 ";
@@ -43,6 +45,7 @@ fn main() {
         Some("call") => call(&a),
         Some("tools") => list(a.get(1)),
         Some("convert") => convert(&a),
+        Some("onshape") => fetch_onshape(&a),
         Some("setup") => {
             setup();
             Ok(())
@@ -151,6 +154,14 @@ fn convert(a: &[String]) -> Result<(), String> {
     })();
     let _ = std::fs::remove_dir_all(dir);
     println!("{}", serde_json::to_string_pretty(&r?).unwrap_or_default());
+    Ok(())
+}
+
+fn fetch_onshape(a: &[String]) -> Result<(), String> {
+    let (u, o) = (a.get(1).ok_or("onshape URL OUT.json")?, a.get(2).ok_or("onshape URL OUT.json")?);
+    let v = onshape::fetch(u, &onshape::Keys::find()?)?;
+    std::fs::write(o, v.to_string()).map_err(|e| format!("{o}: {e}"))?;
+    println!("{} features saved to {o}. Import the file in Tenon, or run: tenon convert {o} model.tenon", v["features"].as_array().map_or(0, |f| f.len()));
     Ok(())
 }
 

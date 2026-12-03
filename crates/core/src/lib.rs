@@ -12,6 +12,7 @@ pub mod spec;
 pub mod text;
 pub mod engine;
 pub mod render;
+pub mod replay;
 pub mod draw;
 pub mod export;
 pub mod import;
