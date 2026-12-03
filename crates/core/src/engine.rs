@@ -1,0 +1,654 @@
+//! Open documents and everything that happens to them: edits, parallel recomputation, undo per author,
+//! autosave, merging with changes made outside, claims of agents and events for listeners.
+use crate::asm::{self, Placed, Results};
+use crate::doc::*;
+use crate::eval::{evaluate, Cache, CompResult};
+use crate::expr::Scope;
+use crate::plugin;
+use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant, SystemTime};
+use tenon_kernel::Shape;
+
+pub type R<T> = Result<T, String>;
+pub type Sets = Vec<(String, String, Value)>;
+
+/// Everything known about a document at one moment. Cheap to keep.
+pub struct Snap {
+    pub rev: u64,
+    pub view: View,
+    pub scope: Scope,
+    pub results: Results,
+    pub placed: HashMap<String, Arc<Placed>>,
+    /// components that are being recomputed right now
+    pub busy: Vec<String>,
+}
+
+impl Snap {
+    pub fn result(&self, comp: &str) -> R<&Arc<CompResult>> {
+        self.results.get(comp).ok_or_else(|| "the component is not computed yet".into())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LogEntry {
+    pub time: u64,
+    pub by: String,
+    pub label: String,
+    pub objects: Vec<String>,
+}
+
+pub struct Doc {
+    pub id: String,
+    pub store: Mutex<Store>,
+    pub path: Mutex<Option<PathBuf>>,
+    snap: RwLock<Arc<Snap>>,
+    results: Mutex<HashMap<String, (u64, Arc<CompResult>)>>,
+    busy: Mutex<HashMap<String, usize>>,
+    caches: Mutex<HashMap<String, Arc<Mutex<Cache>>>>,
+    undo: Mutex<HashMap<String, (Vec<Tx>, Vec<Tx>)>>,
+    pub log: Mutex<VecDeque<LogEntry>>,
+    pub claims: Mutex<BTreeMap<String, (String, String)>>, // component -> (agent, note)
+    rev: AtomicU64,
+    dirty: AtomicBool,
+    mtime: Mutex<Option<SystemTime>>,
+    publish: Mutex<()>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// geometry or structure is new
+    Doc(String),
+    /// operations made here, for replication
+    Ops(String, Arc<Vec<Op>>),
+    /// something worth showing in the activity list
+    Activity(Value),
+    Opened(String),
+    Closed(String),
+}
+
+type Listener = Box<dyn Fn(&Event) + Send + Sync>;
+
+pub struct Engine {
+    pub docs: RwLock<BTreeMap<String, Arc<Doc>>>,
+    listeners: RwLock<Vec<Listener>>,
+    pub actor: String,
+    pub dir: PathBuf,
+    lib: RwLock<BTreeMap<String, PluginInfo>>,
+    /// shapes shown outside of documents: previews
+    pub extra: Mutex<VecDeque<Shape>>,
+    pub agents: Mutex<BTreeMap<String, Instant>>,
+    me: Weak<Engine>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PluginInfo {
+    pub source: Arc<String>,
+    pub meta: Value,
+    /// builtin, library or document
+    pub origin: String,
+    pub file: String,
+}
+
+const BUILTIN: &[(&str, &str)] = &[
+    ("fasteners.js", include_str!("../../../libs/fasteners.js")),
+    ("gears.js", include_str!("../../../libs/gears.js")),
+    ("profiles.js", include_str!("../../../libs/profiles.js")),
+    ("mechanics.js", include_str!("../../../libs/mechanics.js")),
+];
+
+pub fn data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("TENON_HOME") {
+        return d.into();
+    }
+    let h = PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| ".".into()));
+    if cfg!(target_os = "macos") {
+        h.join("Library/Application Support/Tenon")
+    } else {
+        h.join(".tenon")
+    }
+}
+
+impl Engine {
+    pub fn new(dir: PathBuf) -> Arc<Engine> {
+        tenon_kernel::init();
+        for d in ["plugins", "drafts"] {
+            let _ = std::fs::create_dir_all(dir.join(d));
+        }
+        // every installation writes under its own name, which keeps merges unambiguous
+        let af = dir.join("actor");
+        let actor = std::fs::read_to_string(&af).ok().map(|s| s.trim().to_string()).filter(|s| s.len() >= 6).unwrap_or_else(|| {
+            let a = rand_id(8);
+            let _ = std::fs::write(&af, &a);
+            a
+        });
+        let e = Arc::new_cyclic(|me| Engine {
+            docs: Default::default(),
+            listeners: Default::default(),
+            actor,
+            dir,
+            lib: Default::default(),
+            extra: Default::default(),
+            agents: Default::default(),
+            me: me.clone(),
+        });
+        e.reload_library();
+        let w = Arc::downgrade(&e);
+        std::thread::Builder::new()
+            .name("autosave".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(700));
+                let Some(e) = w.upgrade() else { return };
+                e.housekeeping();
+            })
+            .unwrap();
+        e
+    }
+
+    pub fn arc(&self) -> Arc<Engine> {
+        self.me.upgrade().expect("engine is alive")
+    }
+    pub fn listen(&self, f: impl Fn(&Event) + Send + Sync + 'static) {
+        self.listeners.write().push(Box::new(f));
+    }
+    pub fn emit(&self, e: Event) {
+        for l in self.listeners.read().iter() {
+            l(&e);
+        }
+    }
+
+    // --- plugin library
+    pub fn reload_library(&self) -> Vec<String> {
+        let mut m = BTreeMap::new();
+        let mut bad = vec![];
+        let mut load = |file: &str, src: String, origin: &str| match plugin::describe(&src) {
+            Ok(l) => {
+                let s = Arc::new(src);
+                for meta in l {
+                    m.insert(meta["name"].as_str().unwrap_or("").to_string(), PluginInfo { source: s.clone(), meta, origin: origin.into(), file: file.into() });
+                }
+            }
+            Err(e) => bad.push(format!("{file}: {e}")),
+        };
+        for (n, s) in BUILTIN {
+            load(n, s.to_string(), "builtin");
+        }
+        if let Ok(d) = std::fs::read_dir(self.dir.join("plugins")) {
+            let mut files: Vec<PathBuf> = d.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "js")).collect();
+            files.sort();
+            for p in files {
+                if let Ok(s) = std::fs::read_to_string(&p) {
+                    load(&p.file_name().unwrap_or_default().to_string_lossy(), s, "library");
+                }
+            }
+        }
+        *self.lib.write() = m;
+        bad
+    }
+    /// Plugins of the library together with those stored in a document; the document wins.
+    pub fn plugins(&self, view: Option<&View>) -> BTreeMap<String, PluginInfo> {
+        let mut m = self.lib.read().clone();
+        if let Some(v) = view {
+            for (n, (_, src)) in &v.plugins {
+                if m.get(n).is_some_and(|p| *p.source == *src) {
+                    continue;
+                }
+                if let Some(meta) = plugin::describe(src).ok().and_then(|l| l.into_iter().find(|x| x["name"] == n.as_str())) {
+                    m.insert(n.clone(), PluginInfo { source: Arc::new(src.clone()), meta, origin: "document".into(), file: String::new() });
+                }
+            }
+        }
+        m
+    }
+    pub fn plugin(&self, name: &str, view: &View) -> Option<PluginInfo> {
+        if let Some((_, src)) = view.plugins.get(name) {
+            let meta = plugin::describe(src).ok()?.into_iter().find(|x| x["name"] == name)?;
+            return Some(PluginInfo { source: Arc::new(src.clone()), meta, origin: "document".into(), file: String::new() });
+        }
+        self.lib.read().get(name).cloned()
+    }
+
+    // --- documents
+    pub fn insert_doc(&self, store: Store, path: Option<PathBuf>) -> Arc<Doc> {
+        let id = store.id.clone();
+        let view = store.view();
+        let scope = view.scope();
+        let mtime = path.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        let d = Arc::new(Doc {
+            id: id.clone(),
+            store: Mutex::new(store),
+            path: Mutex::new(path),
+            snap: RwLock::new(Arc::new(Snap { rev: 0, view, scope, results: HashMap::new(), placed: HashMap::new(), busy: vec![] })),
+            results: Default::default(),
+            busy: Default::default(),
+            caches: Default::default(),
+            undo: Default::default(),
+            log: Default::default(),
+            claims: Default::default(),
+            rev: AtomicU64::new(1),
+            dirty: AtomicBool::new(false),
+            mtime: Mutex::new(mtime),
+            publish: Mutex::new(()),
+        });
+        self.docs.write().insert(id.clone(), d.clone());
+        self.recompute(&d, None);
+        self.emit(Event::Opened(id));
+        d
+    }
+    pub fn new_doc(&self, name: &str, path: Option<PathBuf>) -> R<Arc<Doc>> {
+        let s = Store::new(name, &self.actor);
+        if let Some(p) = &path {
+            if p.exists() {
+                return Err(format!("{} already exists: open it, or choose another name", p.display()));
+            }
+        }
+        let d = self.insert_doc(s, path);
+        d.dirty.store(true, Ordering::Relaxed);
+        self.save(&d)?;
+        Ok(d)
+    }
+    pub fn open(&self, path: &Path) -> R<Arc<Doc>> {
+        let full = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(d) = self.docs.read().values().find(|d| d.path.lock().as_deref() == Some(full.as_path())) {
+            return Ok(d.clone());
+        }
+        let s = read_store(&full, &self.actor)?;
+        if let Some(d) = self.docs.read().get(&s.id).cloned() {
+            let other = d.path.lock().clone();
+            return Err(format!(
+                "this is another copy of a document that is already open{}. Use doc_merge to bring its changes in",
+                other.map_or(String::new(), |p| format!(" from {}", p.display()))
+            ));
+        }
+        Ok(self.insert_doc(s, Some(full)))
+    }
+    pub fn doc(&self, r: &str) -> R<Arc<Doc>> {
+        let docs = self.docs.read();
+        if let Some(d) = docs.get(r) {
+            return Ok(d.clone());
+        }
+        let m: Vec<&Arc<Doc>> = docs.values().filter(|d| d.snap().view.name.eq_ignore_ascii_case(r) || d.path.lock().as_ref().is_some_and(|p| p.to_string_lossy() == r)).collect();
+        match m.len() {
+            1 => Ok(m[0].clone()),
+            0 => Err(format!("no open document '{r}'. Open: {}", if docs.is_empty() { "none, use doc_new or doc_open".to_string() } else { docs.values().map(|d| format!("{} ({})", d.snap().view.name, d.id)).collect::<Vec<_>>().join(", ") })),
+            _ => Err(format!("several documents are called '{r}': use the id")),
+        }
+    }
+    pub fn close(&self, d: &Arc<Doc>) -> R<()> {
+        self.save(d)?;
+        self.docs.write().remove(&d.id);
+        self.emit(Event::Closed(d.id.clone()));
+        Ok(())
+    }
+    pub fn draft_path(&self, d: &Doc) -> PathBuf {
+        self.dir.join("drafts").join(format!("{}.tenon", d.id))
+    }
+
+    /// Writes the document when it changed. Documents without a file live among the drafts.
+    pub fn save(&self, d: &Doc) -> R<()> {
+        if !d.dirty.swap(false, Ordering::Relaxed) {
+            return Ok(());
+        }
+        let p = d.path.lock().clone().unwrap_or_else(|| self.draft_path(d));
+        let j = d.store.lock().to_json();
+        let r = write_atomic(&p, serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?.as_bytes());
+        if r.is_err() {
+            d.dirty.store(true, Ordering::Relaxed);
+        } else {
+            *d.mtime.lock() = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+        }
+        r
+    }
+    pub fn save_as(&self, d: &Doc, path: &Path) -> R<()> {
+        let draft = d.path.lock().is_none();
+        if let Some(p) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+        *d.path.lock() = Some(path.to_path_buf());
+        d.dirty.store(true, Ordering::Relaxed);
+        self.save(d)?;
+        if let Ok(f) = std::fs::canonicalize(path) {
+            *d.path.lock() = Some(f);
+        }
+        if draft {
+            let _ = std::fs::remove_file(self.draft_path(d));
+        }
+        self.emit(Event::Doc(d.id.clone()));
+        Ok(())
+    }
+
+    fn housekeeping(&self) {
+        let docs: Vec<Arc<Doc>> = self.docs.read().values().cloned().collect();
+        for d in docs {
+            // someone else wrote the file: git, another copy of the app, a sync folder
+            let p = d.path.lock().clone();
+            if let Some(p) = p {
+                let m = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+                if m.is_some() && m != *d.mtime.lock() {
+                    *d.mtime.lock() = m;
+                    if let Ok(o) = read_store(&p, &self.actor) {
+                        if o.id == d.id {
+                            self.merge(&d, &o, "file changed outside");
+                        }
+                    }
+                }
+            }
+            if let Err(e) = self.save(&d) {
+                eprintln!("autosave: {e}");
+            }
+        }
+        self.agents.lock().retain(|_, t| t.elapsed() < Duration::from_secs(600));
+    }
+
+    pub fn merge(&self, d: &Arc<Doc>, other: &Store, why: &str) -> usize {
+        let ops = d.store.lock().merge(other);
+        if !ops.is_empty() {
+            let n = ops.len();
+            self.after(d, why, "", &ops, true);
+            return n;
+        }
+        0
+    }
+
+    /// Operations from another replica.
+    pub fn apply_remote(&self, d: &Arc<Doc>, ops: &[Op], blobs: Vec<(String, Vec<u8>)>, by: &str) -> usize {
+        let done: Vec<Op> = {
+            let mut s = d.store.lock();
+            for (_, b) in blobs {
+                s.add_blob(b);
+            }
+            ops.iter().filter(|o| s.apply(o).is_some()).cloned().collect()
+        };
+        if !done.is_empty() {
+            self.after(d, "", by, &done, false);
+        }
+        done.len()
+    }
+
+    fn after(&self, d: &Arc<Doc>, label: &str, by: &str, ops: &[Op], replicate: bool) {
+        d.rev.fetch_add(1, Ordering::Relaxed);
+        d.dirty.store(true, Ordering::Relaxed);
+        if !label.is_empty() {
+            let mut objects: Vec<String> = ops.iter().map(|o| o.o.clone()).collect();
+            objects.dedup();
+            let mut l = d.log.lock();
+            l.push_back(LogEntry { time: now_ms(), by: by.into(), label: label.into(), objects });
+            if l.len() > 2000 {
+                l.pop_front();
+            }
+        }
+        if replicate {
+            self.emit(Event::Ops(d.id.clone(), Arc::new(ops.to_vec())));
+        }
+        self.recompute(d, None);
+    }
+
+    /// The only way to change a document. `f` turns the current state into field assignments.
+    /// Returns the document state after recomputation of what the edit touched.
+    pub fn edit<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>)> {
+        let (tx, t) = {
+            let mut s = d.store.lock();
+            let v = s.view();
+            let (sets, t) = f(&mut s, &v)?;
+            (s.commit(label, by, sets), t)
+        };
+        let Some(tx) = tx else { return Ok((t, d.snap())) };
+        d.rev.fetch_add(1, Ordering::Relaxed);
+        d.dirty.store(true, Ordering::Relaxed);
+        let mut objects: Vec<String> = tx.ops.iter().map(|o| o.o.clone()).collect();
+        objects.dedup();
+        {
+            let mut l = d.log.lock();
+            l.push_back(LogEntry { time: tx.time, by: by.into(), label: label.into(), objects });
+            if l.len() > 2000 {
+                l.pop_front();
+            }
+        }
+        self.emit(Event::Ops(d.id.clone(), Arc::new(tx.ops.clone())));
+        self.emit(Event::Activity(json!({"doc": d.id, "by": by, "label": label, "time": tx.time})));
+        {
+            let mut u = d.undo.lock();
+            let e = u.entry(by.to_string()).or_default();
+            e.0.push(tx);
+            e.1.clear();
+            if e.0.len() > 500 {
+                e.0.remove(0);
+            }
+        }
+        Ok((t, self.recompute(d, None)))
+    }
+
+    /// Undoes or redoes the last own change of an author.
+    pub fn undo(&self, d: &Arc<Doc>, by: &str, redo: bool) -> R<String> {
+        let tx = {
+            let mut u = d.undo.lock();
+            let e = u.entry(by.to_string()).or_default();
+            if redo { e.1.pop() } else { e.0.pop() }
+        };
+        let tx = tx.ok_or(if redo { "nothing to redo" } else { "nothing to undo" })?;
+        let word = if redo { "redo" } else { "undo" };
+        let back = d.store.lock().revert(&tx, &tx.label, by);
+        if let Some(back) = back {
+            let ops = back.ops.clone();
+            {
+                let mut u = d.undo.lock();
+                let e = u.entry(by.to_string()).or_default();
+                if redo { e.0.push(back) } else { e.1.push(back) }
+            }
+            self.after(d, &format!("{word}: {}", tx.label), by, &ops, true);
+        }
+        Ok(tx.label)
+    }
+
+    /// Recomputes components whose definition changed, each on its own thread, and publishes a new state.
+    /// With `only`, returns as soon as that component is ready; others continue on their own threads.
+    pub fn recompute(&self, d: &Arc<Doc>, only: Option<&str>) -> Arc<Snap> {
+        let (view, blobs) = {
+            let s = d.store.lock();
+            (s.view(), s.blobs.clone())
+        };
+        let scope = view.scope();
+        let mut plugins = view.plugins.clone();
+        for c in view.comps.values().flat_map(|c| &c.features).filter(|f| f.ty == "custom") {
+            if let Some(n) = c.p.get("plugin").and_then(|v| v.as_str()) {
+                if !plugins.contains_key(n) {
+                    if let Some(p) = self.lib.read().get(n) {
+                        plugins.insert(n.into(), (String::new(), p.source.to_string()));
+                    }
+                }
+            }
+        }
+        let todo: Vec<(String, u64)> = {
+            let r = d.results.lock();
+            view.comps
+                .values()
+                .filter(|c| only.is_none_or(|o| o == c.id))
+                .map(|c| (c.id.clone(), def_key(c, &scope, &plugins)))
+                .filter(|(id, k)| r.get(id).is_none_or(|x| x.0 != *k))
+                .collect()
+        };
+        if !todo.is_empty() {
+            {
+                let mut b = d.busy.lock();
+                todo.iter().for_each(|(c, _)| *b.entry(c.clone()).or_default() += 1);
+            }
+            self.publish(d, true);
+            let stop = AtomicBool::new(false);
+            todo.par_iter().for_each(|(id, key)| {
+                let cache = d.caches.lock().entry(id.clone()).or_default().clone();
+                let r = {
+                    let mut c = cache.lock();
+                    Arc::new(evaluate(&view.comps[id], &scope, &blobs, &plugins, &mut c, None, &stop))
+                };
+                d.results.lock().insert(id.clone(), (*key, r));
+                let mut b = d.busy.lock();
+                if let Some(n) = b.get_mut(id) {
+                    *n -= 1;
+                    if *n == 0 {
+                        b.remove(id);
+                    }
+                }
+            });
+        }
+        self.publish(d, false)
+    }
+
+    fn publish(&self, d: &Arc<Doc>, early: bool) -> Arc<Snap> {
+        let _g = d.publish.lock();
+        let (view, rev) = {
+            let s = d.store.lock();
+            (s.view(), d.rev.load(Ordering::Relaxed))
+        };
+        let scope = view.scope();
+        let results: Results = {
+            let mut r = d.results.lock();
+            r.retain(|k, _| view.comps.contains_key(k));
+            r.iter().map(|(k, v)| (k.clone(), v.1.clone())).collect()
+        };
+        let old = d.snap();
+        let mut placed = HashMap::new();
+        if !early {
+            for c in view.comps.values().filter(|c| !c.instances.is_empty()) {
+                placed.insert(c.id.clone(), Arc::new(asm::place(&view, &results, &c.id)));
+            }
+        } else {
+            placed = old.placed.clone();
+        }
+        let busy = d.busy.lock().keys().cloned().collect();
+        let s = Arc::new(Snap { rev, view, scope, results, placed, busy });
+        *d.snap.write() = s.clone();
+        self.emit(Event::Doc(d.id.clone()));
+        s
+    }
+
+    /// State of a component as it was right after (or before) a feature.
+    pub fn state_at(&self, d: &Arc<Doc>, comp: &str, feature: &str, before: bool) -> R<CompResult> {
+        let (view, blobs) = {
+            let s = d.store.lock();
+            (s.view(), s.blobs.clone())
+        };
+        let scope = view.scope();
+        let plugins = self.all_plugins(&view);
+        let mut c = view.comps.get(comp).ok_or("no such component")?.clone();
+        let i = c.features.iter().position(|f| f.id == feature).ok_or("no such feature")?;
+        c.features.truncate(if before { i } else { i + 1 });
+        let cache = d.caches.lock().entry(comp.into()).or_default().clone();
+        let mut g = cache.lock();
+        Ok(evaluate(&c, &scope, &blobs, &plugins, &mut g, None, &AtomicBool::new(false)))
+    }
+
+    pub fn all_plugins(&self, view: &View) -> BTreeMap<String, (String, String)> {
+        let mut m: BTreeMap<String, (String, String)> = self.lib.read().iter().map(|(k, p)| (k.clone(), (String::new(), p.source.to_string()))).collect();
+        m.extend(view.plugins.clone());
+        m
+    }
+
+    /// Computes a component with a feature added or changed, without touching the document.
+    pub fn preview(&self, d: &Arc<Doc>, comp: &str, f: Feature, at: Option<&str>) -> R<CompResult> {
+        let (view, blobs) = {
+            let s = d.store.lock();
+            (s.view(), s.blobs.clone())
+        };
+        let scope = view.scope();
+        let plugins = self.all_plugins(&view);
+        let mut c = view.comps.get(comp).ok_or("no such component")?.clone();
+        match c.features.iter().position(|x| x.id == f.id) {
+            Some(i) => {
+                c.features.truncate(i);
+                c.features.push(Arc::new(f));
+            }
+            None => {
+                if let Some(a) = at.and_then(|a| c.features.iter().position(|x| x.id == a)) {
+                    c.features.truncate(a + 1);
+                }
+                c.features.push(Arc::new(f));
+            }
+        }
+        let cache = d.caches.lock().entry(comp.into()).or_default().clone();
+        let mut g = cache.lock();
+        let r = evaluate(&c, &scope, &blobs, &plugins, &mut g, None, &AtomicBool::new(false));
+        let mut x = self.extra.lock();
+        for b in &r.state.bodies {
+            x.push_back(b.shape.clone());
+        }
+        while x.len() > 200 {
+            x.pop_front();
+        }
+        Ok(r)
+    }
+
+    /// Finds a shape that was announced to clients.
+    pub fn shape_by_uid(&self, uid: u64) -> Option<Shape> {
+        for d in self.docs.read().values() {
+            for r in d.snap().results.values() {
+                if let Some(b) = r.state.bodies.iter().find(|b| b.shape.uid() == uid) {
+                    return Some(b.shape.clone());
+                }
+            }
+        }
+        self.extra.lock().iter().find(|s| s.uid() == uid).cloned()
+    }
+}
+
+impl Doc {
+    pub fn snap(&self) -> Arc<Snap> {
+        self.snap.read().clone()
+    }
+    pub fn touch(&self) {
+        self.dirty.store(true, Ordering::Relaxed);
+    }
+    pub fn is_saved(&self) -> bool {
+        !self.dirty.load(Ordering::Relaxed)
+    }
+    pub fn can_undo(&self, by: &str) -> (bool, bool) {
+        self.undo.lock().get(by).map_or((false, false), |e| (!e.0.is_empty(), !e.1.is_empty()))
+    }
+}
+
+/// Fingerprint of everything the geometry of a component depends on.
+fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, String)>) -> u64 {
+    let mut h = 11u64;
+    for f in &c.features {
+        let t = serde_json::to_vec(&**f).unwrap_or_default();
+        h = fnv(&t, h);
+        if f.ty == "custom" {
+            if let Some(p) = f.p.get("plugin").and_then(|v| v.as_str()).and_then(|n| plugins.get(n)) {
+                h = fnv(p.1.as_bytes(), h);
+            }
+        }
+    }
+    if !c.features.is_empty() {
+        let text = serde_json::to_string(&c.features).unwrap_or_default();
+        for (n, v) in &scope.vals {
+            if text.contains(n.as_str()) {
+                h = fnv(format!("{n}={v:?}").as_bytes(), h);
+            }
+        }
+    }
+    h
+}
+
+pub fn read_store(p: &Path, actor: &str) -> R<Store> {
+    let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let v: Value = serde_json::from_str(&t).map_err(|e| format!("{} is not a Tenon document: {e}", p.display()))?;
+    Store::from_json(&v, actor)
+}
+
+pub fn write_atomic(p: &Path, data: &[u8]) -> R<()> {
+    let t = p.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&t, data).and_then(|_| std::fs::rename(&t, p)).map_err(|e| {
+        let _ = std::fs::remove_file(&t);
+        format!("{}: {e}", p.display())
+    })
+}
+
+/// Triangulation quality that suits the size of a body.
+pub fn mesh_tol(s: &Shape) -> (f64, f64) {
+    let p = s.props();
+    (((p.max - p.min).length() * 0.0007).clamp(0.002, 0.6), 0.28)
+}

@@ -422,6 +422,7 @@ pub enum Kind {
 
 struct Inner {
     p: *mut ffi::TnShape,
+    uid: u64,
     topo: OnceLock<Arc<Topology>>,
     props: OnceLock<Props>,
     mesh: Mutex<Option<(u64, Arc<Mesh>)>>,
@@ -486,14 +487,16 @@ impl Shape {
         if p.is_null() {
             return err();
         }
-        Ok(Shape(Arc::new(Inner { p, topo: OnceLock::new(), props: OnceLock::new(), mesh: Mutex::new(None) })))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let uid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Shape(Arc::new(Inner { p, uid, topo: OnceLock::new(), props: OnceLock::new(), mesh: Mutex::new(None) })))
     }
     fn p(&self) -> *const ffi::TnShape {
         self.0.p
     }
-    /// Identity of the underlying object, for caches.
-    pub fn id(&self) -> usize {
-        self.0.p as usize
+    /// Number that is never reused within a process: a cache key for meshes.
+    pub fn uid(&self) -> u64 {
+        self.0.uid
     }
 
     // --- inspection

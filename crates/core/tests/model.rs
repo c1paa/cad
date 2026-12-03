@@ -282,3 +282,37 @@ fn cache_reuses_what_did_not_change() {
     let r = t.ok();
     assert_eq!(r.status.iter().map(|s| s.cached).collect::<Vec<_>>(), [true, false, true]);
 }
+
+#[test]
+fn library_parts_build() {
+    let mut t = T::new(&[]);
+    for f in ["fasteners", "gears", "profiles", "mechanics"] {
+        let src = std::fs::read_to_string(format!("{}/../../libs/{f}.js", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        for (i, m) in tenon_core::plugin::describe(&src).unwrap().into_iter().enumerate() {
+            let n = m["name"].as_str().unwrap();
+            let o = format!("g{f}{i}");
+            t.s.commit("p", "t", vec![(o.clone(), "kind".into(), json!("plugin")), (o.clone(), "name".into(), json!(n)), (o, "source".into(), json!(src))]);
+        }
+    }
+    t.s.commit("b", "t", vec![]);
+    let names: Vec<(String, Value)> = t.s.view().plugins.iter().map(|(n, (_, s))| (n.clone(), tenon_core::plugin::describe(s).unwrap().into_iter().find(|m| m["name"] == n.as_str()).unwrap()["example"].clone())).collect();
+    let mut bad = vec![];
+    for (n, ex) in names {
+        let mut t2 = T { s: t.s.clone(), c: Cache::default() };
+        let mut ex = ex;
+        if n == "vent_grid" {
+            t2.add("box", json!({"size": [60, 40, 3]}));
+            ex["on"] = json!("f1.top");
+        }
+        let id = t2.add("custom", json!({"plugin": n, "args": ex}));
+        let time = std::time::Instant::now();
+        let r = t2.raw();
+        let s = r.status.iter().find(|s| s.id == id).unwrap();
+        let ok = s.state == "ok" && r.state.bodies.iter().all(|b| b.shape.check().is_none() && b.shape.props().volume > 0.0);
+        println!("{n}: {} bodies, {:.0} ms {}", r.state.bodies.len(), time.elapsed().as_secs_f64() * 1e3, if ok { "" } else { "BAD" });
+        if !ok {
+            bad.push(format!("{n}: {:?} {:?}", s.messages, r.state.bodies.iter().map(|b| b.shape.check()).collect::<Vec<_>>()));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
