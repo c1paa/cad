@@ -3908,10 +3908,12 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+ "sha2",
  "tenon-doc",
  "tenon-fem",
  "tenon-kernel",
  "ttf-parser",
+ "ureq",
  "zip",
 ]
 

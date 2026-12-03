@@ -166,6 +166,19 @@ try:
     anna.call("share", doc=d3, action="member", user="Boris", role="edit"); time.sleep(0.5)
     boris.call("feature_edit", doc=d3, feature="A", params={"size": [10, 10, 30]})
     wait("a new role works at once", lambda: anna.volume(d3), 3000.0)
+
+    # the catalogue of a server: Anna publishes a package of hers, Boris finds and installs it
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "catalog", "hex_standoff.js")).read()
+    anna.call("plugin_save", source=src, file="hex_standoff")
+    assert anna.call("catalog", action="publish", name="hex_standoff")["entry"]["author"] == "Anna"
+    cat = "http://127.0.0.1:17719/catalog/"
+    found = boris.call("catalog", query="standoff", source=cat)["packages"]
+    assert [(x["name"], x["installed"]) for x in found] == [("hex_standoff", False)], found
+    assert boris.call("catalog", action="install", name="hex_standoff", source=cat)["features"] == ["hex_standoff"]
+    assert boris.call("catalog", query="standoff", source=cat)["packages"][0]["installed"]
+    boris.call("plugin_save", source=src.replace("Hex standoff", "Boris standoff"), file="hex_standoff", overwrite=True)
+    fails(boris, "belongs to Anna", "catalog", action="publish", name="hex_standoff")
+    print("ok   a package goes through the catalogue of a server")
     print("all good")
 finally:
     for p in procs:

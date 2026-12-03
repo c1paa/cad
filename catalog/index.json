@@ -1,0 +1,35 @@
+{
+  "tenon_catalog": 1,
+  "packages": [
+    {
+      "name": "cable_clip",
+      "label": "Cable clip",
+      "doc": "Saddle clip for a cable or tube, with a screw hole in its foot.",
+      "group": "fixings",
+      "features": [
+        "cable_clip"
+      ],
+      "author": "tenon",
+      "version": 1,
+      "license": "MIT",
+      "file": "cable_clip.js",
+      "sha256": "bfb2352749bc2a5e7af9f4ad2e20565e74178679ac2b73776ccfba90313a49dd",
+      "updated": 1796325690682
+    },
+    {
+      "name": "hex_standoff",
+      "label": "Hex standoff",
+      "doc": "Hexagonal spacer with a tapped hole at both ends.",
+      "group": "fasteners",
+      "features": [
+        "hex_standoff"
+      ],
+      "author": "tenon",
+      "version": 1,
+      "license": "MIT",
+      "file": "hex_standoff.js",
+      "sha256": "11941a5a015a7c43726fff866e259aa618b8afb5b21a4ba560030e7d3e46dc7e",
+      "updated": 1796325690682
+    }
+  ]
+}
