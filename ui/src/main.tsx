@@ -241,6 +241,7 @@ function App() {
     // the native menu and the Finder talk to the window through these
     (window as any).__menu = (id: string) => ({ new: S.newDoc, open: S.openDoc, save: () => (S.doc.value?.file ? S.run("doc_save") : S.saveAs()), save_as: S.saveAs, import: S.importInto, export: () => (S.dialog.value = { kind: "export" }), undo: () => S.undo(), redo: () => S.undo(true), settings: () => (S.dialog.value = { kind: "settings" }), agents: () => (S.dialog.value = { kind: "agents" }), share: () => (S.dialog.value = { kind: "share" }), fit: () => C.vp.value?.fit(), palette: () => (S.panel.value = "palette") }[id] as any)?.();
     (window as any).__open = (p: string) => S.openPath(p);
+    api.native("ready");
     return () => removeEventListener("keydown", key);
   }, []);
   return (

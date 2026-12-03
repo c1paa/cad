@@ -1,4 +1,4 @@
-// cargo run -p tenon-core --example fc -- files...   prints what an import made of each file
+// cargo run -p tenon-core --example import_report -- files...   prints what an import made of each file
 use serde_json::json;
 use tenon_core::tools::{call, Session};
 fn main() {
