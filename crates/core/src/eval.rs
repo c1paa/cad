@@ -33,6 +33,13 @@ pub struct CompResult {
     pub key: u64,
 }
 
+impl CompResult {
+    /// A component that cannot be computed, with the reason.
+    pub fn failed(why: &str) -> CompResult {
+        CompResult { state: Default::default(), status: vec![FeatStatus { id: "link".into(), state: "error", messages: vec![why.to_string()], ms: 0.0, cached: false }], key: crate::doc::fnv(why.as_bytes(), 9) }
+    }
+}
+
 enum Delta {
     Sketch(Arc<SketchOut>),
     Datum(Datum),

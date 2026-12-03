@@ -444,6 +444,9 @@ pub struct Component {
     pub note: String,
     /// names, colours and visibility that people gave to bodies
     pub bodies: BTreeMap<String, Value>,
+    /// {file, doc, comp, config}: the geometry comes from another document
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub link: Value,
     pub features: Vec<Arc<Feature>>,
     pub instances: Vec<Instance>,
     pub joints: Vec<Joint>,
@@ -463,6 +466,12 @@ pub struct View {
     pub versions: Vec<Value>,
     pub studies: Vec<Value>,
     pub branches: Vec<Value>,
+    /// named sets of parameter values and switched off features
+    pub configs: Vec<Value>,
+    /// the active one
+    pub config: String,
+    /// documents whose parameters this one uses
+    pub param_links: Vec<Value>,
 }
 
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
@@ -495,7 +504,7 @@ impl Store {
                 "param" => v.params.push(Param { id: o.clone(), name: s("name"), expr: s("expr"), note: s("note"), pos: s("pos") }),
                 "component" => {
                     let bodies = sub(f, "b.").into_iter().collect();
-                    v.comps.insert(o.clone(), Component { id: o.clone(), name: s("name"), color: s("color"), material: s("material"), note: s("note"), pos: s("pos"), bodies, ..Default::default() });
+                    v.comps.insert(o.clone(), Component { id: o.clone(), name: s("name"), color: s("color"), material: s("material"), note: s("note"), pos: s("pos"), bodies, link: self.get(o, "link").cloned().unwrap_or(Value::Null), ..Default::default() });
                 }
                 "feature" => {
                     let (mut ents, mut cons) = (sub(f, "e."), sub(f, "c."));
@@ -530,6 +539,8 @@ impl Store {
                     v.plugins.insert(s("name"), (o.clone(), s("source")));
                 }
                 "comment" => v.comments.push(json!({"id": o, "text": s("text"), "by": s("by"), "time": self.get(o, "time"), "on": self.get(o, "on"), "resolved": b("resolved")})),
+                "config" => v.configs.push(json!({"id": o, "name": s("name"), "params": self.get(o, "params").cloned().unwrap_or(json!({})), "suppress": self.get(o, "suppress").cloned().unwrap_or(json!([])), "pos": s("pos")})),
+                "paramlink" => v.param_links.push(json!({"id": o, "file": s("file"), "doc": s("doc")})),
                 "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
                 "version" => v.versions.push(json!({"id": o, "name": s("name"), "by": s("by"), "time": self.get(o, "time"), "parents": self.get(o, "parents"), "branch": self.get(o, "branch")})),
                 "branch" => v.branches.push(json!({"id": o, "name": s("name"), "doc": s("doc"), "file": self.get(o, "file"), "from": s("from"), "merged_at": self.get(o, "merged_at"), "by": s("by"), "time": self.get(o, "time")})),
@@ -559,13 +570,31 @@ impl Store {
                 c.joints.push(j);
             }
         }
+        v.configs.sort_by(|a, b| a["pos"].as_str().cmp(&b["pos"].as_str()));
+        let cfg = self.str(META, "config");
+        v.use_config(&cfg);
         v
     }
 }
 
 impl View {
     pub fn scope(&self) -> crate::expr::Scope {
-        crate::expr::Scope::new(&self.params.iter().map(|p| (p.name.clone(), p.expr.clone())).collect::<Vec<_>>())
+        let over = self.configs.iter().find(|c| c["name"] == self.config.as_str()).map(|c| c["params"].clone()).unwrap_or(Value::Null);
+        crate::expr::Scope::new(&self.params.iter().map(|p| (p.name.clone(), over[&p.name].as_str().map(String::from).or_else(|| over[&p.name].as_f64().map(|x| x.to_string())).unwrap_or_else(|| p.expr.clone()))).collect::<Vec<_>>())
+    }
+    /// Makes a configuration active: its values and the features it switches off. An unknown name means none.
+    pub fn use_config(&mut self, name: &str) {
+        let Some(c) = self.configs.iter().find(|c| c["name"] == name).cloned() else {
+            self.config = String::new();
+            return;
+        };
+        self.config = name.to_string();
+        let off: Vec<&str> = c["suppress"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+        for cm in self.comps.values_mut() {
+            for f in cm.features.iter_mut().filter(|f| off.contains(&f.id.as_str())) {
+                Arc::make_mut(f).suppressed = true;
+            }
+        }
     }
     /// Finds a component by id or unique name.
     pub fn comp(&self, r: &str) -> Result<&Component, String> {

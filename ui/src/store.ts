@@ -13,9 +13,12 @@ export interface SketchView { entities: any[]; constraints: any[]; dof: number; 
 export interface Comp {
   id: string; name: string; color: string; material: string; note: string; features: Feature[]; bodies: BodyInfo[]; status: Status[];
   sketches: Record<string, SketchView>; datums: Record<string, any>; instances: Instance[]; joints: Joint[]; claim?: { by: string; note: string };
+  /** the geometry comes from another document */
+  link?: { file: string; doc: string; comp: string; config?: string | null };
 }
 export interface Doc {
   id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[];
+  configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[];
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 
@@ -204,3 +207,21 @@ export function removeSelected() {
 }
 /** Reference with a position, so that it survives renumbering. */
 export const asRef = (s: Sel): any => (s.kind === "face" || s.kind === "edge" || s.kind === "vertex" ? (s.at ? { ref: s.ref, at: s.at.map(v => Math.round(v * 1e4) / 1e4) } : s.ref) : s.ref);
+
+/** Where a linked document lies: links are kept relative to the document that holds them. */
+export function linkedPath(file: string): string {
+  if (file.startsWith("/")) return file;
+  const here = doc.value?.file;
+  if (!here) return file;
+  const parts = here.split("/").slice(0, -1);
+  for (const x of file.split("/")) x === ".." ? parts.pop() : x !== "." && parts.push(x);
+  return parts.join("/");
+}
+/** Take a component out into its own document, open it there. */
+export async function separate(comp: string) {
+  const r = await run("component_link", { action: "extract", component: comp });
+  if (!r) return;
+  await loadState();
+  show(r.document);
+  toast(t("The part is a document of its own now; the assembly follows its changes"));
+}

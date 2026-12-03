@@ -407,3 +407,52 @@ fn branches_merge_like_git() {
     assert!((a.ok("measure", json!({"doc": main}))["volume_mm3"].as_f64().unwrap() - 8000.0).abs() < 1e-6);
     assert!(a.ok("branch", json!({"doc": main}))["versions"].as_array().unwrap().len() >= 5);
 }
+
+/// A part goes into its own document and is linked back, follows changes there, comes in configurations, comes back.
+#[test]
+fn linked_parts_and_configurations() {
+    let a = A::new("links");
+    let vol = |d: &str, c: &str| match a.t("measure", json!({"doc": d, "component": c})) { Ok(v) => v["volume_mm3"].as_f64().unwrap(), Err(e) => panic!("{e}: {}", a.ok("doc_overview", json!({"doc": d, "component": c, "full": true}))) };
+    let wait = |w: &str, f: &dyn Fn() -> bool| { for _ in 0..100 { if f() { return; } std::thread::sleep(std::time::Duration::from_millis(30)); } panic!("did not follow: {w}"); };
+    a.ok("doc_new", json!({"name": "Robot", "path": a.dir.join("robot.tenon")}));
+    let asm = a.ok("doc_list", json!({}))["open"][0]["doc"].as_str().unwrap().to_string();
+    a.ok("params_set", json!({"set": {"L": 60}}));
+    a.ok("component_add", json!({"name": "Arm"}));
+    a.ok("feature_add", json!({"component": "Arm", "type": "box", "params": {"size": ["L", 10, 10]}, "name": "Bar"}));
+    assert_eq!(vol(&asm, "Arm"), 6000.0);
+    let r = a.ok("component_link", json!({"action": "extract", "component": "Arm"}));
+    let part = r["document"].as_str().unwrap().to_string();
+    assert!(a.dir.join("Arm.tenon").exists() && r["link"]["file"] == "Arm.tenon", "{r}");
+    assert_eq!(vol(&asm, "Arm"), 6000.0);
+    assert_eq!(a.ok("params_set", json!({"doc": part}))["params"][0]["name"], "L");
+    // the part is changed in its own document, the assembly follows
+    a.ok("feature_edit", json!({"doc": part, "feature": "Bar", "params": {"size": ["L", 20, 10]}}));
+    wait("part", &|| vol(&asm, "Arm") == 12000.0);
+    // configurations of the part
+    a.ok("configure", json!({"doc": part, "action": "save", "name": "long", "params": {"L": 100}}));
+    a.ok("configure", json!({"doc": part, "action": "save", "name": "short", "params": {"L": 30}}));
+    a.ok("doc_save", json!({"doc": part}));
+    a.ok("component_link", json!({"doc": asm, "file": a.dir.join("Arm.tenon"), "config": "long", "name": "Long arm"}));
+    assert_eq!(vol(&asm, "Long arm"), 20000.0);
+    a.ok("component_link", json!({"doc": asm, "component": "Long arm", "action": "config", "config": "short"}));
+    assert_eq!(vol(&asm, "Long arm"), 6000.0);
+    assert!(a.err("component_link", json!({"doc": asm, "component": "Long arm", "action": "config", "config": "huge"})).contains("no configuration"));
+    a.ok("configure", json!({"doc": part, "action": "use", "name": "long"}));
+    assert_eq!(vol(&part, ""), 20000.0);
+    a.ok("configure", json!({"doc": part, "action": "use", "name": ""}));
+    // back into the assembly, with the values of its configuration
+    a.ok("component_link", json!({"doc": asm, "component": "Long arm", "action": "embed"}));
+    assert_eq!(vol(&asm, "Long arm"), 6000.0);
+    assert!(a.ok("params_set", json!({"doc": asm}))["params"].as_array().unwrap().iter().any(|p| p["name"] == "L_Longarm" && p["value"] == 30.0));
+    assert!(a.ok("describe", json!({"doc": asm, "component": "Long arm"}))["text"].as_str().unwrap().contains("history:"));
+    // variables of another document
+    a.ok("doc_new", json!({"name": "Sizes", "path": a.dir.join("sizes.tenon")}));
+    a.ok("params_set", json!({"set": {"T": 5}}));
+    let sizes = a.ok("doc_list", json!({}))["open"].as_array().unwrap().iter().find(|d| d["name"] == "Sizes").unwrap()["doc"].as_str().unwrap().to_string();
+    a.ok("variables", json!({"doc": asm, "file": a.dir.join("sizes.tenon")}));
+    a.ok("component_add", json!({"doc": asm, "name": "Plate"}));
+    a.ok("feature_add", json!({"doc": asm, "component": "Plate", "type": "box", "params": {"size": [10, 10, "T"]}}));
+    assert_eq!(vol(&asm, "Plate"), 500.0);
+    a.ok("params_set", json!({"doc": sizes, "set": {"T": 8}}));
+    wait("variables", &|| vol(&asm, "Plate") == 800.0);
+}

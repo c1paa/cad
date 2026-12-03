@@ -83,6 +83,9 @@ pub fn doc(e: &Engine, d: &Arc<Doc>, me: &str) -> Value {
         .values()
         .map(|c| {
             let mut o = json!({"id": c.id, "name": c.name, "color": c.color, "material": c.material, "note": c.note, "features": c.features});
+            if c.link.is_object() {
+                o["link"] = c.link.clone();
+            }
             if let Some(r) = s.results.get(&c.id) {
                 if let Value::Object(m) = result(&s, &c.id, r) {
                     m.into_iter().for_each(|(k, x)| o[k] = x);
@@ -128,7 +131,7 @@ pub fn doc(e: &Engine, d: &Arc<Doc>, me: &str) -> Value {
     let (u, r) = d.can_undo(me);
     json!({
         "id": d.id, "name": v.name, "branch": d.store.lock().get(tenon_core::doc::META, "branch"), "file": *d.path.lock(), "rev": s.rev, "busy": s.busy, "params": params, "components": comps,
-        "comments": v.comments, "versions": v.versions, "studies": v.studies, "log": log, "can_undo": u, "can_redo": r, "saved": d.is_saved(),
+        "comments": v.comments, "versions": v.versions, "studies": v.studies, "configs": v.configs, "config": v.config, "param_links": v.param_links, "log": log, "can_undo": u, "can_redo": r, "saved": d.is_saved(),
         "may": match d.may.load(std::sync::atomic::Ordering::Relaxed) { 0 => "view", 1 => "comment", _ => "edit" },
         "plugins": e.plugins(Some(v)).into_iter().map(|(k, p)| (k, p.meta)).collect::<Map<_, _>>(),
     })
