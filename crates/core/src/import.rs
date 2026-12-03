@@ -82,6 +82,22 @@ impl<'a> Build<'a> {
         }
         id
     }
+    /// Appends a feature that was already evaluated under its id.
+    pub fn put_feature(&mut self, f: crate::doc::Feature) {
+        let start = self.s.view().comps.get(&f.comp).and_then(|c| c.features.last().map(|f| f.pos.clone())).unwrap_or_default();
+        let pos = self.pos(&format!("f{}", f.comp), &start);
+        for (k, v) in [("kind", json!("feature")), ("component", json!(f.comp)), ("type", json!(f.ty)), ("name", json!(f.name)), ("pos", json!(pos))] {
+            self.set(&f.id, k, v);
+        }
+        for (pre, l) in [("e", f.ents), ("c", f.cons)] {
+            for (k, v) in l {
+                self.set(&f.id, &format!("{pre}.{k}"), v);
+            }
+        }
+        for (k, v) in f.p {
+            self.set(&f.id, &format!("p.{k}"), v);
+        }
+    }
     pub fn param(&mut self, name: &str, expr: &str, note: &str) {
         let view = self.s.view();
         if view.params.iter().any(|p| p.name == name) {

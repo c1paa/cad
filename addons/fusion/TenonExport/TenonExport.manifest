@@ -1,0 +1,8 @@
+{
+    "autodeskProduct": "Fusion",
+    "type": "script",
+    "author": "Tenon",
+    "description": { "": "Saves the open design with its whole timeline, so that Tenon can rebuild it with editable features." },
+    "supportedOS": "windows|mac",
+    "editEnabled": true
+}
