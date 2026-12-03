@@ -95,6 +95,22 @@ pub fn nums3(scope: &Scope, v: &Value) -> R<DVec3> {
     Ok(DVec3::new(scope.num(&a[0])?, scope.num(&a[1])?, scope.num(&a[2])?))
 }
 
+/// Points and directions inside references may be given by expressions: {"origin": [0, 0, "height"], "normal": "Z"}.
+pub fn resolve(scope: &Scope, v: &Value) -> Value {
+    match v {
+        Value::Array(a) => {
+            if (2..=3).contains(&a.len()) && a.iter().any(|x| x.is_number()) && a.iter().any(|x| x.is_string()) {
+                if let Ok(n) = a.iter().map(|x| scope.num(x)).collect::<R<Vec<f64>>>() {
+                    return json!(n);
+                }
+            }
+            Value::Array(a.iter().map(|x| resolve(scope, x)).collect())
+        }
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), resolve(scope, x))).collect()),
+        v => v.clone(),
+    }
+}
+
 struct Profile {
     shape: Shape,
     normal: DVec3,
@@ -370,7 +386,7 @@ fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, target
                 }
             }
             if !changed {
-                return Err(if op == BoolOp::Cut { "the cut removes nothing: the tool does not reach any body. Check the direction and the sketch plane".into() } else { "the intersection changes nothing".into() });
+                return Err(if op == BoolOp::Cut { "the cut removes nothing: the tool does not reach any body. Check the direction ('reverse') and the plane, and whether the same cut was already made".into() } else { "the intersection changes nothing".into() });
             }
             work.sort_by_key(|x| std::cmp::Reverse(x.0));
             for (i, r) in work {
@@ -448,7 +464,7 @@ pub fn external(st: &State, fr: &Frame, v: &Value) -> R<Curve> {
 
 /// Plane of a sketch feature.
 pub fn sketch_frame(st: &State, p: &Map<String, Value>, scope: &Scope) -> R<Frame> {
-    let fr = st.plane(p.get("plane").unwrap_or(&Value::Null))?;
+    let fr = st.plane(&resolve(scope, p.get("plane").unwrap_or(&Value::Null)))?;
     let o = p.get("offset").filter(|v| !v.is_null()).map_or(Ok(0.0), |v| scope.num(v)).map_err(|e| format!("offset: {e}"))?;
     Ok(fr.offset(o))
 }
@@ -461,13 +477,14 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             return Err(format!("'{}' is missing: {}", q.name, q.doc));
         }
     }
-    let p = P { spec, p: &f.p, cx };
+    let fp: Map<String, Value> = f.p.iter().map(|(k, v)| (k.clone(), if k == "args" { v.clone() } else { resolve(cx.scope, v) })).collect();
+    let p = P { spec, p: &fp, cx };
     let id = f.id.as_str();
     let mut warn = vec![];
     let targets = p.raw("targets");
     match f.ty.as_str() {
         "sketch" => {
-            let fr = sketch_frame(st, &f.p, cx.scope)?;
+            let fr = sketch_frame(st, &fp, cx.scope)?;
             let ext = |v: &Value| external(st, &fr, v);
             let solved = sketch::solve(&f.ents, &f.cons, cx.scope, &ext, None);
             let errs = solved.errors.clone();
@@ -490,7 +507,8 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 below |= st.bodies.iter().any(|b| b.shape.contains(*q + n * (start - 1e-3)));
                 above |= st.bodies.iter().any(|b| b.shape.contains(*q + n * (start + 1e-3)));
             }
-            if !below && !above && op == Some(BoolOp::Cut) {
+            let away = !below && !above && op == Some(BoolOp::Cut);
+            if away {
                 // the plane is away from the material: look where the bodies are
                 let (lo, hi) = st.bounds();
                 let c = (lo + hi) / 2.0;
@@ -508,7 +526,18 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             }
             let l = far(st, pr.pts[0]);
             let tools = match ext.as_str() {
-                "blind" => vec![shift(start)?.prism(n * p.num("distance")? * sign, taper, id)?],
+                "blind" => {
+                    let d = p.num("distance")?;
+                    let t = shift(start)?.prism(n * d * sign, taper, id)?;
+                    let hits = |t: &Shape| st.bodies.iter().any(|b| !b.mesh && overlap(&b.shape, t, -1e-6) && Shape::boolean(BoolOp::Intersect, &[b.shape.clone()], &[t.clone()], false).is_ok_and(|x| x.props().volume > 1e-9));
+                    // in an open space between walls the guess above may point away from the only wall within reach
+                    if away && !rev && !hits(&t) {
+                        let o = shift(start)?.prism(n * -d * sign, taper, id)?;
+                        vec![if hits(&o) { o } else { t }]
+                    } else {
+                        vec![t]
+                    }
+                }
                 "symmetric" => {
                     let d = p.num("distance")?;
                     if taper != 0.0 {

@@ -12,7 +12,8 @@ the front: x right, z up, normal towards -Y), `YZ` (seen from the right).
 
 1. `doc_list`, then `doc_new` or `doc_open`.
 2. `params_set` for the sizes that matter: `{"set": {"width": 60, "wall": 2}}`.
-3. One call that does several steps. Results of earlier steps are available as `{name.path}`:
+3. One call that does several steps. Results of earlier steps are available as `{name.path}`, inside this batch only;
+   afterwards use the ids from the answer. `"component": "Lid"` next to `steps` holds for all of them:
 
 ```json
 {"steps": [
@@ -31,6 +32,7 @@ the front: x right, z up, normal towards -Y), `YZ` (seen from the right).
 
 ## Things worth knowing
 
+- When a batch stops at an error, the steps before it are done and stay. Send only the rest.
 - A feature that fails is not added. The error says why and lists what you could have meant.
 - Every answer to `feature_add` contains `new_faces` with references for the next step.
 - `extrude` with `"op": "cut"` on a face goes into the material by itself; `"extent": "through"` goes all the way.

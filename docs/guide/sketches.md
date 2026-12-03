@@ -9,7 +9,7 @@
 | `polygon` | `center`, `n`, `d` (through the corners) or `af` (across flats), `angle` |
 | `slot` | `a`, `b`, `w`, or `center`, `length`, `angle`, `w` |
 | `polyline` | `pts`, `closed` |
-| `line` `arc` `ellipse` `spline` `point` `text` | `a`,`b` / `a`,`mid`,`b` or `c`,`a`,`b` / `center`,`rx`,`ry` / `pts` / `p` / `text`,`at`,`size` |
+| `line` `arc` `ellipse` `spline` `point` `text` | `a`,`b` / `a`,`mid`,`b` or `c`,`a`,`b` / `center`,`rx`,`ry` / `pts` / `p` / `text`,`at`,`size`,`align` (`left`, `center`, `right` of `at`) |
 | `ref` | `ref`: an edge or vertex of the model, projected into the sketch |
 
 `rect`, `circle`, `polygon` and `slot` bring their constraints and dimensions along, so they are fully defined and follow

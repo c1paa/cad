@@ -237,6 +237,14 @@ impl State {
         if sug.is_empty() {
             sug = all.into_iter().map(|x| x.1).collect();
         }
+        if r.contains('{') {
+            return Err(format!("'{r}': names in braces are filled in only inside a batch. Put the id itself here"));
+        }
+        let head = r.split(['.', '(', '|', '&']).next().unwrap_or("");
+        if r.contains('.') && !self.names.contains_key(self.fid(head)) {
+            let l: Vec<String> = self.names.iter().map(|(i, n)| format!("{i} ({n})")).collect();
+            return Err(format!("no {kind} '{r}', because this component has no feature '{head}'. Its features: {}. Names given by 'as' in a batch are gone when the batch ends", short(l, 16)));
+        }
         Err(format!("no {kind} '{r}'. Candidates: {}. Use find_geometry to list them", short(sug, 12)))
     }
 
