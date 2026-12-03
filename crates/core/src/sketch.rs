@@ -1182,6 +1182,122 @@ impl<'a> Maker<'a> {
         Ok(ids)
     }
 
+    /// Removes the piece of a line, arc or circle between its crossings with other curves.
+    pub fn trim(&mut self, id: &str, at: [f64; 2]) -> Result<(), String> {
+        const TAU: f64 = std::f64::consts::TAU;
+        let shape = |m: &Self, v: &Value| -> Option<Curve> {
+            let p = |k: &str| m.xy(&v[k], k).ok();
+            match v["type"].as_str()? {
+                "line" => Some(Curve::Line { a: p("a")?, b: p("b")? }),
+                "circle" => Some(Curve::Circle { c: p("c")?, r: m.num(&v["r"], "r").ok()? }),
+                "arc" => Some(arc_from(p("c")?, p("a")?, p("b")?)),
+                _ => None,
+            }
+        };
+        let me = self.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1.clone();
+        let cur = shape(self, &me).ok_or("only lines, arcs and circles can be trimmed")?;
+        // parameter along the curve: 0..1 on a line, angle from the start on arcs and circles
+        let (full, span) = match &cur {
+            Curve::Circle { .. } => (true, TAU),
+            Curve::Arc { a0, a1, .. } => (false, a1 - a0),
+            _ => (false, 1.0),
+        };
+        let par = |q: [f64; 2]| -> f64 {
+            match &cur {
+                Curve::Line { a, b } => { let d = [b[0] - a[0], b[1] - a[1]]; ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]) }
+                Curve::Arc { c, a0, .. } => ((q[1] - c[1]).atan2(q[0] - c[0]) - a0).rem_euclid(TAU),
+                Curve::Circle { c, .. } => (q[1] - c[1]).atan2(q[0] - c[0]).rem_euclid(TAU),
+                _ => 0.0,
+            }
+        };
+        let point = |t: f64| -> [f64; 2] {
+            match &cur {
+                Curve::Line { a, b } => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+                Curve::Arc { c, r, a0, .. } => [c[0] + r * (a0 + t).cos(), c[1] + r * (a0 + t).sin()],
+                Curve::Circle { c, r } => [c[0] + r * t.cos(), c[1] + r * t.sin()],
+                _ => [0.0; 2],
+            }
+        };
+        let mut hits: Vec<(f64, String)> = vec![];
+        for (o, v) in self.ents.iter().filter(|e| e.0 != id && e.1["type"] != "point") {
+            let Some(c) = shape(self, v) else { continue };
+            for q in crossings(&cur, &c) {
+                let t = par(q);
+                if full || (t > 1e-7 && t < span - 1e-7) {
+                    hits.push((t, o.clone()));
+                }
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        hits.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-7);
+        let t = par(at);
+        let mut before = hits.iter().rev().find(|h| h.0 < t).cloned();
+        let mut after = hits.iter().find(|h| h.0 > t).cloned();
+        if full {
+            if hits.len() < 2 {
+                self.drop_ent(id);
+                return Ok(());
+            }
+            before = before.or_else(|| hits.last().cloned());
+            after = after.or_else(|| hits.first().cloned());
+        }
+        let moved = |m: &mut Self, end: &str, h: &(f64, String), p: [f64; 2]| {
+            let r = format!("{id}.{end}");
+            m.ents.iter_mut().find(|e| e.0 == id).unwrap().1[end] = json!(p);
+            m.cons.retain(|(_, c)| !c["of"].as_array().is_some_and(|o| o.iter().any(|x| *x == r.as_str()) || (DIMS.contains(&c["type"].as_str().unwrap_or("")) && c["type"] == "distance" && o.len() == 1 && o[0] == id)));
+            m.con("coincident", &[&r, &h.1], None);
+        };
+        match (before, after, &cur) {
+            (None, None, _) => self.drop_ent(id),
+            (None, Some(h), _) => moved(self, "a", &h, point(h.0)),
+            (Some(h), None, _) => moved(self, "b", &h, point(h.0)),
+            (Some(x), Some(y), Curve::Circle { c, .. }) => {
+                // what is left runs from the later crossing round to the earlier one
+                let mut v = json!({"type": "arc", "c": c, "a": point(y.0), "b": point(x.0)});
+                if me["construction"] == true {
+                    v["construction"] = json!(true);
+                }
+                let n = self.ent(v);
+                for (_, k) in self.cons.iter_mut() {
+                    if let Some(o) = k["of"].as_array_mut() {
+                        for r in o.iter_mut() {
+                            if *r == id { *r = json!(n) } else if *r == format!("{id}.c").as_str() { *r = json!(format!("{n}.c")) }
+                        }
+                    }
+                }
+                self.drop_ent(id);
+                self.con("coincident", &[&format!("{n}.a"), &y.1], None);
+                self.con("coincident", &[&format!("{n}.b"), &x.1], None);
+            }
+            (Some(x), Some(y), _) => {
+                let old_b = format!("{id}.b");
+                let mut v = me.clone();
+                v["a"] = json!(point(y.0));
+                let n = self.ent(v);
+                let nb = format!("{n}.b");
+                for (_, k) in self.cons.iter_mut() {
+                    if let Some(o) = k["of"].as_array_mut() {
+                        o.iter_mut().filter(|r| **r == old_b.as_str()).for_each(|r| *r = json!(nb));
+                    }
+                }
+                moved(self, "b", &x, point(x.0));
+                self.con("coincident", &[&format!("{n}.a"), &y.1], None);
+                if matches!(cur, Curve::Line { .. }) {
+                    self.con("collinear", &[id, &n], None);
+                } else {
+                    self.con("concentric", &[&format!("{id}.c"), &format!("{n}.c")], None);
+                    self.con("equal", &[id, &n], None);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_ent(&mut self, id: &str) {
+        self.ents.retain(|e| e.0 != id);
+        self.cons.retain(|(_, c)| c["of"].as_array().is_none_or(|o| !o.iter().any(|r| r.as_str().is_some_and(|r| r.split('.').next() == Some(id)))));
+    }
+
     /// Rounds the corner between two lines that share an end. Returns the arc.
     pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
         let rad = self.num(r, "radius")?;
@@ -1261,9 +1377,83 @@ impl<'a> Maker<'a> {
     }
 }
 
+/// Points where two lines, arcs or circles cross.
+fn crossings(x: &Curve, y: &Curve) -> Vec<[f64; 2]> {
+    let circ = |c: &Curve| match c {
+        Curve::Circle { c, r } => Some((*c, *r)),
+        Curve::Arc { c, r, .. } => Some((*c, *r)),
+        _ => None,
+    };
+    let line = |c: &Curve| if let Curve::Line { a, b } = c { Some((*a, *b)) } else { None };
+    let mut p: Vec<[f64; 2]> = vec![];
+    match (line(x), line(y), circ(x), circ(y)) {
+        (Some((a, b)), Some((c, d)), ..) => {
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let k = u[0] * v[1] - u[1] * v[0];
+            if k.abs() > 1e-12 {
+                let t = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / k;
+                p.push([a[0] + u[0] * t, a[1] + u[1] * t]);
+            }
+        }
+        (Some((a, b)), None, None, Some((c, r))) | (None, Some((a, b)), Some((c, r)), None) => {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l = d[0].hypot(d[1]).max(1e-12);
+            let u = [d[0] / l, d[1] / l];
+            let s = (c[0] - a[0]) * u[0] + (c[1] - a[1]) * u[1];
+            let h = r * r - ((c[0] - a[0]) * u[1] - (c[1] - a[1]) * u[0]).powi(2);
+            if h >= 0.0 {
+                for q in [s - h.sqrt(), s + h.sqrt()] {
+                    p.push([a[0] + u[0] * q, a[1] + u[1] * q]);
+                }
+            }
+        }
+        (None, None, Some((c, r)), Some((d, q))) => {
+            let v = [d[0] - c[0], d[1] - c[1]];
+            let l = v[0].hypot(v[1]);
+            if l > 1e-9 && l <= r + q && l >= (r - q).abs() {
+                let a = (l * l + r * r - q * q) / (2.0 * l);
+                let h = (r * r - a * a).max(0.0).sqrt();
+                for s in [h, -h] {
+                    p.push([c[0] + (v[0] * a - v[1] * s) / l, c[1] + (v[1] * a + v[0] * s) / l]);
+                }
+            }
+        }
+        _ => {}
+    }
+    let on = |c: &Curve, q: &[f64; 2]| match c {
+        Curve::Line { a, b } => { let d = [b[0] - a[0], b[1] - a[1]]; let t = ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-18); (-1e-7..=1.0 + 1e-7).contains(&t) }
+        Curve::Arc { c, a0, a1, .. } => ((q[1] - c[1]).atan2(q[0] - c[0]) - a0 + 1e-7).rem_euclid(std::f64::consts::TAU) <= a1 - a0 + 2e-7,
+        _ => true,
+    };
+    p.retain(|q| on(x, q) && on(y, q));
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimming() {
+        let sc = Scope::default();
+        // two crossing lines and a circle: the middle of the line inside the circle goes away
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let l = m.add(&json!({"type": "line", "a": [-20, 0], "b": [20, 0]})).unwrap()[0].clone();
+        let c = m.add(&json!({"type": "circle", "center": [0, 0], "r": 5, "dims": false})).unwrap()[0].clone();
+        m.trim(&l, [1.0, 0.0]).unwrap();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        assert_eq!(r.ents.iter().filter(|e| e.ty == "line").count(), 2);
+        // then the upper half of the circle
+        m.trim(&c, [0.0, 5.0]).unwrap();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        let a = r.ents.iter().find(|e| e.ty == "arc").unwrap();
+        let Curve::Arc { a0, a1, .. } = a.curves[0] else { panic!() };
+        assert!((((a0 + a1) / 2.0).sin() + 1.0).abs() < 1e-6, "the lower half is left");
+        m.trim(&l, [-10.0, 0.0]).unwrap();
+        assert_eq!(m.ents.iter().filter(|e| e.1["type"] == "line").count(), 1);
+    }
 
     fn run(shapes: Value, params: &[(&str, &str)]) -> (Solved, Items, Items) {
         let sc = Scope::new(&params.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
