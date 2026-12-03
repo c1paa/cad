@@ -3,6 +3,10 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TENON_OCCT_DIR");
+    println!("cargo:rerun-if-env-changed=TENON_CHECK_ONLY");
+    if std::env::var("TENON_CHECK_ONLY").is_ok() {
+        return; // enough for cargo check and cargo clippy on a machine without the kernel
+    }
     let occt = std::env::var("TENON_OCCT_DIR").map(PathBuf::from).unwrap_or_else(|_| {
         PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Caches/tenon-build/occt")
     });

@@ -1,6 +1,6 @@
 // Generated from cpp/shim.h by scripts/gen-ffi.py. Do not edit.
 #![allow(dead_code)]
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_char, c_int};
 
 #[repr(C)]
 pub struct TnShape {

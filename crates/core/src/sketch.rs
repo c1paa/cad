@@ -1,0 +1,1307 @@
+//! Sketches: entities and constraints as stored in the document, solved into kernel curves.
+//!
+//! Coordinates are numbers (free, moved by the solver) or expressions (driven, never moved).
+//! Points are addressed as `e1.a`, `e1.b`, `e1.c`; `o` is the origin, `x` and `y` are the axes.
+use crate::expr::Scope;
+use crate::solver::*;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap};
+use tenon_kernel::Curve;
+
+pub type Items = Vec<(String, Value)>;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SolvedEnt {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub construction: bool,
+    pub external: bool,
+    pub curves: Vec<Curve>,
+    pub points: BTreeMap<String, [f64; 2]>,
+    /// nothing is left that could move it
+    pub fixed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SolvedCon {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub of: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expr: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<Value>,
+    pub driven: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Solved {
+    pub ents: Vec<SolvedEnt>,
+    pub cons: Vec<SolvedCon>,
+    pub dof: usize,
+    pub solved: bool,
+    pub errors: Vec<String>,
+    /// entity values with solved coordinates, for storing back
+    #[serde(skip)]
+    pub store: Items,
+    /// constraint fields to store back (angle branch)
+    #[serde(skip)]
+    pub store_cons: Items,
+}
+
+impl Solved {
+    pub fn curves(&self) -> Vec<(String, Curve)> {
+        self.ents.iter().filter(|e| !e.construction).flat_map(|e| e.curves.iter().map(|c| (e.id.clone(), c.clone()))).collect()
+    }
+    pub fn ent(&self, id: &str) -> Option<&SolvedEnt> {
+        self.ents.iter().find(|e| e.id == id)
+    }
+    pub fn point(&self, r: &str) -> Option<[f64; 2]> {
+        if r == "o" {
+            return Some([0.0; 2]);
+        }
+        let (e, p) = r.split_once('.').unwrap_or((r, "p"));
+        let e = self.ent(e)?;
+        e.points.get(p).or_else(|| e.points.get("c")).copied()
+    }
+}
+
+struct Ent {
+    id: String,
+    ty: String,
+    pts: BTreeMap<String, Pt>,
+    rad: Option<Rad>,
+    rv: Option<usize>,
+    rb: Option<usize>,
+    extra: Option<Curve>,
+    val: Map<String, Value>,
+    external: bool,
+}
+
+struct B<'a> {
+    s: System,
+    ents: HashMap<String, usize>,
+    list: Vec<Ent>,
+    scope: &'a Scope,
+    o: Pt,
+    ax: Pt,
+    ay: Pt,
+}
+
+fn round7(v: f64) -> Value {
+    let r = (v * 1e7).round() / 1e7;
+    json!(if r == 0.0 { 0.0 } else { r })
+}
+
+impl B<'_> {
+    fn coord(&mut self, v: &Value, fixed: bool) -> Result<usize, String> {
+        let n = self.scope.num(v)?;
+        let i = self.s.var(n);
+        if fixed || v.is_string() {
+            self.s.fix(i);
+        }
+        Ok(i)
+    }
+    fn point(&mut self, v: &Value, fixed: bool, what: &str) -> Result<Pt, String> {
+        let a = v.as_array().filter(|a| a.len() >= 2).ok_or_else(|| format!("'{what}' must be [x, y]"))?;
+        let i = self.coord(&a[0], fixed)?;
+        self.coord(&a[1], fixed)?;
+        Ok(i)
+    }
+    fn fixed_point(&mut self, p: [f64; 2]) -> Pt {
+        let i = self.s.point(p);
+        self.s.fix(i);
+        self.s.fix(i + 1);
+        i
+    }
+
+    fn ent<'b>(&'b self, r: &str) -> Result<&'b Ent, String> {
+        self.ents.get(r).map(|i| &self.list[*i]).ok_or_else(|| format!("no sketch entity '{r}'"))
+    }
+    fn pt(&self, r: &str) -> Result<Pt, String> {
+        if r == "o" || r == "origin" {
+            return Ok(self.o);
+        }
+        let (e, p) = r.split_once('.').unwrap_or((r, ""));
+        let en = self.ent(e)?;
+        if p.is_empty() {
+            return match en.ty.as_str() {
+                "point" => Ok(en.pts["p"]),
+                "circle" | "arc" | "ellipse" => Ok(en.pts["c"]),
+                _ => Err(format!("'{r}' is not a point; use {}", en.pts.keys().map(|k| format!("{e}.{k}")).collect::<Vec<_>>().join(", "))),
+            };
+        }
+        en.pts.get(p).copied().ok_or_else(|| format!("'{e}' ({}) has no point '{p}'; it has {}", en.ty, en.pts.keys().cloned().collect::<Vec<_>>().join(", ")))
+    }
+    fn is_pt(&self, r: &str) -> bool {
+        r == "o" || r == "origin" || r.contains('.') || self.ent(r).is_ok_and(|e| e.ty == "point")
+    }
+    fn line(&self, r: &str) -> Result<(Pt, Pt), String> {
+        match r {
+            "x" | "X" => Ok((self.o, self.ax)),
+            "y" | "Y" => Ok((self.o, self.ay)),
+            _ => {
+                let e = self.ent(r)?;
+                if e.ty == "line" {
+                    Ok((e.pts["a"], e.pts["b"]))
+                } else {
+                    Err(format!("'{r}' is a {}, a line is needed", e.ty))
+                }
+            }
+        }
+    }
+    fn is_line(&self, r: &str) -> bool {
+        self.line(r).is_ok()
+    }
+    fn circle(&self, r: &str) -> Result<(Pt, Rad), String> {
+        let e = self.ent(r)?;
+        e.rad.map(|q| (e.pts["c"], q)).ok_or_else(|| format!("'{r}' is a {}, a circle or an arc is needed", e.ty))
+    }
+}
+
+pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Curve, String>;
+
+pub const DIMS: [&str; 6] = ["distance", "distance_x", "distance_y", "angle", "radius", "diameter"];
+
+/// Solves a sketch. `pull` drags a point towards a position.
+pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(&str, [f64; 2])>) -> Solved {
+    let mut out = Solved::default();
+    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0 };
+    b.o = b.fixed_point([0., 0.]);
+    b.ax = b.fixed_point([1., 0.]);
+    b.ay = b.fixed_point([0., 1.]);
+
+    for (id, v) in ents {
+        match build(&mut b, id, v, ext) {
+            Ok(e) => {
+                b.ents.insert(id.clone(), b.list.len());
+                b.list.push(e);
+            }
+            Err(e) => out.errors.push(format!("{id}: {e}")),
+        }
+    }
+    let arcs: Vec<(Pt, Pt, Pt)> = b.list.iter().filter(|e| e.ty == "arc").map(|e| (e.pts["c"], e.pts["a"], e.pts["b"])).collect();
+
+    let of = |v: &Value| -> Vec<String> {
+        match &v["of"] {
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            Value::String(s) => vec![s.clone()],
+            _ => vec![],
+        }
+    };
+    let mut problems: BTreeMap<usize, String> = BTreeMap::new();
+    let mut vals: Vec<Option<f64>> = vec![None; cons.len()];
+    let none = usize::MAX;
+
+    // fixing first, then merging of points, then equations
+    for (i, (_, v)) in cons.iter().enumerate() {
+        if v["type"] == "fix" {
+            for r in of(v) {
+                let ids: Result<Vec<usize>, String> = if b.is_pt(&r) {
+                    b.pt(&r).map(|p| vec![p, p + 1])
+                } else {
+                    b.ent(&r).map(|e| e.pts.values().flat_map(|p| [*p, *p + 1]).chain(e.rv).chain(e.rb).collect())
+                };
+                match ids {
+                    Ok(l) => l.into_iter().for_each(|x| b.s.fix(x)),
+                    Err(e) => drop(problems.insert(i, e)),
+                }
+            }
+        }
+    }
+    let mut on_circle: Vec<(Pt, Pt)> = vec![]; // point, circle centre
+    for (i, (_, v)) in cons.iter().enumerate() {
+        let o = of(v);
+        let ty = v["type"].as_str().unwrap_or("");
+        let pair: Option<Result<(Pt, Pt), String>> = match ty {
+            "coincident" if o.len() == 2 && b.is_pt(&o[0]) && b.is_pt(&o[1]) => Some(b.pt(&o[0]).and_then(|p| Ok((p, b.pt(&o[1])?)))),
+            "concentric" if o.len() == 2 => Some(b.pt(&o[0]).and_then(|p| Ok((p, b.pt(&o[1])?)))),
+            _ => None,
+        };
+        match pair {
+            Some(Ok((p, q))) => match b.s.merge(p, q) {
+                Ok(true) => {}
+                Ok(false) => drop(problems.insert(i, "redundant: the points already coincide".into())),
+                Err(()) => drop(problems.insert(i, "conflict: both points are fixed at different places".into())),
+            },
+            Some(Err(e)) => drop(problems.insert(i, e)),
+            None => {}
+        }
+        if ty == "coincident" && o.len() == 2 {
+            for (p, c) in [(&o[0], &o[1]), (&o[1], &o[0])] {
+                if b.is_pt(p) && !b.is_pt(c) {
+                    if let (Ok(p), Ok((c, _))) = (b.pt(p), b.circle(c)) {
+                        on_circle.push((p, c));
+                    }
+                }
+            }
+        }
+    }
+    for (c, p, q) in arcs {
+        let all = [c, c + 1, p, p + 1, q, q + 1].iter().all(|v| b.s.fixed[b.s.root(*v)]);
+        if !all {
+            b.s.add(Res::EqLen(c, p, c, q), none);
+        }
+    }
+    for (i, (id, v)) in cons.iter().enumerate() {
+        if problems.contains_key(&i) {
+            continue;
+        }
+        match equations(&mut b, v, &of(v), i, &on_circle, &mut vals[i]) {
+            Ok(Some(sense)) => {
+                let mut n = v.clone();
+                n["sense"] = json!(sense);
+                out.store_cons.push((id.clone(), n));
+            }
+            Ok(None) => {}
+            Err(e) => drop(problems.insert(i, e)),
+        }
+    }
+
+    let mut rep;
+    if let Some((r, t)) = pull {
+        if let Ok(p) = b.pt(r) {
+            b.s.add(Res::Pull(p, t[0], t[1], 0.02), none - 1);
+            let keep = b.s.x.clone();
+            b.s.solve();
+            b.s.res.pop();
+            // the soft pull leaves a tiny error in the hard constraints: finish without it
+            rep = b.s.solve();
+            if !rep.solved {
+                b.s.x = keep;
+                rep = b.s.solve();
+            }
+        } else {
+            rep = b.s.solve();
+        }
+    } else {
+        rep = b.s.solve();
+    }
+    for c in &rep.redundant {
+        if *c < cons.len() {
+            problems.entry(*c).or_insert_with(|| "redundant: it follows from the other constraints".into());
+        }
+    }
+    for c in &rep.conflicting {
+        if *c < cons.len() {
+            problems.entry(*c).or_insert_with(|| "conflict: it cannot hold together with the other constraints".into());
+        }
+    }
+    out.solved = rep.solved;
+    out.dof = rep.dof;
+
+    for e in &b.list {
+        let mut points: BTreeMap<String, [f64; 2]> = e.pts.iter().map(|(k, p)| (k.clone(), b.s.pt(*p))).collect();
+        let curves = match curves_of(&b, e) {
+            Ok(c) => c,
+            Err(m) => {
+                out.errors.push(format!("{}: {m}", e.id));
+                vec![]
+            }
+        };
+        if e.ty == "arc3" {
+            if let Some(Curve::Arc { c, .. }) = curves.first() {
+                points.insert("c".into(), *c);
+            }
+        }
+        let vars: Vec<usize> = e.pts.values().flat_map(|p| [*p, *p + 1]).chain(e.rv).chain(e.rb).collect();
+        let mut val = e.val.clone();
+        // write solved numbers back, leave expressions alone
+        let mut put = |key: &str, p: Pt, idx: Option<usize>| {
+            let q = b.s.pt(p);
+            let slot = match idx {
+                Some(i) => val.get_mut(key).and_then(|a| a.get_mut(i)),
+                None => val.get_mut(key),
+            };
+            if let Some(Value::Array(a)) = slot {
+                for k in 0..2 {
+                    if a.get(k).is_some_and(|x| x.is_number()) {
+                        a[k] = round7(q[k]);
+                    }
+                }
+            }
+        };
+        for (k, p) in &e.pts {
+            if let Some(i) = k.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) {
+                put("pts", *p, Some(i));
+            } else {
+                put(k, *p, None);
+            }
+        }
+        for (k, v) in [("r", e.rv), ("rb", e.rb)] {
+            if let Some(v) = v {
+                if val.get(k).is_some_and(|x| x.is_number()) {
+                    val.insert(k.into(), round7(b.s.val(v)));
+                }
+            }
+        }
+        if !e.external {
+            out.store.push((e.id.clone(), Value::Object(val)));
+        }
+        out.ents.push(SolvedEnt {
+            id: e.id.clone(),
+            ty: e.ty.clone(),
+            construction: e.val.get("construction").and_then(|v| v.as_bool()).unwrap_or(e.external),
+            external: e.external,
+            curves,
+            points,
+            fixed: vars.iter().all(|v| rep.determined[*v]),
+        });
+    }
+    for (i, (id, v)) in cons.iter().enumerate() {
+        out.cons.push(SolvedCon {
+            id: id.clone(),
+            ty: v["type"].as_str().unwrap_or("").into(),
+            of: of(v),
+            value: vals[i].or_else(|| v.get("driven").and_then(|d| d.as_bool()).filter(|d| *d).and_then(|_| measure(&b, v, &of(v)))),
+            expr: v.get("value").cloned(),
+            problem: problems.get(&i).cloned(),
+            at: v.get("at").cloned(),
+            driven: v["driven"].as_bool().unwrap_or(false),
+        });
+    }
+    for (i, p) in &problems {
+        if !p.starts_with("redundant") {
+            out.errors.push(format!("{} {}: {p}", cons[*i].0, cons[*i].1["type"].as_str().unwrap_or("")));
+            out.solved = false;
+        }
+    }
+    out
+}
+
+fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
+    let m = v.as_object().ok_or("an entity must be an object")?;
+    let ty = v["type"].as_str().ok_or("the entity has no type")?.to_string();
+    let fx = v["fixed"].as_bool().unwrap_or(false);
+    let mut e = Ent { id: id.into(), ty: ty.clone(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, val: m.clone(), external: false };
+    let pt = |b: &mut B, e: &mut Ent, k: &str| -> Result<(), String> {
+        let p = b.point(&v[k], fx, k)?;
+        e.pts.insert(k.into(), p);
+        Ok(())
+    };
+    match ty.as_str() {
+        "point" => pt(b, &mut e, "p")?,
+        "line" => {
+            pt(b, &mut e, "a")?;
+            pt(b, &mut e, "b")?;
+        }
+        "circle" => {
+            pt(b, &mut e, "c")?;
+            let r = b.coord(&v["r"], fx)?;
+            e.rv = Some(r);
+            e.rad = Some(Rad::Var(r));
+        }
+        "arc" => {
+            for k in ["c", "a", "b"] {
+                pt(b, &mut e, k)?;
+            }
+            e.rad = Some(Rad::To(e.pts["c"], e.pts["a"]));
+        }
+        "arc3" => {
+            for k in ["a", "m", "b"] {
+                pt(b, &mut e, k)?;
+            }
+        }
+        "ellipse" => {
+            pt(b, &mut e, "c")?;
+            pt(b, &mut e, "m")?;
+            e.rb = Some(b.coord(&v["rb"], fx)?);
+        }
+        "spline" => {
+            let pts = v["pts"].as_array().filter(|a| a.len() >= 2).ok_or("a spline needs at least two points in 'pts'")?;
+            for (i, p) in pts.iter().enumerate() {
+                let q = b.point(p, fx, "pts")?;
+                e.pts.insert(format!("p{i}"), q);
+            }
+            e.pts.insert("a".into(), e.pts["p0"]);
+            e.pts.insert("b".into(), e.pts[&format!("p{}", pts.len() - 1)]);
+        }
+        "bspline" => {
+            let nums = |k: &str| -> Vec<f64> { v[k].as_array().map_or(vec![], |a| a.iter().filter_map(|x| x.as_f64()).collect()) };
+            let poles: Vec<[f64; 2]> = v["poles"].as_array().ok_or("a bspline needs 'poles'")?.iter().map(|p| [p[0].as_f64().unwrap_or(0.), p[1].as_f64().unwrap_or(0.)]).collect();
+            let degree = v["degree"].as_u64().unwrap_or(3) as usize;
+            let knots = nums("knots");
+            if knots.len() != poles.len() + degree + 1 {
+                return Err(format!("a bspline of degree {degree} with {} poles needs {} knots, got {}", poles.len(), poles.len() + degree + 1, knots.len()));
+            }
+            let c = Curve::Bspline { degree, poles, weights: nums("weights"), knots };
+            let s = c.sample();
+            e.pts.insert("a".into(), b.fixed_point(s[0]));
+            e.pts.insert("b".into(), b.fixed_point(*s.last().unwrap()));
+            e.extra = Some(c);
+        }
+        "text" => {
+            let p = b.point(v.get("at").unwrap_or(&json!([0, 0])), true, "at")?;
+            e.pts.insert("at".into(), p);
+        }
+        "ref" => {
+            e.external = true;
+            let c = ext(v.get("ref").unwrap_or(&Value::Null))?;
+            match &c {
+                Curve::Line { a, b: q } => {
+                    e.ty = if a == q { "point" } else { "line" }.into();
+                    let (pa, pb) = (b.fixed_point(*a), b.fixed_point(*q));
+                    e.pts.insert("a".into(), pa);
+                    e.pts.insert("b".into(), pb);
+                    if a == q {
+                        e.pts = [("p".to_string(), pa)].into();
+                    }
+                }
+                Curve::Circle { c, r } => {
+                    e.ty = "circle".into();
+                    let pc = b.fixed_point(*c);
+                    e.pts.insert("c".into(), pc);
+                    let r = b.s.var(*r);
+                    b.s.fix(r);
+                    e.rv = Some(r);
+                    e.rad = Some(Rad::Var(r));
+                }
+                Curve::Arc { c, r, a0, a1 } => {
+                    e.ty = "arc".into();
+                    for (k, p) in [("c", *c), ("a", [c[0] + r * a0.cos(), c[1] + r * a0.sin()]), ("b", [c[0] + r * a1.cos(), c[1] + r * a1.sin()])] {
+                        let q = b.fixed_point(p);
+                        e.pts.insert(k.into(), q);
+                    }
+                    e.rad = Some(Rad::To(e.pts["c"], e.pts["a"]));
+                }
+                _ => {
+                    e.ty = "bspline".into();
+                    let s = c.sample();
+                    let (pa, pb) = (b.fixed_point(s[0]), b.fixed_point(*s.last().unwrap()));
+                    e.pts.insert("a".into(), pa);
+                    e.pts.insert("b".into(), pb);
+                    e.extra = Some(c);
+                }
+            }
+        }
+        _ => return Err(format!("unknown entity type '{ty}' (point, line, circle, arc, arc3, ellipse, spline, bspline, text, ref)")),
+    }
+    Ok(e)
+}
+
+pub fn arc_from(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Curve {
+    let r = (a[0] - c[0]).hypot(a[1] - c[1]);
+    let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+    let mut a1 = (b[1] - c[1]).atan2(b[0] - c[0]);
+    while a1 <= a0 + 1e-9 {
+        a1 += std::f64::consts::TAU;
+    }
+    Curve::Arc { c, r, a0, a1 }
+}
+
+pub fn arc_through(a: [f64; 2], m: [f64; 2], b: [f64; 2]) -> Result<Curve, String> {
+    let d = 2.0 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+    if d.abs() < 1e-9 {
+        return Err("the three arc points lie on one line".into());
+    }
+    let q = |p: [f64; 2]| p[0] * p[0] + p[1] * p[1];
+    let c = [
+        (q(a) * (m[1] - b[1]) + q(m) * (b[1] - a[1]) + q(b) * (a[1] - m[1])) / d,
+        (q(a) * (b[0] - m[0]) + q(m) * (a[0] - b[0]) + q(b) * (m[0] - a[0])) / d,
+    ];
+    let cross = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]);
+    Ok(if cross > 0.0 { arc_from(c, a, b) } else { arc_from(c, b, a) })
+}
+
+fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
+    let p = |k: &str| b.s.pt(e.pts[k]);
+    Ok(match e.ty.as_str() {
+        "point" => vec![],
+        "line" => {
+            let (a, c) = (p("a"), p("b"));
+            if (a[0] - c[0]).hypot(a[1] - c[1]) < 1e-7 {
+                return Err("the line has no length".into());
+            }
+            vec![Curve::Line { a, b: c }]
+        }
+        "circle" => {
+            let r = b.s.val(e.rv.unwrap());
+            if r <= 1e-7 {
+                return Err("the circle has no radius".into());
+            }
+            vec![Curve::Circle { c: p("c"), r }]
+        }
+        "arc" => vec![arc_from(p("c"), p("a"), p("b"))],
+        "arc3" => vec![arc_through(p("a"), p("m"), p("b"))?],
+        "ellipse" => {
+            let (c, m) = (p("c"), p("m"));
+            vec![Curve::Ellipse { c, rx: (m[0] - c[0]).hypot(m[1] - c[1]), ry: b.s.val(e.rb.unwrap()), rot: (m[1] - c[1]).atan2(m[0] - c[0]) }]
+        }
+        "spline" => {
+            let mut pts = vec![];
+            let mut i = 0;
+            while let Some(q) = e.pts.get(&format!("p{i}")) {
+                pts.push(b.s.pt(*q));
+                i += 1;
+            }
+            let closed = e.val.get("closed").and_then(|v| v.as_bool()).unwrap_or(false);
+            if pts.len() == 2 {
+                vec![Curve::Line { a: pts[0], b: pts[1] }]
+            } else {
+                vec![Curve::Interp { pts, closed }]
+            }
+        }
+        "bspline" => e.extra.iter().cloned().collect(),
+        "text" => {
+            let g = |k: &str| e.val.get(k).and_then(|v| v.as_str()).unwrap_or("");
+            let size = e.val.get("size").map_or(Ok(10.0), |v| b.scope.num(v))?;
+            let ang = e.val.get("angle").map_or(Ok(0.0), |v| b.scope.num(v))?;
+            crate::text::outline(g("text"), g("font"), size, p("at"), ang, g("align"))?
+        }
+        t => return Err(format!("unknown entity type '{t}'")),
+    })
+}
+
+fn norm180(mut a: f64) -> f64 {
+    while a > 180.0 {
+        a -= 360.0;
+    }
+    while a <= -180.0 {
+        a += 360.0;
+    }
+    a
+}
+
+fn line_angle(b: &B, l: (Pt, Pt), m: (Pt, Pt)) -> f64 {
+    let d = |l: (Pt, Pt)| {
+        let (p, q) = (b.s.pt(l.0), b.s.pt(l.1));
+        (q[1] - p[1]).atan2(q[0] - p[0]).to_degrees()
+    };
+    norm180(d(m) - d(l))
+}
+
+fn side(b: &B, p: Pt, l: (Pt, Pt)) -> f64 {
+    let (p, a, c) = (b.s.pt(p), b.s.pt(l.0), b.s.pt(l.1));
+    let u = [c[0] - a[0], c[1] - a[1]];
+    (u[0] * (p[1] - a[1]) - u[1] * (p[0] - a[0])) / u[0].hypot(u[1]).max(1e-12)
+}
+fn sg(v: f64) -> f64 {
+    if v < 0.0 {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
+    let d = |p: Pt, q: Pt| {
+        let (p, q) = (b.s.pt(p), b.s.pt(q));
+        [(q[0] - p[0]).abs(), (q[1] - p[1]).abs()]
+    };
+    let ends = || -> Option<(Pt, Pt)> {
+        match o {
+            [l] if b.is_line(l) => b.line(l).ok(),
+            [p] => Some((b.o, b.pt(p).ok()?)),
+            [p, q] => Some((b.pt(p).ok()?, b.pt(q).ok()?)),
+            _ => None,
+        }
+    };
+    match v["type"].as_str()? {
+        "distance" => {
+            if let Some((p, q)) = ends() {
+                let e = d(p, q);
+                return Some(e[0].hypot(e[1]));
+            }
+            let (p, l) = if b.is_line(&o[1]) { (b.pt(&o[0]).or_else(|_| b.line(&o[0]).map(|l| l.0)).ok()?, b.line(&o[1]).ok()?) } else { (b.pt(&o[1]).ok()?, b.line(&o[0]).ok()?) };
+            Some(side(b, p, l).abs())
+        }
+        "distance_x" => ends().map(|(p, q)| d(p, q)[0]),
+        "distance_y" => ends().map(|(p, q)| d(p, q)[1]),
+        "radius" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1)),
+        "diameter" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1) * 2.0),
+        "angle" => {
+            let m = if o.len() > 1 { b.line(&o[1]).ok()? } else { (b.o, b.ax) };
+            Some(line_angle(b, m, b.line(&o[0]).ok()?).abs())
+        }
+        _ => None,
+    }
+}
+
+/// Adds the equations of one constraint. Returns the angle branch when it had to be chosen.
+fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)], val: &mut Option<f64>) -> Result<Option<i64>, String> {
+    let ty = v["type"].as_str().ok_or("the constraint has no type")?;
+    let need = |n: usize| if o.len() >= n { Ok(()) } else { Err(format!("'{ty}' needs {n} element(s) in 'of'")) };
+    if o.is_empty() {
+        return Err(format!("'{ty}' has no elements in 'of'"));
+    }
+    if DIMS.contains(&ty) {
+        if v["driven"].as_bool().unwrap_or(false) {
+            return Ok(None);
+        }
+        let d = b.scope.num(v.get("value").ok_or("the dimension has no value")?)?;
+        *val = Some(d);
+        let two = |b: &B| -> Result<(Pt, Pt), String> {
+            if o.len() == 1 {
+                if b.is_line(&o[0]) {
+                    b.line(&o[0])
+                } else {
+                    Ok((b.o, b.pt(&o[0])?))
+                }
+            } else {
+                Ok((b.pt(&o[0])?, b.pt(&o[1])?))
+            }
+        };
+        match ty {
+            "distance" => {
+                if d < 0.0 {
+                    return Err("a distance cannot be negative".into());
+                }
+                let lines: Vec<bool> = o.iter().map(|r| b.is_line(r)).collect();
+                if o.len() == 2 && (lines[0] || lines[1]) {
+                    let (p, l) = match (lines[0], lines[1]) {
+                        (true, true) => (b.line(&o[1])?.0, b.line(&o[0])?),
+                        (true, false) => (b.pt(&o[1])?, b.line(&o[0])?),
+                        _ => (b.pt(&o[0])?, b.line(&o[1])?),
+                    };
+                    let s = sg(side(b, p, l));
+                    b.s.add(Res::DistLine(p, l.0, l.1, s * d), i);
+                } else {
+                    let (p, q) = two(b)?;
+                    if d < 1e-9 {
+                        return Err("zero distance: use 'coincident'".into());
+                    }
+                    b.s.add(Res::Dist(p, q, d), i);
+                }
+            }
+            "distance_x" | "distance_y" => {
+                let (p, q) = two(b)?;
+                let k = (ty == "distance_y") as usize;
+                let s = sg(b.s.pt(q)[k] - b.s.pt(p)[k]);
+                b.s.add(if k == 0 { Res::DistX(p, q, s * d.abs()) } else { Res::DistY(p, q, s * d.abs()) }, i);
+            }
+            "radius" | "diameter" => {
+                if d <= 0.0 {
+                    return Err(format!("the {ty} must be positive"));
+                }
+                let mut sh = None;
+                for r in o {
+                    let (_, q) = b.circle(r)?;
+                    match sh {
+                        None => b.s.add(if ty == "radius" { Res::Radius(q, d) } else { Res::Diameter(q, d) }, i),
+                        Some(f) => b.s.add(Res::EqRad(f, q), i),
+                    }
+                    sh.get_or_insert(q);
+                }
+            }
+            _ => {
+                let l = b.line(&o[0])?;
+                let m = if o.len() > 1 { b.line(&o[1])? } else { (b.o, b.ax) };
+                let (l, m) = if o.len() > 1 { (l, m) } else { (m, l) };
+                let cur = line_angle(b, l, m);
+                let t = norm180(d);
+                let cand = [t, -t, 180.0 - t, t - 180.0];
+                let sense = v["sense"].as_i64();
+                let k = sense.filter(|k| (0..4).contains(k)).unwrap_or_else(|| (0..4).min_by(|a, b| norm180(cand[*a as usize] - cur).abs().total_cmp(&norm180(cand[*b as usize] - cur).abs())).unwrap());
+                b.s.add(Res::Angle(l.0, l.1, m.0, m.1, cand[k as usize]), i);
+                return Ok(sense.is_none().then_some(k));
+            }
+        }
+        return Ok(None);
+    }
+    match ty {
+        "fix" | "concentric" => {}
+        "coincident" => {
+            need(2)?;
+            let (p0, p1) = (b.is_pt(&o[0]), b.is_pt(&o[1]));
+            if p0 && p1 {
+                return Ok(None); // merged already
+            }
+            if !p0 && !p1 {
+                let (l, m) = (b.line(&o[0])?, b.line(&o[1])?);
+                b.s.add(Res::OnLine(m.0, l.0, l.1), i);
+                b.s.add(Res::OnLine(m.1, l.0, l.1), i);
+                return Ok(None);
+            }
+            let (p, c) = if p0 { (b.pt(&o[0])?, &o[1]) } else { (b.pt(&o[1])?, &o[0]) };
+            if b.is_line(c) {
+                let l = b.line(c)?;
+                b.s.add(Res::OnLine(p, l.0, l.1), i);
+            } else {
+                let (c, r) = b.circle(c)?;
+                b.s.add(Res::OnCircle(p, c, r), i);
+            }
+        }
+        "horizontal" | "vertical" => {
+            let pairs: Vec<(Pt, Pt)> = if o.len() == 2 && b.is_pt(&o[0]) { vec![(b.pt(&o[0])?, b.pt(&o[1])?)] } else { o.iter().map(|r| b.line(r)).collect::<Result<_, _>>()? };
+            for (p, q) in pairs {
+                b.s.add(if ty == "horizontal" { Res::EqY(p, q) } else { Res::EqX(p, q) }, i);
+            }
+        }
+        "parallel" | "perpendicular" | "collinear" => {
+            need(2)?;
+            let l = b.line(&o[0])?;
+            for r in &o[1..] {
+                let m = b.line(r)?;
+                match ty {
+                    "parallel" => b.s.add(Res::Parallel(l.0, l.1, m.0, m.1), i),
+                    "perpendicular" => b.s.add(Res::Perp(l.0, l.1, m.0, m.1), i),
+                    _ => {
+                        b.s.add(Res::OnLine(m.0, l.0, l.1), i);
+                        b.s.add(Res::OnLine(m.1, l.0, l.1), i);
+                    }
+                }
+            }
+        }
+        "tangent" => {
+            need(2)?;
+            let ends = |b: &B, r: &str| -> Vec<Pt> { b.ent(r).map_or(vec![], |e| ["a", "b"].iter().filter_map(|k| e.pts.get(*k).copied()).collect()) };
+            let shared = |b: &B| ends(b, &o[0]).into_iter().find(|p| ends(b, &o[1]).iter().any(|q| b.s.same_point(*p, *q)));
+            if b.is_line(&o[0]) || b.is_line(&o[1]) {
+                let (lr, cr) = if b.is_line(&o[0]) { (&o[0], &o[1]) } else { (&o[1], &o[0]) };
+                let l = b.line(lr)?;
+                let (c, r) = b.circle(cr)?;
+                let touch = shared(b).or_else(|| on_circle.iter().find(|(p, q)| b.s.same_point(*q, c) && (b.s.same_point(*p, l.0) || b.s.same_point(*p, l.1))).map(|x| x.0));
+                match touch {
+                    Some(p) => b.s.add(Res::Perp(c, p, l.0, l.1), i),
+                    None => {
+                        let s = sg(side(b, c, l));
+                        b.s.add(Res::TangentLine(l.0, l.1, c, r, s), i)
+                    }
+                }
+            } else {
+                let ((c1, r1), (c2, r2)) = (b.circle(&o[0])?, b.circle(&o[1])?);
+                match shared(b) {
+                    Some(p) => b.s.add(Res::OnLine(p, c1, c2), i),
+                    None => {
+                        let (a, q) = (b.s.pt(c1), b.s.pt(c2));
+                        let d = (a[0] - q[0]).hypot(a[1] - q[1]);
+                        let (x, y) = (b.s.rad(r1), b.s.rad(r2));
+                        let s = if (d - x - y).abs() <= (d - (x - y).abs()).abs() { 1.0 } else { -1.0 };
+                        b.s.add(Res::TangentCircles(c1, r1, c2, r2, s), i)
+                    }
+                }
+            }
+        }
+        "equal" => {
+            need(2)?;
+            for r in &o[1..] {
+                match (b.line(&o[0]), b.line(r)) {
+                    (Ok(l), Ok(m)) => b.s.add(Res::EqLen(l.0, l.1, m.0, m.1), i),
+                    (Err(_), Err(_)) => {
+                        let (x, y) = (b.circle(&o[0])?.1, b.circle(r)?.1);
+                        b.s.add(Res::EqRad(x, y), i)
+                    }
+                    _ => return Err("'equal' needs lines or circles, not a mix".into()),
+                }
+            }
+        }
+        "midpoint" => {
+            need(2)?;
+            let (p, l) = if o.len() == 3 {
+                (b.pt(&o[0])?, (b.pt(&o[1])?, b.pt(&o[2])?))
+            } else if b.is_pt(&o[0]) {
+                (b.pt(&o[0])?, b.line(&o[1])?)
+            } else {
+                (b.pt(&o[1])?, b.line(&o[0])?)
+            };
+            b.s.add(Res::Mid(p, l.0, l.1), i);
+        }
+        "symmetric" => {
+            need(3)?;
+            let ax = b.line(&o[2])?;
+            if b.is_pt(&o[0]) {
+                let (p, q) = (b.pt(&o[0])?, b.pt(&o[1])?);
+                b.s.add(Res::Symmetric(p, q, ax.0, ax.1), i);
+            } else if let (Ok(l), Ok(m)) = (b.line(&o[0]), b.line(&o[1])) {
+                // pair the ends that are closer to being mirror images
+                let mirror = |p: Pt| {
+                    let d = side(b, p, ax);
+                    let (a, c, p) = (b.s.pt(ax.0), b.s.pt(ax.1), b.s.pt(p));
+                    let n = (c[0] - a[0]).hypot(c[1] - a[1]);
+                    [p[0] + 2.0 * d * (c[1] - a[1]) / n, p[1] - 2.0 * d * (c[0] - a[0]) / n]
+                };
+                let far = |p: [f64; 2], q: Pt| (p[0] - b.s.pt(q)[0]).hypot(p[1] - b.s.pt(q)[1]);
+                let m0 = mirror(l.0);
+                let (x, y) = if far(m0, m.0) <= far(m0, m.1) { (m.0, m.1) } else { (m.1, m.0) };
+                b.s.add(Res::Symmetric(l.0, x, ax.0, ax.1), i);
+                b.s.add(Res::Symmetric(l.1, y, ax.0, ax.1), i);
+            } else {
+                let ((c1, r1), (c2, r2)) = (b.circle(&o[0])?, b.circle(&o[1])?);
+                b.s.add(Res::Symmetric(c1, c2, ax.0, ax.1), i);
+                b.s.add(Res::EqRad(r1, r2), i);
+            }
+        }
+        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, {})", DIMS.join(", "))),
+    }
+    Ok(None)
+}
+
+// --- ready-made shapes ------------------------------------------------------------------------
+
+/// Turns shapes such as `rect` or `slot` into entities with constraints and dimensions.
+pub struct Maker<'a> {
+    pub ents: Items,
+    pub cons: Items,
+    pub scope: &'a Scope,
+    next_e: usize,
+    next_c: usize,
+    tag: String,
+    /// what every input shape became
+    pub made: Vec<Vec<String>>,
+}
+
+fn ex(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+fn half(v: &Value) -> Value {
+    match v {
+        Value::Number(n) => json!(n.as_f64().unwrap_or(0.0) / 2.0),
+        v => json!(format!("({})/2", ex(v))),
+    }
+}
+
+impl<'a> Maker<'a> {
+    pub fn new(ents: Items, cons: Items, scope: &'a Scope, tag: &str) -> Maker<'a> {
+        let max = |l: &Items| l.iter().filter_map(|(k, _)| k[1..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<usize>().ok()).max().unwrap_or(0) + 1;
+        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![] }
+    }
+    pub fn ent(&mut self, v: Value) -> String {
+        let id = format!("e{}{}", self.next_e, self.tag);
+        self.next_e += 1;
+        self.ents.push((id.clone(), v));
+        id
+    }
+    pub fn con(&mut self, ty: &str, of: &[&str], value: Option<&Value>) -> String {
+        let id = format!("c{}{}", self.next_c, self.tag);
+        self.next_c += 1;
+        let mut v = json!({"type": ty, "of": of});
+        if let Some(x) = value {
+            v["value"] = x.clone();
+        }
+        self.cons.push((id.clone(), v));
+        id
+    }
+    fn num(&self, v: &Value, what: &str) -> Result<f64, String> {
+        if v.is_null() {
+            return Err(format!("'{what}' is missing"));
+        }
+        self.scope.num(v).map_err(|e| format!("'{what}': {e}"))
+    }
+    fn xy(&self, v: &Value, what: &str) -> Result<[f64; 2], String> {
+        let a = v.as_array().filter(|a| a.len() >= 2).ok_or_else(|| format!("'{what}' must be [x, y]"))?;
+        Ok([self.num(&a[0], what)?, self.num(&a[1], what)?])
+    }
+    /// Ties a point to given coordinates with dimensions from the origin.
+    pub fn pin(&mut self, p: &str, at: &Value) -> Result<(), String> {
+        let c = self.xy(at, "position")?;
+        let lit0 = |v: &Value| v.as_f64() == Some(0.0);
+        if lit0(&at[0]) && lit0(&at[1]) {
+            self.con("coincident", &[p, "o"], None);
+            return Ok(());
+        }
+        for (k, (dim, zero)) in [("distance_x", "vertical"), ("distance_y", "horizontal")].into_iter().enumerate() {
+            if lit0(&at[k]) || c[k].abs() < 1e-9 {
+                self.con(zero, &["o", p], None);
+            } else {
+                let v = match &at[k] {
+                    Value::Number(n) => json!(n.as_f64().unwrap_or(0.0).abs()),
+                    s if c[k] < 0.0 => json!(format!("-({})", ex(s))),
+                    s => s.clone(),
+                };
+                self.con(dim, &["o", p], Some(&v));
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds one shape. Returns the ids of its entities.
+    pub fn add(&mut self, s: &Value) -> Result<Vec<String>, String> {
+        let ty = s["type"].as_str().ok_or("every shape needs a 'type'")?;
+        let dims = s["dims"].as_bool().unwrap_or(true);
+        let cst = s["construction"].as_bool().unwrap_or(false);
+        let first = self.ents.len();
+        let get = |k: &[&str]| k.iter().map(|k| &s[*k]).find(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
+        let base = |v: Value| {
+            let mut v = v;
+            if cst {
+                v["construction"] = json!(true);
+            }
+            if s["fixed"].as_bool() == Some(true) {
+                v["fixed"] = json!(true);
+            }
+            v
+        };
+        match ty {
+            "rect" | "rectangle" => {
+                let (wv, hv) = (get(&["w", "width"]), get(&["h", "height"]));
+                let (w, h) = (self.num(&wv, "w")?, self.num(&hv, "h")?);
+                if w <= 0.0 || h <= 0.0 {
+                    return Err("the rectangle needs a positive width and height".into());
+                }
+                let center = get(&["center", "c"]);
+                let corner = get(&["corner", "at"]);
+                let ang = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")? };
+                let (sn, cs) = ang.to_radians().sin_cos();
+                let o = if !center.is_null() {
+                    let c = self.xy(&center, "center")?;
+                    [c[0] - (w * cs - h * sn) / 2.0, c[1] - (w * sn + h * cs) / 2.0]
+                } else if !corner.is_null() {
+                    self.xy(&corner, "corner")?
+                } else {
+                    return Err("the rectangle needs 'center' or 'corner'".into());
+                };
+                let p = |x: f64, y: f64| json!([o[0] + x * cs - y * sn, o[1] + x * sn + y * cs]);
+                let c = [p(0., 0.), p(w, 0.), p(w, h), p(0., h)];
+                let l: Vec<String> = (0..4).map(|i| self.ent(base(json!({"type": "line", "a": c[i], "b": c[(i + 1) % 4]})))).collect();
+                for i in 0..4 {
+                    self.con("coincident", &[&format!("{}.b", l[i]), &format!("{}.a", l[(i + 1) % 4])], None);
+                }
+                if ang == 0.0 {
+                    self.con("horizontal", &[&l[0], &l[2]], None);
+                    self.con("vertical", &[&l[1], &l[3]], None);
+                } else {
+                    self.con("parallel", &[&l[0], &l[2]], None);
+                    self.con("perpendicular", &[&l[0], &l[1], &l[3]], None);
+                    if dims {
+                        self.con("angle", &[&l[0]], Some(&s["angle"]));
+                    }
+                }
+                if dims {
+                    self.con("distance", &[&l[3], &l[1]], Some(&wv));
+                    self.con("distance", &[&l[0], &l[2]], Some(&hv));
+                    if !center.is_null() {
+                        let c = self.ent(json!({"type": "point", "p": self.xy(&center, "center")?}));
+                        self.pin(&c, &center)?;
+                        self.con("distance", &[&c, &l[3]], Some(&half(&wv)));
+                        self.con("distance", &[&c, &l[0]], Some(&half(&hv)));
+                    } else if s["r"].is_null() {
+                        self.pin(&format!("{}.a", l[0]), &corner)?;
+                    } else {
+                        let c = self.ent(json!({"type": "point", "p": self.xy(&corner, "corner")?}));
+                        self.pin(&c, &corner)?;
+                        self.con("coincident", &[&c, &l[0]], None);
+                        self.con("coincident", &[&c, &l[3]], None);
+                    }
+                }
+                let r = get(&["r", "radius"]);
+                if !r.is_null() && self.num(&r, "r")? > 0.0 {
+                    let mut arc0: Option<String> = None;
+                    for i in 0..4 {
+                        let a = self.fillet(&l[i], &l[(i + 1) % 4], &r, arc0.is_none() && dims)?;
+                        match &arc0 {
+                            Some(f) => drop(self.con("equal", &[&f.clone(), &a], None)),
+                            None => arc0 = Some(a),
+                        }
+                    }
+                }
+            }
+            "circle" => {
+                let c = get(&["center", "c", "at"]);
+                let (d, r) = (get(&["d", "diameter"]), get(&["r", "radius"]));
+                let rad = if !d.is_null() { self.num(&d, "d")? / 2.0 } else { self.num(&r, "r or d")? };
+                if rad <= 0.0 {
+                    return Err("the circle needs a positive diameter".into());
+                }
+                let e = self.ent(base(json!({"type": "circle", "c": self.xy(&c, "center")?, "r": rad})));
+                if dims {
+                    self.pin(&format!("{e}.c"), &c)?;
+                    if d.is_null() {
+                        self.con("radius", &[&e], Some(&r));
+                    } else {
+                        self.con("diameter", &[&e], Some(&d));
+                    }
+                }
+            }
+            "polyline" | "polygon_points" => {
+                let pts = s["pts"].as_array().or(s["points"].as_array()).filter(|p| p.len() >= 2).ok_or("a polyline needs 'pts': [[x,y], ...]")?.clone();
+                for p in &pts {
+                    self.xy(p, "pts")?;
+                }
+                let closed = s["closed"].as_bool().unwrap_or(ty == "polygon_points");
+                let n = if closed { pts.len() } else { pts.len() - 1 };
+                let l: Vec<String> = (0..n).map(|i| self.ent(base(json!({"type": "line", "a": pts[i], "b": pts[(i + 1) % pts.len()]})))).collect();
+                for i in 0..n {
+                    if i + 1 < n || closed {
+                        self.con("coincident", &[&format!("{}.b", l[i]), &format!("{}.a", l[(i + 1) % n])], None);
+                    }
+                    let (a, b) = (self.xy(&pts[i], "pts")?, self.xy(&pts[(i + 1) % pts.len()], "pts")?);
+                    let driven = [&pts[i], &pts[(i + 1) % pts.len()]].iter().any(|p| p[0].is_string() || p[1].is_string());
+                    if !driven && s["fixed"].as_bool() != Some(true) && dims {
+                        if (a[1] - b[1]).abs() < 1e-9 {
+                            self.con("horizontal", &[&l[i]], None);
+                        } else if (a[0] - b[0]).abs() < 1e-9 {
+                            self.con("vertical", &[&l[i]], None);
+                        }
+                    }
+                }
+            }
+            "polygon" => {
+                let c = get(&["center", "c", "at"]);
+                let n = s["n"].as_u64().or(s["sides"].as_u64()).filter(|n| (3..=64).contains(n)).ok_or("a polygon needs 'n' from 3 to 64")? as usize;
+                let o = self.xy(&c, "center")?;
+                let (af, d) = (get(&["af", "across_flats"]), get(&["d", "diameter"]));
+                let flats = !af.is_null();
+                let size = if flats { self.num(&af, "af")? } else { self.num(&d, "d or af")? };
+                if size <= 0.0 {
+                    return Err("the polygon needs a positive size".into());
+                }
+                let pi = std::f64::consts::PI;
+                let rv = if flats { size / 2.0 / (pi / n as f64).cos() } else { size / 2.0 };
+                let ang = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")? };
+                // the first side is at the bottom, horizontal at angle 0
+                let a0 = ang.to_radians() - pi / 2.0 - pi / n as f64;
+                let p: Vec<Value> = (0..n).map(|i| { let t = a0 + 2.0 * pi * i as f64 / n as f64; json!([o[0] + rv * t.cos(), o[1] + rv * t.sin()]) }).collect();
+                let l: Vec<String> = (0..n).map(|i| self.ent(base(json!({"type": "line", "a": p[i], "b": p[(i + 1) % n]})))).collect();
+                let k = self.ent(json!({"type": "circle", "c": o, "r": size / 2.0, "construction": true}));
+                for i in 0..n {
+                    self.con("coincident", &[&format!("{}.b", l[i]), &format!("{}.a", l[(i + 1) % n])], None);
+                    if flats {
+                        self.con("tangent", &[&l[i], &k], None);
+                    } else {
+                        self.con("coincident", &[&format!("{}.a", l[i]), &k], None);
+                    }
+                }
+                self.con("equal", &l.iter().map(|x| x.as_str()).collect::<Vec<_>>(), None);
+                if dims {
+                    self.pin(&format!("{k}.c"), &c)?;
+                    self.con("diameter", &[&k], Some(if flats { &af } else { &d }));
+                    if ang == 0.0 {
+                        self.con("horizontal", &[&l[0]], None);
+                    } else {
+                        self.con("angle", &[&l[0]], Some(&s["angle"]));
+                    }
+                }
+            }
+            "slot" => {
+                let w = get(&["w", "width"]);
+                let r = self.num(&w, "w")? / 2.0;
+                let (av, bv) = if !s["a"].is_null() {
+                    (s["a"].clone(), s["b"].clone())
+                } else {
+                    let c = get(&["center", "c", "at"]);
+                    let (c2, len) = (self.xy(&c, "center")?, self.num(&get(&["length", "l"]), "length")?);
+                    let t = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")?.to_radians() };
+                    let k = len / 2.0;
+                    (json!([c2[0] - k * t.cos(), c2[1] - k * t.sin()]), json!([c2[0] + k * t.cos(), c2[1] + k * t.sin()]))
+                };
+                let (a, b) = (self.xy(&av, "a")?, self.xy(&bv, "b")?);
+                let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+                if d < 1e-9 || r <= 0.0 {
+                    return Err("the slot needs a length and a width".into());
+                }
+                let n = [-(b[1] - a[1]) / d * r, (b[0] - a[0]) / d * r];
+                let q = |p: [f64; 2], s: f64| json!([p[0] + s * n[0], p[1] + s * n[1]]);
+                let l1 = self.ent(base(json!({"type": "line", "a": q(a, -1.), "b": q(b, -1.)})));
+                let a2 = self.ent(base(json!({"type": "arc", "c": b, "a": q(b, -1.), "b": q(b, 1.)})));
+                let l2 = self.ent(base(json!({"type": "line", "a": q(b, 1.), "b": q(a, 1.)})));
+                let a1 = self.ent(base(json!({"type": "arc", "c": a, "a": q(a, 1.), "b": q(a, -1.)})));
+                let ring = [&l1, &a2, &l2, &a1];
+                for i in 0..4 {
+                    self.con("coincident", &[&format!("{}.b", ring[i]), &format!("{}.a", ring[(i + 1) % 4])], None);
+                }
+                for i in 0..4 {
+                    self.con("tangent", &[ring[i], ring[(i + 1) % 4]], None);
+                }
+                self.con("equal", &[&a1, &a2], None);
+                if dims {
+                    self.pin(&format!("{a1}.c"), &av)?;
+                    self.pin(&format!("{a2}.c"), &bv)?;
+                    self.con("radius", &[&a1], Some(&half(&w)));
+                }
+            }
+            "arc" if s["c"].is_null() && s["center"].is_null() => {
+                let m = get(&["m", "mid", "through"]);
+                let (a, b) = (self.xy(&s["a"], "a")?, self.xy(&s["b"], "b")?);
+                if [&s["a"], &s["b"], &m].iter().any(|p| p[0].is_string() || p[1].is_string()) {
+                    self.xy(&m, "mid")?;
+                    self.ent(base(json!({"type": "arc3", "a": s["a"], "m": m, "b": s["b"]})));
+                } else if !m.is_null() {
+                    let Curve::Arc { c, r, a0, a1 } = arc_through(a, self.xy(&m, "mid")?, b)? else { unreachable!() };
+                    let p = |t: f64| json!([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                    self.ent(base(json!({"type": "arc", "c": c, "a": p(a0), "b": p(a1)})));
+                } else {
+                    let r = self.num(&s["r"], "r (or 'mid', or 'c')")?;
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let d = dx.hypot(dy);
+                    if d / 2.0 > r.abs() + 1e-9 {
+                        return Err("the arc radius is smaller than half the distance between its ends".into());
+                    }
+                    let h = (r * r - d * d / 4.0).max(0.0).sqrt() * r.signum();
+                    let c = [(a[0] + b[0]) / 2.0 - dy / d * h, (a[1] + b[1]) / 2.0 + dx / d * h];
+                    let (p, q) = if r > 0.0 { (a, b) } else { (b, a) };
+                    self.ent(base(json!({"type": "arc", "c": c, "a": p, "b": q})));
+                }
+            }
+            "arc" => {
+                let c = get(&["c", "center"]);
+                if s["a"].is_null() {
+                    let o = self.xy(&c, "center")?;
+                    let r = self.num(&s["r"], "r")?;
+                    let (t0, t1) = (self.num(&s["start"], "start")?.to_radians(), self.num(&s["end"], "end")?.to_radians());
+                    let p = |t: f64| json!([o[0] + r * t.cos(), o[1] + r * t.sin()]);
+                    self.ent(base(json!({"type": "arc", "c": o, "a": p(t0), "b": p(t1)})));
+                } else {
+                    self.ent(base(json!({"type": "arc", "c": c, "a": s["a"], "b": s["b"]})));
+                }
+            }
+            "ellipse" if s["m"].is_null() => {
+                let c = get(&["center", "c", "at"]);
+                let o = self.xy(&c, "center")?;
+                let (rx, ry) = (self.num(&s["rx"], "rx")?, self.num(&s["ry"], "ry")?);
+                let t = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")?.to_radians() };
+                let e = self.ent(base(json!({"type": "ellipse", "c": o, "m": [o[0] + rx * t.cos(), o[1] + rx * t.sin()], "rb": ry})));
+                if dims {
+                    self.pin(&format!("{e}.c"), &c)?;
+                }
+            }
+            "point" => {
+                let p = get(&["p", "at", "center"]);
+                let e = self.ent(json!({"type": "point", "p": self.xy(&p, "p")?}));
+                if dims {
+                    self.pin(&e, &p)?;
+                }
+            }
+            "line" | "spline" | "bspline" | "text" | "ref" | "arc3" | "ellipse" => {
+                let mut v = s.clone();
+                if let Some(m) = v.as_object_mut() {
+                    m.remove("dims");
+                    if let Some(p) = m.remove("points") {
+                        m.insert("pts".into(), p);
+                    }
+                }
+                self.ent(v);
+            }
+            _ => return Err(format!("unknown shape '{ty}' (rect, circle, polyline, polygon, slot, line, arc, ellipse, spline, point, text, ref)")),
+        }
+        let ids: Vec<String> = self.ents[first..].iter().map(|e| e.0.clone()).collect();
+        self.made.push(ids.clone());
+        Ok(ids)
+    }
+
+    /// Rounds the corner between two lines that share an end. Returns the arc.
+    pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
+        let rad = self.num(r, "radius")?;
+        let ends = |m: &Self, id: &str| -> Result<[[f64; 2]; 2], String> {
+            let v = &m.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1;
+            if v["type"] != "line" {
+                return Err(format!("'{id}' is not a line"));
+            }
+            Ok([m.xy(&v["a"], "a")?, m.xy(&v["b"], "b")?])
+        };
+        let (p, q) = (ends(self, l1)?, ends(self, l2)?);
+        let mut hit = None;
+        for i in 0..2 {
+            for k in 0..2 {
+                if (p[i][0] - q[k][0]).hypot(p[i][1] - q[k][1]) < 1e-6 {
+                    hit = Some((i, k));
+                }
+            }
+        }
+        let (i, k) = hit.ok_or("the lines do not share a corner")?;
+        let c = p[i];
+        let dir = |e: [f64; 2]| {
+            let d = [e[0] - c[0], e[1] - c[1]];
+            let l = d[0].hypot(d[1]);
+            ([d[0] / l, d[1] / l], l)
+        };
+        let ((u, lu), (v, lv)) = (dir(p[1 - i]), dir(q[1 - k]));
+        let cosv = (u[0] * v[0] + u[1] * v[1]).clamp(-1.0, 1.0);
+        let th = cosv.acos();
+        if th < 1e-4 || th > std::f64::consts::PI - 1e-4 {
+            return Err("the lines are parallel".into());
+        }
+        let t = rad / (th / 2.0).tan();
+        if t > lu - 1e-9 || t > lv - 1e-9 {
+            return Err(format!("radius {rad} does not fit between {l1} and {l2}"));
+        }
+        let (a, b) = ([c[0] + u[0] * t, c[1] + u[1] * t], [c[0] + v[0] * t, c[1] + v[1] * t]);
+        let bis = [u[0] + v[0], u[1] + v[1]];
+        let bl = bis[0].hypot(bis[1]);
+        let h = rad / (th / 2.0).sin();
+        let o = [c[0] + bis[0] / bl * h, c[1] + bis[1] / bl * h];
+        let end = ["a", "b"];
+        for (id, e, p) in [(l1, end[i], a), (l2, end[k], b)] {
+            let v = &mut self.ents.iter_mut().find(|x| x.0 == id).unwrap().1;
+            v[e] = json!(p);
+        }
+        let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
+        self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        // counter-clockwise from a to b
+        let cross = (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+        let (pa, pb, ra, rb) = if cross > 0.0 { (a, b, &r1, &r2) } else { (b, a, &r2, &r1) };
+        let arc = self.ent(json!({"type": "arc", "c": o, "a": pa, "b": pb}));
+        self.con("coincident", &[&format!("{arc}.a"), ra], None);
+        self.con("coincident", &[&format!("{arc}.b"), rb], None);
+        self.con("tangent", &[l1, &arc], None);
+        self.con("tangent", &[l2, &arc], None);
+        if dim {
+            self.con("radius", &[&arc], Some(r));
+        }
+        Ok(arc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(shapes: Value, params: &[(&str, &str)]) -> (Solved, Items, Items) {
+        let sc = Scope::new(&params.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        for s in shapes.as_array().unwrap() {
+            m.add(s).unwrap();
+        }
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("none".into()), None);
+        (r, m.ents, m.cons)
+    }
+
+    #[test]
+    fn shapes_come_out_fully_defined() {
+        for (name, s) in [
+            ("rect center", json!([{"type": "rect", "center": [0, 0], "w": "w", "h": 20}])),
+            ("rect corner", json!([{"type": "rect", "corner": [5, -7], "w": "w", "h": 20}])),
+            ("rect round", json!([{"type": "rect", "center": [3, 4], "w": "w", "h": 20, "r": 3}])),
+            ("rect round corner", json!([{"type": "rect", "corner": [0, 0], "w": "w", "h": 20, "r": 3}])),
+            ("rect turned", json!([{"type": "rect", "center": [3, 4], "w": "w", "h": 20, "angle": 30}])),
+            ("circle", json!([{"type": "circle", "center": [10, "w/2"], "d": 8}])),
+            ("hexagon af", json!([{"type": "polygon", "center": [0, 0], "n": 6, "af": 10}])),
+            ("pentagon", json!([{"type": "polygon", "center": [1, 2], "n": 5, "d": 10, "angle": 12}])),
+            ("slot", json!([{"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6}])),
+            ("slot diagonal", json!([{"type": "slot", "center": [3, 3], "length": 20, "angle": 35, "w": 6}])),
+        ] {
+            let (r, ..) = run(s, &[("w", "40 mm")]);
+            assert!(r.solved && r.dof == 0 && r.errors.is_empty(), "{name}: dof {} {:?}", r.dof, r.errors);
+            assert!(r.cons.iter().all(|c| c.problem.is_none()), "{name}: {:?}", r.cons.iter().filter(|c| c.problem.is_some()).collect::<Vec<_>>());
+            assert!(r.ents.iter().all(|e| e.fixed), "{name}");
+        }
+    }
+
+    #[test]
+    fn dimension_change_moves_geometry() {
+        let (_, e, c) = run(json!([{"type": "rect", "center": [0, 0], "w": "w", "h": 20, "r": 3}]), &[("w", "40")]);
+        let sc = Scope::new(&[("w".into(), "100".into())]);
+        let r = solve(&e, &c, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        let xs: Vec<f64> = r.ents.iter().flat_map(|e| e.points.values().map(|p| p[0])).collect();
+        assert!((xs.iter().cloned().fold(0.0, f64::max) - 50.0).abs() < 1e-6, "{xs:?}");
+    }
+
+    #[test]
+    fn dragging_keeps_constraints() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let l = m.add(&json!({"type": "line", "a": [0, 0], "b": [10, 0]})).unwrap()[0].clone();
+        m.con("coincident", &[&format!("{l}.a"), "o"], None);
+        m.con("distance", &[&l], Some(&json!(10)));
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("{l}.b"), [0.0, 30.0])));
+        let p = r.ents[0].points["b"];
+        assert!((p[0].hypot(p[1]) - 10.0).abs() < 1e-7 && p[1] > 8.0, "{p:?}");
+    }
+
+    #[test]
+    fn expression_coordinates_are_driven() {
+        let (r, ..) = run(json!([{"type": "polyline", "closed": true, "pts": [[0, 0], ["w", 0], ["w", "w/2"], [0, "w/2"]]}]), &[("w", "30")]);
+        assert!(r.solved, "{:?}", r.errors);
+        assert_eq!(r.ents[2].points["a"], [30.0, 15.0]);
+    }
+}
