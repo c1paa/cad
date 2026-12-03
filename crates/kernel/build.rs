@@ -8,7 +8,9 @@ fn main() {
         return; // enough for cargo check and cargo clippy on a machine without the kernel
     }
     let occt = std::env::var("TENON_OCCT_DIR").map(PathBuf::from).unwrap_or_else(|_| {
-        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Caches/tenon-build/occt")
+        let home = PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default());
+        let cache = if cfg!(target_os = "macos") { home.join("Library/Caches") } else { std::env::var("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|_| home.join(".cache")) };
+        cache.join("tenon-build/occt")
     });
     let inc = occt.join("include/opencascade");
     let lib = occt.join("lib");

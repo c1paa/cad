@@ -1,0 +1,29 @@
+# Every push: build and test on Linux (the cheapest runner). Mac and Windows are built by the release workflow.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+env:
+  OCCT_TAG: V8_0_2
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    env:
+      TENON_OCCT_DIR: ${{ github.workspace }}/../occt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../occt
+          key: occt-${{ env.OCCT_TAG }}-ubuntu-22.04-${{ hashFiles('scripts/build-occt.*') }}
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev pkg-config
+      - run: scripts/build-occt.sh
+      - run: cd ui && npm ci --no-audit --no-fund && npm run build && npx tsc --noEmit
+      - run: cargo test --workspace
+      - run: cargo build -p tenon && python3 scripts/test-sync.py
