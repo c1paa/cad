@@ -328,12 +328,13 @@ function Field({ p, c }: { p: any; c: any }) {
         {many ? <span class="tok"><span>{l.length} {t("selected")}</span><button aria-label={t("Delete")} onClick={e => { e.stopPropagation(); set(null); }}><Icon n="close" size={11} /></button></span>
           : l.map((x, i) => <span class="tok"><span title={names(x)}>{x && typeof x === "object" && !x.ref && !x.sketch ? JSON.stringify(x) : names(x)}{p.type === "profile" && c.values.regions?.length ? ` ×${c.values.regions.length}` : ""}</span><button aria-label={t("Delete")} onClick={e => { e.stopPropagation(); const n = l.filter((_, k) => k !== i); C.change({ [p.name]: n.length ? (Array.isArray(v) ? n : null) : null, ...(p.type === "profile" ? { regions: null } : {}) }); }}><Icon n="close" size={11} /></button></span>)}
         {!l.length && t("Select") + (on ? "…" : "")}
-        {["plane", "axis"].includes(p.type) && !l.length && on && <>{(p.type === "plane" ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(x => <button class="tok" style={{ padding: "0 6px" }} onClick={e => { e.stopPropagation(); C.change({ [p.name]: x }, { field: null }); }}>{x}</button>)}</>}
+        {["plane", "axis"].includes(p.type) && !l.length && on && c.type !== "hole" && <>{(p.type === "plane" ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(x => <button class="tok" style={{ padding: "0 6px" }} onClick={e => { e.stopPropagation(); C.change({ [p.name]: x }, { field: null }); }}>{x}</button>)}</>}
       </div>
     );
   } else if (p.type === "enum") el = <select value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
   else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
   else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
+  else if (p.name === "screw") el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20"].map(o => <option>{o}</option>)}</select>;
   else if (p.name === "plugin") el = <select value={v ?? ""} onChange={e => C.change({ plugin: e.currentTarget.value, args: {} })}><option value="" />{Object.values(S.doc.value!.plugins).map((x: any) => <option value={x.name}>{x.label}</option>)}</select>;
   else if (p.name === "args") return <Args c={c} />;
   else el = <Expr v={v ?? (p.default !== undefined && p.type !== "any" ? p.default : null)} set={set} />;
@@ -448,7 +449,7 @@ function Library() {
     </Win>;
   }
   const g = list.value.filter(p => !q.value || JSON.stringify(p).toLowerCase().includes(q.value.toLowerCase()));
-  return <Win title={t("Library")} wide><input autofocus placeholder={t("Search commands")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} />
+  return <Win title={t("Library")} wide><input autofocus placeholder={t("Search")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} />
     <div class="cards">{g.map(p => <button class="card" onClick={async () => { pick.value = await api.tool("plugin_list", { name: p.name, doc: S.docId.value }); args.value = {}; }}><b>{p.label}</b><small>{p.doc.split(/(?<=\.)\s/)[0]}</small></button>)}</div></Win>;
 }
 function InstanceDlg() {

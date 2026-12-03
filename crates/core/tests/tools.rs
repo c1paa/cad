@@ -251,6 +251,22 @@ fn files_branches_versions() {
 }
 
 #[test]
+fn dragging_is_one_undo_step() {
+    let a = A::new("drag");
+    a.ok("doc_new", json!({"name": "D"}));
+    let i = a.ok("component_add", json!({"name": "P"}))["instance"].clone();
+    for x in 1..20 {
+        a.ok("instance_edit", json!({"instance": i, "label": "Move: P", "at": [x, 0, 0], "rot": [0, 0, 0]}));
+    }
+    let at = || a.ok("doc_overview", json!({}))["components"].as_array().unwrap().iter().find(|c| c["id"] == "root").unwrap()["instances"][0]["at"].clone();
+    near(&at()[0], 19.0);
+    a.ok("undo", json!({}));
+    near(&at()[0], 0.0);
+    a.ok("undo", json!({"redo": true}));
+    near(&at()[0], 19.0);
+}
+
+#[test]
 fn scripts_and_plugins() {
     let a = A::new("script");
     a.ok("doc_new", json!({"name": "S"}));

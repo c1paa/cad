@@ -290,7 +290,7 @@ export const wantRegions = () => {
 
 export const wantOrigin = () => {
   const c = S.cmd.value, p = c?.kind === "feature" && c.spec.params.find((p: any) => p.name === c.field);
-  return c?.kind === "sketchplane" || (!!p && (["plane", "axis"].includes(p.type) || p.name === "by"));
+  return c?.kind === "sketchplane" || (!!p && c.type !== "hole" && (["plane", "axis"].includes(p.type) || p.name === "by"));
 };
 
 /** An arrow in the view that sets the main distance. */

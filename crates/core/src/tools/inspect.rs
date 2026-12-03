@@ -191,7 +191,20 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
     Ok(o.into())
 }
 
-fn interferences(l: &[Vis], min: f64) -> R<Vec<Value>> {
+/// A screw drawn at its nominal diameter in a hole drilled for tapping overlaps in a thin sleeve. That is how it should be.
+fn thread(x: &Shape) -> Option<&'static str> {
+    let t = x.topo();
+    let cyl: Vec<_> = t.faces.iter().filter(|f| f.kind == "cylinder").filter_map(|f| Some((f.axis?, f.origin?, f.radius?))).collect();
+    let (a, o, _) = *cyl.first()?;
+    if cyl.iter().any(|c| c.0.cross(a).length() > 1e-4 || (c.1 - o).cross(a).length() > 1e-3) {
+        return None;
+    }
+    let r = cyl.iter().map(|c| c.2);
+    crate::feature::thread_between(2.0 * r.clone().fold(f64::MAX, f64::min), 2.0 * r.fold(0.0, f64::max))
+}
+
+/// Overlaps, and pairs that are screwed together.
+fn interferences(l: &[Vis], min: f64) -> R<(Vec<Value>, Vec<Value>)> {
     use rayon::prelude::*;
     let sh = crate::export::placed_shapes(l)?;
     let bb: Vec<_> = sh.iter().map(|s| s.props()).collect();
@@ -203,7 +216,7 @@ fn interferences(l: &[Vis], min: f64) -> R<Vec<Value>> {
             }
         }
     }
-    let mut r: Vec<(f64, Value)> = pairs
+    let mut r: Vec<(f64, Option<&str>, Value)> = pairs
         .par_iter()
         .filter_map(|(i, j)| {
             let x = Shape::boolean(BoolOp::Intersect, &[sh[*i].clone()], &[sh[*j].clone()], false).ok()?;
@@ -211,11 +224,18 @@ fn interferences(l: &[Vis], min: f64) -> R<Vec<Value>> {
                 return None;
             }
             let p = x.props();
-            (p.volume > min).then(|| (p.volume, json!({"a": l[*i].name, "b": l[*j].name, "volume": r4(p.volume), "center": v3(p.com), "size": v3(p.max - p.min)})))
+            (p.volume > min).then(|| {
+                let size = v3(p.max - p.min);
+                match thread(&x) {
+                    Some(t) => (0.0, Some(t), json!({"a": l[*i].name, "b": l[*j].name, "thread": t, "size": size})),
+                    None => (p.volume, None, json!({"a": l[*i].name, "b": l[*j].name, "volume": r4(p.volume), "center": v3(p.com), "size": size})),
+                }
+            })
         })
         .collect();
     r.sort_by(|a, b| b.0.total_cmp(&a.0));
-    Ok(r.into_iter().map(|x| x.1).collect())
+    let (t, r): (Vec<_>, Vec<_>) = r.into_iter().partition(|x| x.1.is_some());
+    Ok((r.into_iter().map(|x| x.2).collect(), t.into_iter().map(|x| x.2).collect()))
 }
 
 fn check(c: &Cx, a: &Value) -> R<Reply> {
@@ -244,7 +264,8 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
                 notes.push(json!({"component": cm.name, "feature": id, "name": cm.features.iter().find(|f| f.id == *id).map(|f| &f.name), "messages": [format!("the sketch has {} degree(s) of freedom left", k.solved.dof)]}));
             }
         }
-        if r.state.bodies.len() > 1 && cm.instances.is_empty() {
+        // library parts such as a bearing may have loose pieces
+        if r.state.bodies.len() > 1 && cm.instances.is_empty() && !(cm.features.len() == 1 && cm.features[0].ty == "custom") {
             notes.push(json!({"component": cm.name, "messages": [format!("it consists of {} separate bodies", r.state.bodies.len())]}));
         }
         if let Some(p) = s.placed.get(k) {
@@ -264,8 +285,11 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
     let l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden).collect();
     let mut o = json!({"ok": problems.is_empty(), "problems": problems, "notes": notes});
     if l.len() > 1 && a["interference"].as_bool() != Some(false) {
-        let i = interferences(&l, a["min_volume"].as_f64().unwrap_or(0.01))?;
+        let (i, t) = interferences(&l, a["min_volume"].as_f64().unwrap_or(0.01))?;
         o["interferences"] = json!(i);
+        if !t.is_empty() {
+            o["threads"] = json!(t);
+        }
         if !i.is_empty() {
             o["ok"] = json!(false);
         }
@@ -464,7 +488,7 @@ pub static TOOLS: &[Tool] = &[
         doc: "Without a and b: size, volume, area, centre of mass and mass of a component with everything in it. With a: data of one body, face, edge or point. With a and b: distance, closest points, angle.",
         props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance that 'a' belongs to"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"reference, body id or [x,y,z]"},"b_instance":{"type":"string","description":"instance that 'b' belongs to, when it is another one"}}"#, required: &[], read: true, run: measure,
     },
-    Tool { name: "check", group: "inspect", doc: "Looks for trouble: features and parameters with errors, invalid bodies, under-defined sketches, joints that do not hold, and parts that overlap. Run it before you call the work done.", props: r#"{"doc":null,"component":null,"interference":{"type":"boolean","description":"false skips the overlap test"},"min_volume":{"type":"number","description":"smallest overlap to report in mm3, default 0.01"}}"#, required: &[], read: true, run: check },
+    Tool { name: "check", group: "inspect", doc: "Looks for trouble: features and parameters with errors, invalid bodies, under-defined sketches, joints that do not hold, and parts that overlap. Screws in holes drilled for their thread are listed separately. Run it before you call the work done.", props: r#"{"doc":null,"component":null,"interference":{"type":"boolean","description":"false skips the overlap test"},"min_volume":{"type":"number","description":"smallest overlap to report in mm3, default 0.01"}}"#, required: &[], read: true, run: check },
     Tool {
         name: "render", group: "inspect",
         doc: "Draws pictures of a component, so that you see what you built. Up to six views in one image. Labels put numbers on faces, edges or bodies and return their references: the easiest way to find out what to fillet. Section cuts the model open.",

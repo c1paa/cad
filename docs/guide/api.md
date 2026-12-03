@@ -12,6 +12,7 @@ the same requests over HTTP. `tenon setup` prints ready-made settings.
 tenon call measure '{"component": "Lid"}'
 tenon call render '{"views": ["iso"]}' --out lid.png
 tenon call script @build.json          arguments from a file, - reads stdin
+tenon run build.js                     a script that calls tools, as the tool `script` does
 tenon tools [NAME]                     list tools, or show the schema of one
 tenon convert part.FCStd part.step     works without a running engine
 ```

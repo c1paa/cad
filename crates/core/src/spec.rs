@@ -290,8 +290,9 @@ pub static SPECS: &[Spec] = &[
     },
     Spec {
         ty: "custom", label: "Custom Feature", group: "insert", doc: "Feature written in JavaScript: standard parts, gears and everything from the plugin library. See guide 'plugins'.",
-        params: &[req("plugin", Ty::Text, "Plugin", "name of the plugin feature"), p("args", Ty::Any, "Arguments", "{}", "arguments that the plugin declares"), OP, TARGETS],
-        example: r#"{"plugin":"spur_gear","args":{"module":2,"teeth":24,"width":10}}"#,
+        params: &[req("plugin", Ty::Text, "Plugin", "name of the plugin feature"), p("args", Ty::Any, "Arguments", "{}", "arguments that the plugin declares"),
+            p("plane", Ty::Plane, "Plane", "\"XY\"", "base plane or flat face to stand on"), p("at", Ty::Vec, "Position", "[0,0,0]", "position in plane coordinates (x, y, height)"), p("angle", Ty::Angle, "Angle", "0", "turn about the normal"), OP, TARGETS],
+        example: r#"{"plugin":"spur_gear","args":{"module":2,"teeth":24,"width":10},"at":[0,0,4]}"#,
     },
 ];
 

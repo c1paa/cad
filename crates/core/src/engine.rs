@@ -406,19 +406,36 @@ impl Engine {
         d.dirty.store(true, Ordering::Relaxed);
         let mut objects: Vec<String> = tx.ops.iter().map(|o| o.o.clone()).collect();
         objects.dedup();
+        // dragging sends many small changes of the same fields: together they are one step
+        let key = |t: &Tx| { let mut k: Vec<(String, String)> = t.ops.iter().map(|o| (o.o.clone(), o.k.clone())).collect(); k.sort(); k };
+        let joined = d.undo.lock().get(by).and_then(|e| e.0.last()).is_some_and(|l| l.label == label && tx.time.saturating_sub(l.time) < 1500 && tx.ops.iter().all(|o| o.k != "kind" && o.k != "_del") && key(l) == key(&tx));
         {
             let mut l = d.log.lock();
-            l.push_back(LogEntry { time: tx.time, by: by.into(), label: label.into(), objects });
+            if !joined {
+                l.push_back(LogEntry { time: tx.time, by: by.into(), label: label.into(), objects });
+            }
             if l.len() > 2000 {
                 l.pop_front();
             }
         }
         self.emit(Event::Ops(d.id.clone(), Arc::new(tx.ops.clone())));
-        self.emit(Event::Activity(json!({"doc": d.id, "by": by, "label": label, "time": tx.time})));
+        if !joined {
+            self.emit(Event::Activity(json!({"doc": d.id, "by": by, "label": label, "time": tx.time})));
+        }
         {
             let mut u = d.undo.lock();
             let e = u.entry(by.to_string()).or_default();
-            e.0.push(tx.clone());
+            if let (true, Some(old)) = (joined, e.0.pop_if(|_| joined)) {
+                let mut t = tx.clone();
+                for (op, p) in t.ops.iter().zip(t.prev.iter_mut()) {
+                    if let Some(i) = old.ops.iter().position(|q| q.o == op.o && q.k == op.k) {
+                        *p = old.prev[i].clone();
+                    }
+                }
+                e.0.push(t);
+            } else {
+                e.0.push(tx.clone());
+            }
             e.1.clear();
             if e.0.len() > 500 {
                 e.0.remove(0);

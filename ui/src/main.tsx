@@ -89,7 +89,7 @@ function Canvas() {
       // outside of the active component a click selects the part, a second one goes into it
       const q: Sel = s.path !== a.path && s.path ? partOf(s) : s;
       const on = S.sel.value.some(z => S.same(z, q));
-      S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(z => !S.same(z, q)) : [...S.sel.value, q]) : on && S.sel.value.length === 1 ? [] : [q];
+      S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(z => !S.same(z, q)) : [...S.sel.value, q]) : [q];
     };
     const partOf = (s: Sel): Sel => { const i = C.direct(s.path), base = S.active.value.path, path = (base && s.path.startsWith(base) ? base + "/" : "") + i, inst = Object.values(S.doc.value!.components).flatMap(c => c.instances).find(z => z.id === i); return { kind: "instance", ref: i, comp: inst?.component ?? s.comp, path }; };
     const dbl = (e: MouseEvent) => {
@@ -228,7 +228,8 @@ function App() {
       if (m && k === "o") return run(S.openDoc);
       if (m && k === "n") return run(S.newDoc);
       if (m && k === "k") return run(() => (S.panel.value = "palette"));
-      if (m || !S.doc.value) return;
+      if (k === "escape" && S.dialog.value) return run(() => (S.dialog.value = null));
+      if (m || !S.doc.value || S.dialog.value) return;
       if (k === "escape") { if (S.menu.value) S.menu.value = null; else if (S.cmd.value) C.endCommand(); else if (S.sel.value.length) S.sel.value = []; else if (S.active.value.path) C.activate("root", ""); return; }
       if (k === "enter" && S.cmd.value) return run(C.accept);
       if ((k === "delete" || k === "backspace") && !S.cmd.value && !S.sketching.value) return run(S.removeSelected);

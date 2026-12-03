@@ -58,3 +58,24 @@ fn examples_work() {
     let o = ok("doc_open", json!({"path": p}));
     assert_eq!((o["name"].clone(), o["params"][0]["value"].clone()), (json!("Bracket"), json!(60.0)), "{o}");
 }
+
+/// The example script builds, has no overlaps, and turns with one parameter.
+#[test]
+fn gearbox_example_turns() {
+    let dir = std::env::temp_dir().join(format!("tenon-example-{}", std::process::id()));
+    let e = Engine::new(dir.join("home"));
+    let s = Session::new("reader");
+    let ok = |n: &str, a: Value| call(&e, &s, n, &a).map(|r| r.value).unwrap_or_else(|m| panic!("{n} {a}: {m}"));
+    let code = std::fs::read_to_string(format!("{}/../../examples/planetary_gearbox.js", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let r = ok("script", json!({"code": code}));
+    assert_eq!((r["result"]["ok"].clone(), r["result"]["threads"].as_array().map(|t| t.len())), (json!(true), Some(4)), "{r}");
+    ok("params_set", json!({"set": {"turn": 33, "height": 20}}));
+    let r = ok("check", json!({}));
+    assert_eq!(r["ok"], true, "{r}");
+    let o = ok("doc_overview", json!({}));
+    let mut names: Vec<String> = o["components"].as_array().unwrap().iter().flat_map(|c| c["instances"].as_array().cloned().unwrap_or_default()).filter_map(|i| i["name"].as_str().map(String::from)).collect();
+    let n = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!((n, names.len()), (13, 13), "{names:?}");
+}
