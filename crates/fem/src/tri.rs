@@ -158,6 +158,33 @@ impl Tris {
         }
         Tris { v: ord.iter().map(|i| v[*i as usize]).collect(), of: ord.iter().map(|i| of[*i as usize]).collect(), nodes }
     }
+    /// Only the triangles of some faces.
+    pub fn only(&self, f: &[(u32, u32)]) -> Tris {
+        let k: Vec<usize> = (0..self.v.len()).filter(|i| f.contains(&self.of[*i])).collect();
+        Tris::from_list(k.iter().map(|i| self.v[*i]).collect(), k.iter().map(|i| self.of[*i]).collect())
+    }
+    /// Distance of a point to the surface, when it is not more than `upto`.
+    pub fn distance_to(&self, p: DVec3, upto: f64) -> Option<(f64, usize)> {
+        let mut best = (upto * upto, usize::MAX);
+        let mut st = if self.nodes.is_empty() { vec![] } else { vec![0usize] };
+        while let Some(i) = st.pop() {
+            let n = &self.nodes[i];
+            if (n.lo - p).max(p - n.hi).max(DVec3::ZERO).length_squared() > best.0 {
+                continue;
+            }
+            if n.n == 0 {
+                st.extend([n.a as usize, i + 1]);
+                continue;
+            }
+            for k in n.a as usize..(n.a + n.n) as usize {
+                let d = closest_on(p, &self.v[k]).distance_squared(p);
+                if d <= best.0 {
+                    best = (d, k);
+                }
+            }
+        }
+        (best.1 != usize::MAX).then(|| (best.0.sqrt(), best.1))
+    }
     pub fn is_empty(&self) -> bool {
         self.v.is_empty()
     }
