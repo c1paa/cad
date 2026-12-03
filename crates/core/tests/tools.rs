@@ -347,3 +347,25 @@ fn first_time_mistakes() {
     a.ok("params_set", json!({"set": {"height": 34}}));
     assert_eq!(a.ok("check", json!({"component": "Bottom"}))["ok"], true);
 }
+
+/// A bracket under a side load: the stress at the root of the wall is what a beam calculation gives.
+#[test]
+fn strength_of_a_bracket() {
+    let a = A::new("strength");
+    a.ok("doc_new", json!({"name": "Bracket"}));
+    let r = a.ok("batch", json!({"steps": [
+        {"tool": "sketch", "as": "s", "args": {"plane": "XZ", "shapes": [{"type": "polyline", "closed": true, "pts": [[0, 0], [60, 0], [60, 6], [6, 6], [6, 50], [0, 50]]}]}},
+        {"tool": "feature_add", "as": "b", "args": {"type": "extrude", "params": {"profile": "{s.id}", "distance": 30, "extent": "symmetric"}}}]}));
+    let b = r["steps"][1]["result"]["id"].as_str().unwrap().to_string();
+    let run = |m: Value| a.t("analyze", json!({"supports": [{"faces": format!("{b}.e1")}], "loads": [{"faces": format!("{b}.e5"), "force": [100, 0, 0]}], "picture": false, "materials": m}));
+    assert!(run(Value::Null).unwrap_err().contains("no material"));
+    let r = run(json!({"Bracket": "steel"})).unwrap();
+    // bending at the foot of the wall, 6 mm thick, 30 wide, lever 44 mm
+    let beam = 100.0 * 44.0 / (30.0 * 36.0 / 6.0);
+    let s = r["max_stress_mpa"].as_f64().unwrap();
+    assert!(s > beam * 0.9 && s < beam * 1.6, "{r}");
+    assert!((r["reactions_n"][0][0].as_f64().unwrap() + 100.0).abs() < 0.5, "{r}");
+    assert!(r["summary"].as_str().unwrap().contains("safety factor"));
+    let e = a.err("analyze", json!({"supports": [{"faces": format!("{b}.e1"), "kind": "slide"}], "loads": [{"faces": format!("{b}.e5"), "force": 10}], "materials": {"Bracket": "pla"}}));
+    assert!(e.contains("can still"), "{e}");
+}

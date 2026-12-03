@@ -113,6 +113,53 @@ fn direction(st: &State, e: &Option<(usize, Kind, usize)>) -> Option<(DVec3, boo
     }
 }
 
+fn analyze(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let mut a = a.clone();
+    // a study kept in the document, or keep this one
+    if let Some(n) = a["study"].as_str().filter(|_| a["supports"].is_null()) {
+        let st = d.snap().view.studies.iter().find(|s| s["name"] == n).cloned().ok_or_else(|| format!("no study '{n}'. Studies: {}", d.snap().view.studies.iter().filter_map(|s| s["name"].as_str()).collect::<Vec<_>>().join(", ")))?;
+        for (k, v) in st["p"].as_object().into_iter().flatten() {
+            if a[k].is_null() {
+                a[k] = v.clone();
+            }
+        }
+    }
+    let s = d.snap();
+    let top = comp_id(&s.view, &a)?;
+    let (mut o, shown) = crate::strength::run(&s, &d.id, &top, &a)?;
+    if let Some(n) = a["save"].as_str() {
+        let keep: serde_json::Map<String, Value> = ["component", "supports", "loads", "gravity", "quality", "materials"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
+        c.e.edit(&d, &format!("study {n}"), c.by(), |st, v| {
+            let id = v.studies.iter().find(|x| x["name"] == n).and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| st.new_id("st", &[]));
+            Ok((vec![set(&id, "kind", json!("study")), set(&id, "name", json!(n)), set(&id, "p", Value::Object(keep))], ()))
+        })?;
+        o["saved"] = json!(n);
+    }
+    let mut images = vec![];
+    if a["picture"] != false {
+        let l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
+        let f = &shown.field;
+        let k = a["scale"].as_f64().unwrap_or(0.0) as f32;
+        let paint = std::sync::Arc::new(render::Paint {
+            pos: f.pos.iter().zip(&f.u).map(|(p, u)| [p[0] + u[0] * k, p[1] + u[1] * k, p[2] + u[2] * k]).collect(),
+            nrm: f.nrm.clone(),
+            idx: f.idx.clone(),
+            col: f.s.iter().map(|x| crate::strength::ramp(*x as f64 / shown.max_s)).collect(),
+        });
+        let items: Vec<render::Item> = l.iter().enumerate().map(|(i, v)| render::Item { shape: v.body.shape.clone(), xf: v.xf, color: v.color, name: v.name.clone(), hot_faces: vec![], hot_edges: vec![], ghost: false, paint: Some(if i == 0 { paint.clone() } else { std::sync::Arc::new(render::Paint { pos: vec![], nrm: vec![], idx: vec![], col: vec![] }) }) }).collect();
+        let views: Vec<Value> = match &a["views"] { Value::Array(v) => v.iter().take(4).cloned().collect(), Value::Null => vec![json!("iso")], v => vec![v.clone()] };
+        let (w, h) = if views.len() == 1 { (640, 480) } else { (420, 320) };
+        let mut imgs = vec![];
+        for v in &views {
+            imgs.push(render::view(&items, v, &render::Opts { w, h, labels: Labels::None, focus: None, zoom: 1.0, title: true })?.0);
+        }
+        images.push(render::Image::grid(imgs).png());
+        o["colors"] = json!(format!("blue 0 to red {} MPa", crate::describe::n(shown.max_s)));
+    }
+    Ok(Reply { value: o, images })
+}
+
 fn describe(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
@@ -358,7 +405,7 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
         .enumerate()
         .map(|(i, v)| {
             let h = if cut { Default::default() } else { hots[i].clone() };
-            render::Item { shape: v.body.shape.clone(), xf: v.xf, color: v.color, name: v.name.clone(), hot_faces: h.0, hot_edges: h.1, ghost: false }
+            render::Item { shape: v.body.shape.clone(), xf: v.xf, color: v.color, name: v.name.clone(), hot_faces: h.0, hot_edges: h.1, ghost: false, paint: None }
         })
         .collect();
     let views: Vec<Value> = match &a["views"] {
@@ -486,6 +533,12 @@ fn compare(c: &Cx, a: &Value) -> R<Reply> {
 }
 
 pub static TOOLS: &[Tool] = &[
+    Tool {
+        name: "analyze", group: "inspect",
+        doc: "Strength analysis: where a part or assembly bends and how close it comes to breaking. Materials come from the components. Faces are references or selectors, as in features; in an assembly add 'on': instance. Parts that touch are bonded. Answers in words with the safety factor, and a picture in stress colours. 'save' keeps the study in the document, 'study' runs a kept one again after changes.",
+        props: r#"{"doc":null,"component":null,"supports":{"type":"array","items":{"type":"object"},"description":"[{faces, on, kind: fixed | slide}]"},"loads":{"type":"array","items":{"type":"object"},"description":"[{faces, on, force: N as [x,y,z] or a number that pushes into the face | pressure: MPa | moment: {axis, value N mm}}]"},"gravity":{"description":"true, or [x,y,z] in m/s2"},"quality":{"type":"string","enum":["draft","normal","fine"],"description":"default normal"},"materials":{"type":"object","description":"{component: material} for this run only"},"save":{"type":"string","description":"keep as a study with this name"},"study":{"type":"string","description":"run a kept study"},"picture":{"type":"boolean","description":"default true"},"views":{"description":"as in render"},"scale":{"type":"number","description":"exaggerate the displacement in the picture, e.g. 100"}}"#,
+        required: &[], read: false, run: analyze,
+    },
     Tool {
         name: "describe", group: "inspect",
         doc: "The model in words, for a fraction of what a picture costs: size, history, flat faces, holes, rounds, symmetry and thinnest wall of a part with references to use in features; parts, positions and joints of an assembly. With 'section', the outlines in a plane. Prefer this to render, and render when you need to judge looks.",

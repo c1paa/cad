@@ -461,6 +461,7 @@ pub struct View {
     pub plugins: BTreeMap<String, (String, String)>, // name -> (object id, source)
     pub comments: Vec<Value>,
     pub versions: Vec<Value>,
+    pub studies: Vec<Value>,
 }
 
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
@@ -528,6 +529,7 @@ impl Store {
                     v.plugins.insert(s("name"), (o.clone(), s("source")));
                 }
                 "comment" => v.comments.push(json!({"id": o, "text": s("text"), "by": s("by"), "time": self.get(o, "time"), "on": self.get(o, "on"), "resolved": b("resolved")})),
+                "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
                 "version" => v.versions.push(json!({"id": o, "name": s("name"), "by": s("by"), "time": self.get(o, "time")})),
                 _ => {}
             }

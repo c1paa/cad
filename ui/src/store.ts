@@ -15,7 +15,7 @@ export interface Comp {
   sketches: Record<string, SketchView>; datums: Record<string, any>; instances: Instance[]; joints: Joint[]; claim?: { by: string; note: string };
 }
 export interface Doc {
-  id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[];
+  id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[];
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 

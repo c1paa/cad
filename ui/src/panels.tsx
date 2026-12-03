@@ -38,7 +38,7 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
       ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
     ],
     Inspect: [
-      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("check", "Check", "check", () => check())], 4],
+      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("study", "Strength", "stress", C.startStudy), A("check", "Check", "check", () => check())], 4],
       ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
@@ -397,6 +397,36 @@ export function CommandPanel() {
 }
 
 /** Sliders for the joint that is selected. */
+/** Strength: supports, loads, run, colours. */
+export function StudyPanel() {
+  const c = S.cmd.value, ru = lang.value === "ru";
+  if (c?.kind !== "study") return null;
+  const set = (x: any) => (S.cmd.value = { ...S.cmd.value, ...x });
+  const sel = (q: any): string => typeof q === "string" ? q : q?.ref ?? Object.entries(q?.faces ?? q ?? {}).map(([k, v]) => (v === true ? k : `${k} ${Array.isArray(v) ? v.join(",") : v}`)).join(", ");
+  const name = (r: any) => sel(r.faces) + (r.on ? " · " + r.on : "");
+  const run = async () => {
+    set({ busy: true });
+    const r = await S.run("analyze", { component: c.comp, supports: c.supports, loads: c.loads.map((l: any) => { const { mode, value, ...x } = l; return mode === "pressure" ? { ...x, force: undefined, pressure: +value } : { ...x, force: value === undefined ? l.force : isNaN(+value) ? value.split(",").map((v: string) => +v) : +value }; }), quality: c.quality, picture: false, save: "study" });
+    set({ busy: false, result: r, field: null });
+    if (r) { const b = await api.bin("/api/analysis/" + S.docId.value); C.vp.value?.showField(b, S.cmd.value.scale ? r.max_displacement_mm > 0 ? (S.cmd.value.scale * 0.05 * C.vp.value.half) / r.max_displacement_mm : 0 : 0); }
+  };
+  const r = c.result, row = (l: any[], k: string, i: number, body: any) => <div class="row"><span class="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={name(l[i])}>{name(l[i])}</span>{body}<button class="ib" aria-label={t("Delete")} onClick={() => set({ [k]: l.filter((_, j) => j !== i) })}><Icon n="close" size={13} /></button></div>;
+  return (
+    <div class="pane dlg" style={{ width: "330px" }}><div class="hd"><Icon n="stress" size={17} />{ru ? "Прочность" : "Strength"}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={() => { C.vp.value?.showField(null); C.endCommand(); }}><Icon n="close" size={13} /></button></div><div class="body">
+      <div class="row"><b class="grow">{ru ? "Опоры" : "Supports"}</b><button class={"btn" + (c.field === "support" ? " pri" : "")} onClick={() => set({ field: "support" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
+      {c.supports.map((x: any, i: number) => row(c.supports, "supports", i, <select value={x.kind} onChange={e => set({ supports: c.supports.map((y: any, j: number) => (j === i ? { ...y, kind: e.currentTarget.value } : y)) })}><option value="fixed">{ru ? "закреплена" : "fixed"}</option><option value="slide">{ru ? "скользит" : "sliding"}</option></select>))}
+      <div class="row"><b class="grow">{ru ? "Нагрузки" : "Loads"}</b><button class={"btn" + (c.field === "load" ? " pri" : "")} onClick={() => set({ field: "load" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
+      {c.loads.map((x: any, i: number) => row(c.loads, "loads", i, <><select value={x.mode ?? (x.pressure != null ? "pressure" : "force")} onChange={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, mode: e.currentTarget.value } : y)) })}><option value="force">{ru ? "сила, Н" : "force, N"}</option><option value="pressure">{ru ? "давление, МПа" : "pressure, MPa"}</option></select><input style={{ width: "74px" }} title={ru ? "Число давит в грань; x, y, z задают направление" : "A number pushes into the face; x, y, z give a direction"} value={x.value ?? (Array.isArray(x.force) ? x.force.join(", ") : x.force ?? x.pressure)} onInput={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, value: e.currentTarget.value } : y)) })} /></>))}
+      <div class="row"><span class="grow">{ru ? "Точность" : "Quality"}</span><select value={c.quality} onChange={e => set({ quality: e.currentTarget.value })}><option value="draft">{ru ? "черновая" : "draft"}</option><option value="normal">{ru ? "обычная" : "normal"}</option><option value="fine">{ru ? "точная" : "fine"}</option></select></div>
+      <button class="btn pri" disabled={c.busy || !c.supports.length || !c.loads.length} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Рассчитать" : "Run"}</button>
+      {r && <>
+        <div class="legend"><span>0</span><i /><span>{r.max_stress_mpa} {ru ? "МПа" : "MPa"}</span></div>
+        <p style={{ margin: 0 }}><b style={{ color: r.safety_factor < 1.5 ? "var(--err)" : r.safety_factor < 3 ? "var(--warn)" : "var(--ok)" }}>{ru ? "Запас прочности" : "Safety factor"} {r.safety_factor}</b> · {r.material}, {r.strength_mpa} {ru ? "МПа" : "MPa"}<br />{ru ? "Наибольшее смещение" : "Largest displacement"} {r.max_displacement_mm} mm</p>
+        <label class="row"><span class="grow">{ru ? "Показать прогиб" : "Show deflection"}</span><input type="range" min="0" max="1" step="0.01" value={c.scale} onInput={async e => { set({ scale: +e.currentTarget.value }); const b = await api.bin("/api/analysis/" + S.docId.value); const k = +e.currentTarget.value; C.vp.value?.showField(b, k && r.max_displacement_mm > 0 ? (k * 0.05 * C.vp.value.half) / r.max_displacement_mm : 0); }} /></label>
+      </>}
+    </div></div>
+  );
+}
 export function JointPanel() {
   const s = S.sel.value.find(x => x.kind === "joint"), j = s && S.doc.value?.components[s.comp]?.joints.find(j => j.id === s.ref), b = useRef<any>({});
   if (!j || S.cmd.value || !j.free.length) return null;
