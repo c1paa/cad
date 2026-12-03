@@ -38,6 +38,9 @@
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <Geom_Line.hxx>
+#include <Geom_Plane.hxx>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -80,36 +83,77 @@ TnShape* tn_from_mesh(const float* p, uint32_t np, const uint32_t* idx, uint32_t
   *solid = 0;
   BRep_Builder b;
   TnShape* r = new TnShape;
-  if (ni / 3 <= 60000) {
-    double xmin = 1e300, xmax = -1e300;
-    for (uint32_t i = 0; i < np * 3; i++) { xmin = std::min(xmin, (double)p[i]); xmax = std::max(xmax, (double)p[i]); }
-    BRepBuilderAPI_Sewing sew(std::max(1e-5, (xmax - xmin) * 1e-6));
-    for (uint32_t i = 0; i + 2 < ni; i += 3) {
-      gp_Pnt q[3];
-      for (int k = 0; k < 3; k++) { const float* v = p + 3 * idx[i + k]; q[k] = gp_Pnt(v[0], v[1], v[2]); }
-      if (q[0].Distance(q[1]) < 1e-7 || q[1].Distance(q[2]) < 1e-7 || q[0].Distance(q[2]) < 1e-7) continue;
-      gp_Vec n = gp_Vec(q[0], q[1]).Crossed(gp_Vec(q[0], q[2]));
-      if (n.Magnitude() < 1e-14) continue;
-      BRepBuilderAPI_MakePolygon poly(q[0], q[1], q[2], true);
-      BRepBuilderAPI_MakeFace mf(gp_Pln(q[0], gp_Dir(n)), poly.Wire());
-      if (mf.IsDone()) sew.Add(mf.Face());
+  // the triangles are known to share vertices, so the shell is built directly instead of by sewing
+  double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+  for (uint32_t i = 0; i < np; i++) for (int k = 0; k < 3; k++) { lo[k] = std::min(lo[k], (double)p[3 * i + k]); hi[k] = std::max(hi[k], (double)p[3 * i + k]); }
+  double size = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2]));
+  double cell = std::max(2e-6, size * 2e-7);
+  std::map<std::array<long long, 3>, int> grid;
+  std::vector<int> rep(np);
+  std::vector<gp_Pnt> pts;
+  for (uint32_t i = 0; i < np; i++) {
+    std::array<long long, 3> k = {llround(p[3 * i] / cell), llround(p[3 * i + 1] / cell), llround(p[3 * i + 2] / cell)};
+    auto it = grid.find(k);
+    if (it == grid.end()) { grid[k] = rep[i] = (int)pts.size(); pts.push_back(gp_Pnt(p[3 * i], p[3 * i + 1], p[3 * i + 2])); }
+    else rep[i] = it->second;
+  }
+  std::vector<std::array<int, 3>> tris;
+  for (uint32_t i = 0; i + 2 < ni; i += 3) {
+    std::array<int, 3> t = {rep[idx[i]], rep[idx[i + 1]], rep[idx[i + 2]]};
+    if (t[0] != t[1] && t[1] != t[2] && t[0] != t[2]) tris.push_back(t);
+  }
+  struct E { TopoDS_Edge e; int fwd = 0, bwd = 0; };
+  std::map<std::pair<int, int>, E> edges;
+  for (auto& t : tris) for (int k = 0; k < 3; k++) { int u = t[k], v = t[(k + 1) % 3]; E& e = edges[{std::min(u, v), std::max(u, v)}]; (u < v ? e.fwd : e.bwd)++; }
+  bool closed = !tris.empty();
+  for (auto& kv : edges) if (kv.second.fwd != 1 || kv.second.bwd != 1) { closed = false; break; }
+  if (closed && tris.size() <= 40000) {
+    double tol = cell * 2;
+    std::vector<TopoDS_Vertex> vs(pts.size());
+    for (size_t i = 0; i < pts.size(); i++) b.MakeVertex(vs[i], pts[i], tol);
+    for (auto& kv : edges) {
+      int u = kv.first.first, v = kv.first.second;
+      gp_Vec d(pts[u], pts[v]);
+      double len = d.Magnitude();
+      TopoDS_Edge e;
+      b.MakeEdge(e, new Geom_Line(pts[u], gp_Dir(d)), tol);
+      b.Add(e, vs[u].Oriented(TopAbs_FORWARD)); b.Add(e, vs[v].Oriented(TopAbs_REVERSED));
+      b.Range(e, 0, len);
+      kv.second.e = e;
     }
-    sew.Perform();
-    TopoDS_Shape s = sew.SewedShape();
-    TopoDS_Compound c; b.MakeCompound(c);
-    int closed = 0, open = 0;
-    for (TopExp_Explorer ex(s, TopAbs_SHELL); ex.More(); ex.Next()) {
-      TopoDS_Shell sh = TopoDS::Shell(ex.Current());
-      if (BRep_Tool::IsClosed(sh)) {
-        ShapeFix_Solid fs;
-        TopoDS_Solid so = fs.SolidFromShell(sh);
-        b.Add(c, so); closed++;
-      } else open++;
+    // connected groups of triangles become separate solids
+    std::vector<int> root(pts.size());
+    for (size_t i = 0; i < root.size(); i++) root[i] = (int)i;
+    auto find = [&](int a) { while (root[a] != a) a = root[a] = root[root[a]]; return a; };
+    for (auto& kv : edges) root[find(kv.first.first)] = find(kv.first.second);
+    std::map<int, TopoDS_Shell> shells;
+    bool bad = false;
+    for (auto& t : tris) {
+      gp_Vec n = gp_Vec(pts[t[0]], pts[t[1]]).Crossed(gp_Vec(pts[t[0]], pts[t[2]]));
+      // a sliver without a direction cannot carry a plane
+      if (n.Magnitude() < 1e-12) { bad = true; break; }
+      TopoDS_Face f; b.MakeFace(f, new Geom_Plane(pts[t[0]], gp_Dir(n)), tol);
+      TopoDS_Wire w; b.MakeWire(w);
+      for (int k = 0; k < 3; k++) { int u = t[k], v = t[(k + 1) % 3]; b.Add(w, edges[{std::min(u, v), std::max(u, v)}].e.Oriented(u < v ? TopAbs_FORWARD : TopAbs_REVERSED)); }
+      w.Closed(true);
+      b.Add(f, w);
+      TopoDS_Shell& s = shells[find(t[0])];
+      if (s.IsNull()) b.MakeShell(s);
+      b.Add(s, f);
     }
-    if (closed && !open) {
+    if (!bad) {
+      TopoDS_Compound c; b.MakeCompound(c);
+      for (auto& kv : shells) {
+        kv.second.Closed(true);
+        TopoDS_Solid so; b.MakeSolid(so); b.Add(so, kv.second);
+        BRepLib::OrientClosedSolid(so);
+        b.Add(c, so);
+      }
+      r->s = c;
+      // flat areas become single faces
       ShapeUpgrade_UnifySameDomain u(c, true, true, false);
-      u.SetAngularTolerance(1e-4);
-      try { u.Build(); r->s = u.Shape(); } catch (...) { r->s = c; }
+      u.SetLinearTolerance(tol); u.SetAngularTolerance(2e-4);
+      try { u.Build(); if (!u.Shape().IsNull() && TopExp_Explorer(u.Shape(), TopAbs_SOLID).More()) r->s = u.Shape(); } catch (...) {}
       *solid = 1;
       return r;
     }

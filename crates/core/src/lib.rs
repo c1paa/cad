@@ -20,3 +20,4 @@ pub mod import_fusion;
 pub mod import_onshape;
 pub mod recognize;
 pub mod tools;
+pub use glam::DVec3 as V3;
