@@ -311,3 +311,39 @@ fn sketch_editing() {
     let x = r["regions"][0]["inside_point"][0].as_f64().unwrap();
     assert!((x - 75.0).abs() < 1.5, "{x}");
 }
+
+/// What tripped up agents that used the program for the first time.
+#[test]
+fn first_time_mistakes() {
+    let a = A::new("mistakes");
+    a.ok("doc_new", json!({"name": "One"}));
+    a.ok("doc_new", json!({"name": "Box"}));
+    a.ok("params_set", json!({"set": {"height": 28, "wall": 2.4}}));
+    a.ok("component_add", json!({"name": "Bottom"}));
+    // doc and component of a batch hold for its steps
+    let r = a.ok("batch", json!({"doc": "Box", "component": "Bottom", "steps": [
+        {"tool": "sketch", "as": "s", "args": {"shapes": [{"type": "rect", "center": [0, 0], "w": 90, "h": 60, "r": 5}]}},
+        {"tool": "feature_add", "as": "b", "args": {"type": "extrude", "params": {"profile": "{s.id}", "distance": "height"}}},
+        {"tool": "feature_add", "as": "c", "args": {"type": "shell", "params": {"open": "{b.id}.end", "t": "wall"}}},
+        // expressions in the origin of a plane, a hole at a height
+        {"tool": "feature_add", "args": {"type": "cylinder", "params": {"d": 7, "h": "height", "at": [38, 23, 0]}}},
+        {"tool": "feature_add", "args": {"type": "hole", "params": {"on": {"origin": [0, 0, "height"], "normal": "Z"}, "at": [[38, 23]], "screw": "M3", "fit": "tap", "depth": 12}}},
+        // the plane stands in the empty inside, the only wall within reach is in front of it
+        {"tool": "sketch", "as": "u", "args": {"plane": {"origin": ["45 - wall - 1", 0, 0], "normal": [1, 0, 0]}, "shapes": [{"type": "rect", "center": [0, 10], "w": 12, "h": 6}]}},
+        {"tool": "feature_add", "args": {"type": "extrude", "params": {"profile": "{u.id}", "distance": 5, "op": "cut"}}},
+        {"tool": "feature_add", "args": {"type": "fillet", "params": {"edges": "nonsense", "r": 1}}},
+        {"tool": "check", "args": {}}
+    ]}));
+    let st = r["steps"].as_array().unwrap();
+    assert_eq!(st.iter().position(|s| !s["error"].is_null()), Some(7), "{r}");
+    assert!(st[8]["note"].as_str().unwrap().contains("send only the rest"), "{r}");
+    let id = st[1]["result"]["id"].as_str().unwrap();
+    assert!(a.err("feature_add", json!({"component": "Bottom", "type": "fillet", "params": {"edges": "{b.id}.start", "r": 1}})).contains("only inside a batch"));
+    assert!(a.err("feature_add", json!({"component": "Bottom", "type": "fillet", "params": {"edges": "b.start", "r": 1}})).contains("no feature 'b'"));
+    assert!(a.err("feature_types", json!({"types": ["text"]})).contains("sketch"));
+    a.ok("feature_edit", json!({"component": "Bottom", "feature": id, "name": "Body"}));
+    a.ok("feature_add", json!({"component": "Bottom", "type": "box", "params": {"size": [1, 1, 1], "op": "new"}, "name": "Extra"}));
+    a.ok("feature_delete", json!({"component": "Bottom", "features": ["Extra"]}));
+    a.ok("params_set", json!({"set": {"height": 34}}));
+    assert_eq!(a.ok("check", json!({"component": "Bottom"}))["ok"], true);
+}

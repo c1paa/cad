@@ -30,7 +30,7 @@ fn find_geometry(c: &Cx, a: &Value) -> R<Reply> {
     let s = d.snap();
     let (comp, xf) = target(&s, a)?;
     let st = &s.result(&comp)?.state;
-    let q = if a["query"].is_null() { json!({"faces": {}}) } else { a["query"].clone() };
+    let q = if a["query"].is_null() { json!({"faces": {}}) } else { crate::feature::resolve(&s.scope, &a["query"]) };
     let r = crate::plugin::find(st, &q)?;
     let mut l = r.as_array().cloned().unwrap_or_default();
     if !xf.is_identity() {

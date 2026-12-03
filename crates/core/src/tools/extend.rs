@@ -73,12 +73,27 @@ fn fill(v: &Value, env: &Map<String, Value>) -> R<Value> {
     })
 }
 
-fn run_steps(c: &Cx, steps: &[Value], mut env: Map<String, Value>, go_on: bool) -> (Vec<Value>, Vec<Vec<u8>>, bool) {
-    let (mut out, mut images, mut ok) = (vec![], vec![], true);
+fn run_steps(c: &Cx, steps: &[Value], all: &Map<String, Value>, go_on: bool) -> (Vec<Value>, Vec<Vec<u8>>, bool) {
+    let (mut out, mut images, mut ok, mut env) = (vec![], vec![], true, Map::new());
+    // 'doc' and 'component' of the batch hold for every step that takes them and does not say otherwise
+    let with = |t: &str, mut a: Value| {
+        if a.is_null() {
+            a = json!({});
+        }
+        if let (Some(o), Some(t)) = (a.as_object_mut(), super::all().into_iter().find(|x| x.name == t)) {
+            let sc = super::schema(t);
+            for (k, v) in all {
+                if sc["properties"].get(k).is_some() && !o.contains_key(k) {
+                    o.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        a
+    };
     for (i, s) in steps.iter().enumerate() {
         let n = s["as"].as_str().map_or_else(|| (i + 1).to_string(), String::from);
         let t = s["tool"].as_str().unwrap_or("");
-        let r = if t == "batch" || t == "script" { Err(format!("'{t}' cannot be used inside a batch")) } else { fill(&s["args"], &env).and_then(|a| call(c.e, c.s, t, &a)) };
+        let r = if t == "batch" || t == "script" { Err(format!("'{t}' cannot be used inside a batch")) } else { fill(&s["args"], &env).and_then(|a| call(c.e, c.s, t, &with(t, a))) };
         match r {
             Ok(r) => {
                 out.push(json!({"step": n, "tool": t, "result": r.value}));
@@ -90,7 +105,7 @@ fn run_steps(c: &Cx, steps: &[Value], mut env: Map<String, Value>, go_on: bool) 
                 ok = false;
                 if !go_on {
                     if i + 1 < steps.len() {
-                        out.push(json!({"skipped": steps.len() - i - 1}));
+                        out.push(json!({"skipped": steps.len() - i - 1, "note": if i > 0 { "the steps before the error are done and stay: send only the rest, not everything again" } else { "nothing was done" }}));
                     }
                     break;
                 }
@@ -102,6 +117,8 @@ fn run_steps(c: &Cx, steps: &[Value], mut env: Map<String, Value>, go_on: bool) 
 
 fn batch(c: &Cx, a: &Value) -> R<Reply> {
     let go_on = a["continue_on_error"].as_bool().unwrap_or(false);
+    let common: Map<String, Value> = ["doc", "component"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
+    let common = &common;
     if let Some(g) = a["parallel"].as_array() {
         let groups: Vec<Vec<Value>> = g.iter().map(|x| x.as_array().cloned().ok_or("'parallel' is a list of step lists")).collect::<Result<_, _>>()?;
         let agent = c.s.agent.clone();
@@ -114,7 +131,7 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
                     let s = Session::new(&agent);
                     *s.doc.lock() = cur.clone();
                     let e = c.e.clone();
-                    std::thread::Builder::new().stack_size(32 << 20).spawn_scoped(sc, move || run_steps(&Cx { e: &e, s: &s }, steps, Map::new(), go_on)).expect("thread")
+                    std::thread::Builder::new().stack_size(32 << 20).spawn_scoped(sc, move || run_steps(&Cx { e: &e, s: &s }, steps, common, go_on)).expect("thread")
                 })
                 .collect();
             h.into_iter().map(|h| h.join().unwrap_or_else(|_| (vec![json!({"error": "internal error"})], vec![], false))).collect()
@@ -129,7 +146,7 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
         return Ok(Reply { value: json!({"ok": ok, "groups": v}), images });
     }
     let steps = a["steps"].as_array().ok_or("give 'steps' or 'parallel'")?;
-    let (o, images, ok) = run_steps(c, steps, Map::new(), go_on);
+    let (o, images, ok) = run_steps(c, steps, common, go_on);
     Ok(Reply { value: json!({"ok": ok, "steps": o}), images })
 }
 
@@ -291,8 +308,8 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "guide", group: "help", doc: "Instructions for working with Tenon. Read topic 'start' first; others: references, sketches, assemblies, teamwork, plugins, import, api.", props: r#"{"topic":{"type":"string","description":"default start"}}"#, required: &[], read: true, run: guide },
     Tool {
         name: "batch", group: "automation",
-        doc: "Runs many tool calls at once, much faster than one by one. Later steps use results of earlier ones through {name.path} in strings: {\"steps\":[{\"tool\":\"sketch\",\"as\":\"s\",\"args\":{...}},{\"tool\":\"feature_add\",\"as\":\"b\",\"args\":{\"type\":\"extrude\",\"params\":{\"profile\":\"{s.id}\",\"distance\":10}}},{\"tool\":\"feature_add\",\"args\":{\"type\":\"fillet\",\"params\":{\"edges\":\"{b.id}.end\",\"r\":2}}}]}. 'parallel' takes several step lists that run at the same time on different components or documents.",
-        props: r#"{"steps":{"type":"array","items":{"type":"object"},"description":"[{tool, args, as}]"},"parallel":{"type":"array","items":{"type":"array","items":{"type":"object"}},"description":"independent step lists"},"continue_on_error":{"type":"boolean","description":"default: stop at the first error"}}"#,
+        doc: "Runs many tool calls at once, much faster than one by one. Later steps use results of earlier ones through {name.path} in strings: {\"steps\":[{\"tool\":\"sketch\",\"as\":\"s\",\"args\":{...}},{\"tool\":\"feature_add\",\"as\":\"b\",\"args\":{\"type\":\"extrude\",\"params\":{\"profile\":\"{s.id}\",\"distance\":10}}},{\"tool\":\"feature_add\",\"args\":{\"type\":\"fillet\",\"params\":{\"edges\":\"{b.id}.end\",\"r\":2}}}]}. 'parallel' takes several step lists that run at the same time on different components or documents. After an error the steps before it stay done. 'doc' and 'component' apply to all steps.",
+        props: r#"{"doc":null,"component":null,"steps":{"type":"array","items":{"type":"object"},"description":"[{tool, args, as}]"},"parallel":{"type":"array","items":{"type":"array","items":{"type":"object"}},"description":"independent step lists"},"continue_on_error":{"type":"boolean","description":"default: stop at the first error"}}"#,
         required: &[], read: false, run: batch,
     },
     Tool {

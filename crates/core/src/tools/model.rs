@@ -365,7 +365,8 @@ fn feature_add(c: &Cx, a: &Value) -> R<Reply> {
 fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let f0 = s0.view.feature(a["feature"].as_str().unwrap_or(""), None)?.clone();
+    let of = if a["component"].is_null() { None } else { Some(comp_id(&s0.view, a)?) };
+    let f0 = s0.view.feature(a["feature"].as_str().unwrap_or(""), of.as_deref())?.clone();
     c.may_edit(&d, &f0.comp)?;
     let was_bad = s0.result(&f0.comp)?.status.iter().any(|s| s.id == f0.id && s.state == "error");
     let (_, snap, tx) = c.e.edit(&d, &format!("edit {}", f0.name), c.by(), |s, v| {
@@ -418,7 +419,8 @@ fn uses(f: &Feature, id: &str) -> bool {
 fn feature_delete(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let list: Vec<std::sync::Arc<Feature>> = shapes_of(&a["features"]).iter().map(|x| s0.view.feature(x.as_str().unwrap_or(""), None).cloned()).collect::<R<_>>()?;
+    let of = if a["component"].is_null() { None } else { Some(comp_id(&s0.view, a)?) };
+    let list: Vec<std::sync::Arc<Feature>> = shapes_of(&a["features"]).iter().map(|x| s0.view.feature(x.as_str().unwrap_or(""), of.as_deref()).cloned()).collect::<R<_>>()?;
     if list.is_empty() {
         return Err("give the 'features' to delete".into());
     }
@@ -462,7 +464,7 @@ fn feature_types(_: &Cx, a: &Value) -> R<Reply> {
         let l: Vec<Value> = spec::SPECS.iter().filter(|s| s.ty != "import").map(|s| json!({"type": s.ty, "group": s.group, "doc": s.doc, "params": s.params.iter().map(|p| if p.required { format!("{}*", p.name) } else { p.name.to_string() }).collect::<Vec<_>>().join(" ")})).collect();
         return Ok(json!({"types": l, "hint": "params with * are required; pass types: [...] for full descriptions and examples"}).into());
     }
-    let l = want.iter().map(|t| spec::spec(t).map(spec::describe).ok_or_else(|| format!("unknown feature type '{t}'"))).collect::<R<Vec<_>>>()?;
+    let l = want.iter().map(|t| spec::spec(t).map(spec::describe).ok_or_else(|| if ["text", "rect", "circle", "line", "arc", "polygon", "slot", "spline"].contains(&t.as_str()) { format!("'{t}' is a shape of the tool 'sketch', not a feature. See guide 'sketches'") } else { spec::validate(t, &Default::default(), true).err().unwrap_or_default() })).collect::<R<Vec<_>>>()?;
     Ok(json!({"types": l}).into())
 }
 
@@ -494,11 +496,11 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "feature_edit", group: "modelling",
         doc: "Changes parameters of a feature (only the given ones; null resets to default), renames, suppresses or moves it. A change that breaks the feature itself is taken back.",
-        props: r#"{"doc":null,"feature":{"type":"string","description":"feature id or name"},"params":{"type":"object","description":"parameters to change","additionalProperties":true},"name":{"type":"string","description":"new name"},"suppressed":{"type":"boolean","description":"switch off or on"},"move_after":{"type":"string","description":"new place in the history: a feature, or \"start\""},"force":{"type":"boolean","description":"keep the change even when the feature fails"}}"#,
+        props: r#"{"doc":null,"component":{"type":"string","description":"only needed when several components have a feature of this name"},"feature":{"type":"string","description":"feature id or name"},"params":{"type":"object","description":"parameters to change","additionalProperties":true},"name":{"type":"string","description":"new name"},"suppressed":{"type":"boolean","description":"switch off or on"},"move_after":{"type":"string","description":"new place in the history: a feature, or \"start\""},"force":{"type":"boolean","description":"keep the change even when the feature fails"}}"#,
         required: &["feature"], read: false, run: feature_edit,
     },
     Tool {
         name: "feature_delete", group: "modelling", doc: "Deletes features. Tells which remaining ones refer to them.",
-        props: r#"{"doc":null,"features":{"type":"array","items":{"type":"string"},"description":"ids or names"},"with_dependents":{"type":"boolean","description":"also delete what refers to them"}}"#, required: &["features"], read: false, run: feature_delete,
+        props: r#"{"doc":null,"component":{"type":"string","description":"only needed when several components have features of these names"},"features":{"type":"array","items":{"type":"string"},"description":"ids or names"},"with_dependents":{"type":"boolean","description":"also delete what refers to them"}}"#, required: &["features"], read: false, run: feature_delete,
     },
 ];
