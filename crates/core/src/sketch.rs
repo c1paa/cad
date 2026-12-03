@@ -1230,6 +1230,22 @@ impl<'a> Maker<'a> {
         }
         let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
         self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        // dimensions keep measuring to the sharp corner, which lives on as a point
+        let (o1, o2) = (format!("{l1}.{}", end[1 - i]), format!("{l2}.{}", end[1 - k]));
+        let touches = |c: &Value| c["of"].as_array().is_some_and(|f| f.iter().any(|x| *x == r1.as_str() || *x == r2.as_str()) || (c["type"] == "distance" && f.len() == 1 && (f[0] == l1 || f[0] == l2)));
+        if self.cons.iter().any(|(_, c)| touches(c)) {
+            let p = self.ent(json!({"type": "point", "p": c}));
+            for (_, c) in self.cons.iter_mut().filter(|(_, c)| touches(c)) {
+                let f = c["of"].as_array().cloned().unwrap_or_default();
+                c["of"] = if c["type"] == "distance" && f.len() == 1 {
+                    json!([if f[0] == l1 { &o1 } else { &o2 }, p])
+                } else {
+                    f.into_iter().map(|x| if x == r1.as_str() || x == r2.as_str() { json!(p) } else { x }).collect()
+                };
+            }
+            self.con("coincident", &[&p, l1], None);
+            self.con("coincident", &[&p, l2], None);
+        }
         // counter-clockwise from a to b
         let cross = (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
         let (pa, pb, ra, rb) = if cross > 0.0 { (a, b, &r1, &r2) } else { (b, a, &r2, &r1) };

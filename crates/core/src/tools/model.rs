@@ -1,0 +1,500 @@
+//! Sketches and features.
+use super::*;
+use crate::doc::{between, Feature, Tx};
+use crate::engine::Sets;
+use crate::feature::{external, sketch_frame};
+use crate::geo::State;
+use crate::sketch::{solve, Items, Maker, Solved};
+use crate::spec;
+
+/// Solves entities and constraints as the sketch would see them in a given model state.
+pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope, ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> R<Solved> {
+    let fr = sketch_frame(st, p, scope)?;
+    Ok(solve(ents, cons, scope, &|v| external(st, &fr, v), pull))
+}
+
+/// State of a sketch for agents: freedom, problems, regions.
+pub fn sketch_info(st: &State, id: &str) -> Value {
+    let Ok(k) = st.sketch(id) else { return Value::Null };
+    let s = &k.solved;
+    let mut o = json!({"fully_defined": s.dof == 0 && s.solved, "dof": s.dof});
+    if !s.errors.is_empty() {
+        o["errors"] = json!(s.errors);
+    }
+    let odd: Vec<Value> = s.cons.iter().filter_map(|c| c.problem.as_ref().map(|p| json!({"id": c.id, "type": c.ty, "of": c.of, "problem": p}))).collect();
+    if !odd.is_empty() {
+        o["constraint_problems"] = json!(odd);
+    }
+    if s.dof > 0 {
+        o["free_entities"] = json!(s.ents.iter().filter(|e| !e.fixed).map(|e| e.id.clone()).take(30).collect::<Vec<_>>());
+    }
+    match k.regions() {
+        Ok((_, r)) => {
+            o["regions"] = Value::Array(r.iter().take(24).enumerate().map(|(i, r)| json!({"index": i, "area": r4(r.area), "inside_point": [r4(r.point[0]), r4(r.point[1])], "bounded_by": r.loops.first(), "holes": r.loops.len().saturating_sub(1), "nested": r.depth})).collect());
+            if r.is_empty() && !s.curves().is_empty() {
+                o["hint"] = json!("no closed region: fine for a sweep path, but extrude needs curves that meet at their ends");
+            }
+        }
+        Err(e) => o["region_error"] = json!(e),
+    }
+    o
+}
+
+fn next_pos(c: &Component, after: Option<&str>) -> R<String> {
+    match after {
+        None => Ok(between(c.features.last().map_or("", |f| &f.pos), None)),
+        Some("start") => Ok(between("", c.features.first().map(|f| f.pos.as_str()))),
+        Some(a) => {
+            let i = c.features.iter().position(|f| f.id == a || f.name.eq_ignore_ascii_case(a)).ok_or_else(|| format!("no feature '{a}' in this component"))?;
+            Ok(between(&c.features[i].pos, c.features.get(i + 1).map(|f| f.pos.as_str())))
+        }
+    }
+}
+
+fn new_feature(s: &crate::doc::Store, c: &Component, ty: &str, a: &Value, by: &str) -> R<(String, Sets)> {
+    let id = s.new_id("f", &[]);
+    let taken: Vec<&str> = c.features.iter().map(|f| f.name.as_str()).collect();
+    let name = match a["name"].as_str().filter(|n| !n.is_empty()) {
+        Some(n) => {
+            if n.contains(['.', '|', '&', '(', ')', '#', '/']) {
+                return Err("a feature name must not contain . | & ( ) # /".into());
+            }
+            free_name(n, &taken)
+        }
+        None => {
+            let l = spec::spec(ty).map_or(ty, |s| s.label);
+            let n = (1..).map(|i| format!("{l} {i}")).find(|n| !taken.contains(&n.as_str())).unwrap();
+            n
+        }
+    };
+    let pos = next_pos(c, a["after"].as_str())?;
+    Ok((id.clone(), vec![set(&id, "kind", json!("feature")), set(&id, "component", json!(c.id)), set(&id, "type", json!(ty)), set(&id, "name", json!(name)), set(&id, "pos", json!(pos)), set(&id, "by", json!(by))]))
+}
+
+fn shapes_of(v: &Value) -> Vec<Value> {
+    match v {
+        Value::Array(a) => a.clone(),
+        Value::Null => vec![],
+        v => vec![v.clone()],
+    }
+}
+
+fn add_constraints(m: &mut Maker, list: &Value) -> R<Vec<String>> {
+    let mut ids = vec![];
+    for c in shapes_of(list) {
+        let ty = c["type"].as_str().ok_or("a constraint needs a 'type'")?;
+        let of: Vec<String> = match &c["of"] {
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            Value::String(s) => vec![s.clone()],
+            _ => return Err(format!("constraint '{ty}' needs 'of': a list such as [\"e1\", \"e2.a\"]")),
+        };
+        let id = m.con(ty, &of.iter().map(|s| s.as_str()).collect::<Vec<_>>(), c.get("value").filter(|v| !v.is_null()));
+        if let Some(x) = m.cons.last_mut() {
+            for k in ["driven", "at", "sense"] {
+                if !c[k].is_null() {
+                    x.1[k] = c[k].clone();
+                }
+            }
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+fn sketch(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s0 = d.snap();
+    let comp = comp_id(&s0.view, a)?;
+    c.may_edit(&d, &comp)?;
+    let st = match a["after"].as_str() {
+        Some(x) => {
+            let f = s0.view.feature(x, Some(&comp))?.id.clone();
+            c.e.state_at(&d, &comp, &f, false)?.state
+        }
+        None => c.e.recompute(&d, Some(&comp)).result(&comp)?.state.clone(),
+    };
+    let mut p = Map::new();
+    p.insert("plane".into(), if a["plane"].is_null() { json!("XY") } else { a["plane"].clone() });
+    if !a["offset"].is_null() {
+        p.insert("offset".into(), a["offset"].clone());
+    }
+    spec::validate("sketch", &p, false)?;
+    let ((id, made, cids), snap, tx) = c.e.edit(&d, "sketch", c.by(), |s, v| {
+        let cm = &v.comps[&comp];
+        let sc = v.scope();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        for (i, x) in shapes_of(&a["shapes"]).iter().enumerate() {
+            m.add(x).map_err(|e| format!("shape {} ({}): {e}", i + 1, x["type"].as_str().unwrap_or("?")))?;
+        }
+        let cids = add_constraints(&mut m, &a["constraints"])?;
+        let made = m.made.clone();
+        let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, None)?;
+        if !r.solved && a["force"].as_bool() != Some(true) {
+            return Err(format!("the sketch cannot be solved, nothing was added: {}", r.errors.join("; ")));
+        }
+        let (id, mut sets) = new_feature(s, cm, "sketch", a, c.by())?;
+        p.iter().for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v.clone())));
+        store_sketch(&mut sets, &id, &m.ents, &m.cons, &r);
+        Ok((sets, (id, made, cids)))
+    })?;
+    let r = snap.result(&comp)?;
+    if let Some(x) = r.status.iter().find(|x| x.id == id).filter(|x| x.state == "error" && a["force"].as_bool() != Some(true)) {
+        let m = x.messages.join("; ");
+        if let Some(t) = tx {
+            c.e.rollback(&d, c.by(), &t);
+        }
+        return Err(format!("the sketch was not added: {m}"));
+    }
+    let mut o = json!({"id": id, "name": snap.view.feature(&id, None)?.name});
+    if !made.is_empty() {
+        o["entities"] = Value::Array(made.iter().zip(shapes_of(&a["shapes"])).map(|(e, s)| json!({"shape": s["type"], "ids": e})).collect());
+    }
+    if !cids.is_empty() {
+        o["constraints"] = json!(cids);
+    }
+    if let Value::Object(m) = sketch_info(&r.state, &id) {
+        m.into_iter().for_each(|(k, v)| o[k] = v);
+    }
+    Ok(o.into())
+}
+
+fn store_sketch(sets: &mut Sets, id: &str, ents: &Items, cons: &Items, r: &Solved) {
+    for (k, v) in ents {
+        let v = if r.solved { r.store.iter().find(|x| x.0 == *k).map_or(v, |x| &x.1) } else { v };
+        sets.push(set(id, &format!("e.{k}"), v.clone()));
+    }
+    for (k, v) in cons {
+        let v = r.store_cons.iter().find(|x| x.0 == *k).map_or(v, |x| &x.1);
+        sets.push(set(id, &format!("c.{k}"), v.clone()));
+    }
+}
+
+fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s0 = d.snap();
+    let f0 = s0.view.feature(a["sketch"].as_str().unwrap_or(""), None)?.clone();
+    if f0.ty != "sketch" {
+        return Err(format!("'{}' is a {}, not a sketch", f0.name, f0.ty));
+    }
+    c.may_edit(&d, &f0.comp)?;
+    let st = c.e.state_at(&d, &f0.comp, &f0.id, true)?.state;
+    let ((made, cids), snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", f0.name)), c.by(), |_, v| {
+        let f = v.feature(&f0.id, None)?;
+        let sc = v.scope();
+        let (mut ents, mut cons) = (f.ents.clone(), f.cons.clone());
+        let mut p = f.p.clone();
+        let mut sets: Sets = vec![];
+        for k in ["plane", "offset"] {
+            if !a[k].is_null() {
+                p.insert(k.into(), a[k].clone());
+                sets.push(set(&f.id, &format!("p.{k}"), a[k].clone()));
+            }
+        }
+        for id in shapes_of(&a["remove"]) {
+            let id = id.as_str().ok_or("'remove' is a list of ids")?;
+            let n = ents.len() + cons.len();
+            ents.retain(|e| e.0 != id);
+            cons.retain(|e| e.0 != id);
+            if ents.len() + cons.len() == n {
+                return Err(format!("no entity or constraint '{id}' in {}", f.name));
+            }
+        }
+        // constraints on removed entities go with them
+        let live = |r: &str| matches!(r, "o" | "origin" | "x" | "y" | "X" | "Y") || ents.iter().any(|e| e.0 == r.split('.').next().unwrap_or(""));
+        cons.retain(|c| c.1["of"].as_array().is_none_or(|o| o.iter().all(|r| r.as_str().is_some_and(live))));
+        if let Some(m) = a["set"].as_object() {
+            for (id, ch) in m {
+                let it = ents.iter_mut().chain(cons.iter_mut()).find(|e| e.0 == *id).ok_or_else(|| format!("no entity or constraint '{id}' in {}", f.name))?;
+                for (k, x) in ch.as_object().ok_or("'set' maps ids to objects of changed fields")? {
+                    if x.is_null() {
+                        it.1.as_object_mut().unwrap().shift_remove(k);
+                    } else {
+                        it.1[k] = x.clone();
+                    }
+                }
+            }
+        }
+        let mut m = Maker::new(ents, cons, &sc, "");
+        for (i, x) in shapes_of(&a["add"]).iter().enumerate() {
+            m.add(x).map_err(|e| format!("shape {} ({}): {e}", i + 1, x["type"].as_str().unwrap_or("?")))?;
+        }
+        for x in shapes_of(&a["fillet"]) {
+            let l = x["lines"].as_array().filter(|l| l.len() == 2).ok_or("a sketch fillet needs 'lines': [e1, e2] and 'r'")?;
+            let id = m.fillet(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true)?;
+            m.made.push(vec![id]);
+        }
+        let cids = add_constraints(&mut m, &a["constrain"])?;
+        let pull = match a["drag"].as_object() {
+            Some(q) => Some((q.get("point").and_then(|x| x.as_str()).ok_or("'drag' needs 'point'")?.to_string(), {
+                let t = q.get("to").and_then(|x| x.as_array()).filter(|t| t.len() == 2).ok_or("'drag' needs 'to': [x, y]")?;
+                [t[0].as_f64().unwrap_or(0.0), t[1].as_f64().unwrap_or(0.0)]
+            })),
+            None => None,
+        };
+        let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, pull.as_ref().map(|x| (x.0.as_str(), x.1)))?;
+        if !r.solved && a["force"].as_bool() != Some(true) {
+            return Err(format!("the change was not made, the sketch could not be solved: {}", r.errors.join("; ")));
+        }
+        for (k, _) in f.ents.iter().filter(|x| !m.ents.iter().any(|y| y.0 == x.0)) {
+            sets.push(set(&f.id, &format!("e.{k}"), Value::Null));
+        }
+        for (k, _) in f.cons.iter().filter(|x| !m.cons.iter().any(|y| y.0 == x.0)) {
+            sets.push(set(&f.id, &format!("c.{k}"), Value::Null));
+        }
+        store_sketch(&mut sets, &f.id, &m.ents, &m.cons, &r);
+        Ok((sets, (m.made.clone(), cids)))
+    })?;
+    let _: Option<Tx> = tx;
+    let r = snap.result(&f0.comp)?;
+    let mut o = json!({"id": f0.id, "name": snap.view.feature(&f0.id, None)?.name});
+    if !made.is_empty() {
+        o["added"] = json!(made);
+    }
+    if !cids.is_empty() {
+        o["constraints"] = json!(cids);
+    }
+    if let Value::Object(m) = sketch_info(&r.state, &f0.id) {
+        m.into_iter().for_each(|(k, v)| o[k] = v);
+    }
+    let broken: Vec<Value> = r.status.iter().filter(|s| s.state == "error" && s.id != f0.id).map(|s| json!({"id": s.id, "message": s.messages.first()})).collect();
+    if !broken.is_empty() {
+        o["other_features_with_errors"] = json!(broken);
+    }
+    Ok(o.into())
+}
+
+fn sketch_get(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let f = s.view.feature(a["sketch"].as_str().unwrap_or(""), None)?;
+    let st = &s.result(&f.comp)?.state;
+    let mut o = json!({"id": f.id, "name": f.name, "params": f.p});
+    if let Ok(k) = st.sketch(&f.id) {
+        o["frame"] = json!({"origin": v3(k.frame.o), "x": v3(k.frame.x), "y": v3(k.frame.y), "normal": v3(k.frame.z)});
+    }
+    o["entities"] = json!(f.ents.iter().cloned().collect::<Map<_, _>>());
+    o["constraints"] = json!(f.cons.iter().cloned().collect::<Map<_, _>>());
+    if let Value::Object(m) = sketch_info(st, &f.id) {
+        m.into_iter().for_each(|(k, v)| o[k] = v);
+    }
+    Ok(o.into())
+}
+
+/// Turns names of sketches and features in parameters into ids, so that renaming does not break references.
+fn stabilize(v: &View, comp: &str, ty: &str, p: &mut Map<String, Value>) {
+    let find = |s: &str| v.comps.get(comp).and_then(|c| { let mut i = c.features.iter().filter(|f| f.name.eq_ignore_ascii_case(s)); i.next().filter(|_| i.next().is_none()) }).map(|f| f.id.clone());
+    let keys: Vec<&str> = spec::spec(ty).map_or(vec![], |s| s.params.iter().filter(|q| !matches!(q.ty, spec::Ty::Text | spec::Ty::Enum | spec::Ty::Length | spec::Ty::Angle | spec::Ty::Number | spec::Ty::Int)).map(|q| q.name).collect());
+    fn go(v: &mut Value, find: &dyn Fn(&str) -> Option<String>) {
+        match v {
+            Value::String(s) => {
+                if let Some(id) = find(s) {
+                    *s = id;
+                } else if let Some((h, t)) = s.clone().split_once('.') {
+                    if let Some(id) = find(h) {
+                        *s = format!("{id}.{t}");
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| go(x, find)),
+            Value::Object(o) => o.values_mut().for_each(|x| go(x, find)),
+            _ => {}
+        }
+    }
+    for k in keys {
+        if let Some(x) = p.get_mut(k) {
+            go(x, &find);
+        }
+    }
+}
+
+/// Validated parameters of a feature from a call.
+pub fn feature_input(v: &View, comp: &str, ty: &str, p: &Value, partial: bool) -> R<Map<String, Value>> {
+    let mut p = p.as_object().cloned().unwrap_or_default();
+    spec::validate(ty, &p, partial)?;
+    stabilize(v, comp, ty, &mut p);
+    Ok(p)
+}
+
+fn embed_plugin(c: &Cx, s: &crate::doc::Store, v: &View, p: &Map<String, Value>, sets: &mut Sets) -> R<()> {
+    let n = p.get("plugin").and_then(|x| x.as_str()).unwrap_or("");
+    if v.plugins.contains_key(n) {
+        return Ok(());
+    }
+    let i = c.e.plugin(n, v).ok_or_else(|| format!("no plugin feature '{n}'. Use plugin_list to see what is installed"))?;
+    // the document carries the source, so it opens the same everywhere
+    let id = s.new_id("plug", &[]);
+    sets.extend([set(&id, "kind", json!("plugin")), set(&id, "name", json!(n)), set(&id, "source", json!(*i.source))]);
+    Ok(())
+}
+
+fn feature_add(c: &Cx, a: &Value) -> R<Reply> {
+    let ty = a["type"].as_str().unwrap_or("");
+    if ty == "sketch" {
+        let mut b = a["params"].clone();
+        for k in ["doc", "component", "name", "after"] {
+            if !a[k].is_null() {
+                b[k] = a[k].clone();
+            }
+        }
+        return sketch(c, &b);
+    }
+    let d = c.doc(a)?;
+    let comp = comp_id(&d.snap().view, a)?;
+    c.may_edit(&d, &comp)?;
+    let (id, snap, tx) = c.e.edit(&d, &format!("add {ty}"), c.by(), |s, v| {
+        let p = feature_input(v, &comp, ty, &a["params"], false)?;
+        let (id, mut sets) = new_feature(s, &v.comps[&comp], ty, a, c.by())?;
+        if ty == "custom" {
+            embed_plugin(c, s, v, &p, &mut sets)?;
+        }
+        p.into_iter().for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v)));
+        Ok((sets, id))
+    })?;
+    let bad = snap.result(&comp)?.status.iter().find(|s| s.id == id && s.state == "error").map(|s| s.messages.join("; "));
+    if let (Some(m), true, Some(t)) = (bad, a["force"].as_bool() != Some(true), tx) {
+        c.e.rollback(&d, c.by(), &t);
+        return Err(format!("{ty} was not added: {m}"));
+    }
+    Ok(report(&snap, &comp, &id).into())
+}
+
+fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s0 = d.snap();
+    let f0 = s0.view.feature(a["feature"].as_str().unwrap_or(""), None)?.clone();
+    c.may_edit(&d, &f0.comp)?;
+    let was_bad = s0.result(&f0.comp)?.status.iter().any(|s| s.id == f0.id && s.state == "error");
+    let (_, snap, tx) = c.e.edit(&d, &format!("edit {}", f0.name), c.by(), |s, v| {
+        let f = v.feature(&f0.id, None)?;
+        let cm = &v.comps[&f.comp];
+        let mut sets = vec![];
+        if !a["params"].is_null() {
+            let p = feature_input(v, &f.comp, &f.ty, &a["params"], true)?;
+            let mut whole = f.p.clone();
+            whole.extend(p.clone());
+            spec::validate(&f.ty, &whole, false)?;
+            if f.ty == "custom" {
+                embed_plugin(c, s, v, &whole, &mut sets)?;
+            }
+            p.into_iter().for_each(|(k, v)| sets.push(set(&f.id, &format!("p.{k}"), v)));
+        }
+        if let Some(n) = a["name"].as_str() {
+            if n.is_empty() || n.contains(['.', '|', '&', '(', ')', '#', '/']) {
+                return Err("a feature name must not be empty or contain . | & ( ) # /".into());
+            }
+            sets.push(set(&f.id, "name", json!(n)));
+        }
+        if let Some(x) = a["suppressed"].as_bool() {
+            sets.push(set(&f.id, "suppressed", json!(x)));
+        }
+        if let Some(m) = a["move_after"].as_str() {
+            let mut rest = cm.clone();
+            rest.features.retain(|x| x.id != f.id);
+            sets.push(set(&f.id, "pos", json!(next_pos(&rest, Some(m))?)));
+        }
+        Ok((sets, ()))
+    })?;
+    let bad = snap.result(&f0.comp)?.status.iter().find(|s| s.id == f0.id && s.state == "error").map(|s| s.messages.join("; "));
+    if let (Some(m), false, true, Some(t)) = (bad, was_bad, a["force"].as_bool() != Some(true), tx) {
+        c.e.rollback(&d, c.by(), &t);
+        return Err(format!("the change was not made: {m}"));
+    }
+    Ok(report(&snap, &f0.comp, &f0.id).into())
+}
+
+fn uses(f: &Feature, id: &str) -> bool {
+    let t = serde_json::to_string(&json!([f.p, f.ents])).unwrap_or_default();
+    t.match_indices(id).any(|(i, _)| {
+        let b = t.as_bytes();
+        let ok = |c: Option<&u8>| c.is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_');
+        ok(if i == 0 { None } else { b.get(i - 1) }) && ok(b.get(i + id.len()))
+    })
+}
+
+fn feature_delete(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s0 = d.snap();
+    let list: Vec<std::sync::Arc<Feature>> = shapes_of(&a["features"]).iter().map(|x| s0.view.feature(x.as_str().unwrap_or(""), None).cloned()).collect::<R<_>>()?;
+    if list.is_empty() {
+        return Err("give the 'features' to delete".into());
+    }
+    for f in &list {
+        c.may_edit(&d, &f.comp)?;
+    }
+    let mut del: Vec<std::sync::Arc<Feature>> = list;
+    let mut i = 0;
+    let mut deps = vec![];
+    while i < del.len() {
+        let f = del[i].clone();
+        for x in &s0.view.comps[&f.comp].features {
+            if !del.iter().any(|y| y.id == x.id) && uses(x, &f.id) {
+                if a["with_dependents"].as_bool() == Some(true) {
+                    del.push(x.clone());
+                } else {
+                    deps.push(format!("{} ({})", x.name, x.id));
+                }
+            }
+        }
+        i += 1;
+    }
+    deps.dedup();
+    let (_, snap, _) = c.e.edit(&d, &format!("delete {}", del.iter().map(|f| f.name.clone()).take(3).collect::<Vec<_>>().join(", ")), c.by(), |_, _| Ok((del.iter().map(|f| set(&f.id, "_del", json!(true))).collect(), ())))?;
+    let comp = &del[0].comp;
+    let r = snap.result(comp)?;
+    let broken: Vec<Value> = r.status.iter().filter(|s| s.state == "error").map(|s| json!({"id": s.id, "message": s.messages.first()})).collect();
+    let mut o = json!({"deleted": del.iter().map(|f| f.name.clone()).collect::<Vec<_>>(), "bodies": r.state.bodies.iter().take(30).map(|b| body_info(&snap.view.comps[comp], b)).collect::<Vec<_>>()});
+    if !deps.is_empty() {
+        o["still_referred_to_by"] = json!(deps);
+    }
+    if !broken.is_empty() {
+        o["features_with_errors"] = json!(broken);
+    }
+    Ok(o.into())
+}
+
+fn feature_types(_: &Cx, a: &Value) -> R<Reply> {
+    let want: Vec<String> = shapes_of(&a["types"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    if want.is_empty() {
+        let l: Vec<Value> = spec::SPECS.iter().filter(|s| s.ty != "import").map(|s| json!({"type": s.ty, "group": s.group, "doc": s.doc, "params": s.params.iter().map(|p| if p.required { format!("{}*", p.name) } else { p.name.to_string() }).collect::<Vec<_>>().join(" ")})).collect();
+        return Ok(json!({"types": l, "hint": "params with * are required; pass types: [...] for full descriptions and examples"}).into());
+    }
+    let l = want.iter().map(|t| spec::spec(t).map(spec::describe).ok_or_else(|| format!("unknown feature type '{t}'"))).collect::<R<Vec<_>>>()?;
+    Ok(json!({"types": l}).into())
+}
+
+pub static TOOLS: &[Tool] = &[
+    Tool {
+        name: "feature_types", group: "modelling",
+        doc: "Catalogue of feature types (extrude, revolve, hole, fillet, shell, patterns, datums, direct edits...) with parameters and examples.",
+        props: r#"{"types":{"type":"array","items":{"type":"string"},"description":"types to describe in full; empty lists all"}}"#, required: &[], read: true, run: feature_types,
+    },
+    Tool {
+        name: "sketch", group: "modelling",
+        doc: "Creates a 2D sketch on a plane or a flat face. Shapes come with constraints and dimensions, so the result is fully defined and stays parametric:\n{\"type\":\"rect\",\"center\":[0,0],\"w\":\"width\",\"h\":40,\"r\":3} (or \"corner\")\n{\"type\":\"circle\",\"center\":[10,0],\"d\":6}\n{\"type\":\"polygon\",\"center\":[0,0],\"n\":6,\"af\":10}\n{\"type\":\"slot\",\"a\":[0,0],\"b\":[20,0],\"w\":6}\n{\"type\":\"polyline\",\"pts\":[[0,0],[\"width\",0],[\"width\",20]],\"closed\":true}\n{\"type\":\"line\",\"a\":[0,0],\"b\":[5,5]} {\"type\":\"arc\",\"a\":[0,0],\"mid\":[5,3],\"b\":[10,0]} {\"type\":\"spline\",\"pts\":[...],\"closed\":false} {\"type\":\"ellipse\",\"center\":[0,0],\"rx\":8,\"ry\":4} {\"type\":\"text\",\"text\":\"A1\",\"at\":[0,0],\"size\":5} {\"type\":\"point\",\"p\":[3,4]}\n{\"type\":\"ref\",\"ref\":\"f2.end|f2.e1\"} projects an edge of the model.\nAny coordinate may be an expression. Add \"construction\":true for helper geometry. Returns entity ids, freedom left, and the closed regions.",
+        props: r#"{"doc":null,"component":null,"plane":{"description":"XY, XZ, YZ, a datum plane, or a flat face such as f2.end; default XY"},"offset":{"description":"shift along the normal"},"shapes":{"type":"array","items":{"type":"object"},"description":"shapes, see above"},"constraints":{"type":"array","items":{"type":"object"},"description":"extra constraints: {type, of, value}. Types: coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, distance, distance_x, distance_y, angle, radius, diameter. Points are e1.a, e1.b, e1.c; o is the origin, x and y the axes"},"name":{"type":"string","description":"sketch name"},"after":{"type":"string","description":"feature to insert after; default: at the end"},"force":{"type":"boolean","description":"keep it even when it cannot be solved"}}"#,
+        required: &["shapes"], read: false, run: sketch,
+    },
+    Tool {
+        name: "sketch_edit", group: "modelling",
+        doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round corners, or drag a point. Everything is solved together; when that fails nothing changes.",
+        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"}}"#,
+        required: &["sketch"], read: false, run: sketch_edit,
+    },
+    Tool { name: "sketch_get", group: "modelling", doc: "Everything in a sketch: entities, constraints, coordinate frame, regions, freedom.", props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"}}"#, required: &["sketch"], read: true, run: sketch_get },
+    Tool {
+        name: "feature_add", group: "modelling",
+        doc: "Adds a feature and returns the resulting bodies and the references of new faces. When the feature fails nothing is added and the error says why. See feature_types for parameters. Example: {\"type\":\"extrude\",\"params\":{\"profile\":\"f1\",\"distance\":\"height\"}}",
+        props: r#"{"doc":null,"component":null,"type":{"type":"string","description":"feature type"},"params":{"type":"object","description":"parameters of the type; lengths may be expressions","additionalProperties":true},"name":{"type":"string","description":"feature name"},"after":{"type":"string","description":"insert after this feature (or \"start\"); default: at the end"},"force":{"type":"boolean","description":"keep the feature even when it fails"}}"#,
+        required: &["type", "params"], read: false, run: feature_add,
+    },
+    Tool {
+        name: "feature_edit", group: "modelling",
+        doc: "Changes parameters of a feature (only the given ones; null resets to default), renames, suppresses or moves it. A change that breaks the feature itself is taken back.",
+        props: r#"{"doc":null,"feature":{"type":"string","description":"feature id or name"},"params":{"type":"object","description":"parameters to change","additionalProperties":true},"name":{"type":"string","description":"new name"},"suppressed":{"type":"boolean","description":"switch off or on"},"move_after":{"type":"string","description":"new place in the history: a feature, or \"start\""},"force":{"type":"boolean","description":"keep the change even when the feature fails"}}"#,
+        required: &["feature"], read: false, run: feature_edit,
+    },
+    Tool {
+        name: "feature_delete", group: "modelling", doc: "Deletes features. Tells which remaining ones refer to them.",
+        props: r#"{"doc":null,"features":{"type":"array","items":{"type":"string"},"description":"ids or names"},"with_dependents":{"type":"boolean","description":"also delete what refers to them"}}"#, required: &["features"], read: false, run: feature_delete,
+    },
+];

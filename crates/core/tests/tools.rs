@@ -1,0 +1,297 @@
+//! Tools as an agent uses them.
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tenon_core::engine::Engine;
+use tenon_core::tools::{all, call, schema, Session};
+
+pub struct A {
+    pub e: Arc<Engine>,
+    pub s: Arc<Session>,
+    pub dir: PathBuf,
+}
+impl A {
+    pub fn new(name: &str) -> A {
+        let dir = std::env::temp_dir().join(format!("tenon-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        A { e: Engine::new(dir.join("home")), s: Session::new("tester"), dir }
+    }
+    pub fn other(&self, n: &str) -> A {
+        A { e: self.e.clone(), s: Session::new(n), dir: self.dir.clone() }
+    }
+    pub fn t(&self, n: &str, a: Value) -> Result<Value, String> {
+        call(&self.e, &self.s, n, &a).map(|r| r.value)
+    }
+    pub fn ok(&self, n: &str, a: Value) -> Value {
+        self.t(n, a.clone()).unwrap_or_else(|e| panic!("{n} {a}: {e}"))
+    }
+    pub fn err(&self, n: &str, a: Value) -> String {
+        self.t(n, a).expect_err(n)
+    }
+}
+fn near(a: &Value, b: f64) {
+    let a = a.as_f64().unwrap_or_else(|| panic!("{a} is not a number"));
+    assert!((a - b).abs() < 1e-3 * b.abs().max(1.0), "{a} is not {b}");
+}
+
+#[test]
+fn schemas_are_valid() {
+    let mut size = 0;
+    for t in all() {
+        let s = schema(t);
+        size += s.to_string().len() + t.doc.len();
+        for r in t.required {
+            assert!(s["properties"][*r].is_object(), "{} {r}", t.name);
+        }
+        for (k, v) in s["properties"].as_object().unwrap() {
+            assert!(v["description"].is_string(), "{}.{k} has no description", t.name);
+        }
+    }
+    println!("{} tools, {size} characters", all().len());
+}
+
+#[test]
+fn bracket_from_start_to_files() {
+    let a = A::new("bracket");
+    a.ok("doc_new", json!({"name": "Bracket"}));
+    a.ok("params_set", json!({"set": {"width": 60, "thick": "5 mm", "hole": "width/10"}}));
+    let r = a.ok("sketch", json!({"plane": "XY", "name": "Base", "shapes": [{"type": "rect", "center": [0, 0], "w": "width", "h": 40, "r": 4}, {"type": "circle", "center": [0, 0], "d": "hole"}]}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    assert_eq!(r["regions"].as_array().unwrap().len(), 2);
+    let r = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Base", "distance": "thick"}, "name": "Plate"}));
+    let plate = r["id"].as_str().unwrap().to_string();
+    let v0 = r["bodies"][0]["volume"].as_f64().unwrap();
+    assert!(r["new_faces"].as_array().unwrap().iter().any(|f| f["ref"] == format!("{plate}.end")));
+    // a failing feature leaves no trace and says why
+    let e = a.err("feature_add", json!({"type": "fillet", "params": {"edges": format!("{plate}.end"), "r": 50}}));
+    assert!(e.contains("not added") && e.contains("radius"), "{e}");
+    let o = a.ok("doc_overview", json!({}));
+    assert_eq!(o["components"][0]["features"], 2);
+    a.ok("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{plate}.end")}, "r": 1}}));
+    // names become ids, so a rename does no harm
+    a.ok("feature_edit", json!({"feature": "Base", "name": "Outline"}));
+    a.ok("params_set", json!({"set": {"width": 90}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["size"][0], 90.0);
+    assert!(a.err("params_set", json!({"set": {"hole": null}})).contains("used by"));
+    let e = a.err("feature_add", json!({"type": "extrude", "params": {"profile": "Outline", "depth": 3}}));
+    assert!(e.contains("no parameter 'depth'") && e.contains("distance"), "{e}");
+    a.ok("undo", json!({}));
+    near(&a.ok("measure", json!({}))["size"][0], 60.0);
+    assert!(v0 > 0.0);
+    // find, look, export
+    let f = a.ok("find_geometry", json!({"query": {"faces": {"type": "cylinder", "hole": true}}}));
+    assert_eq!(f["count"], 1);
+    near(&f["found"][0]["radius"], 3.0);
+    let r = call(&a.e, &a.s, "render", &json!({"views": ["iso", "top"], "labels": "faces"})).unwrap();
+    assert!(r.images[0].starts_with(b"\x89PNG") && r.value["legend"][0]["labels"].as_array().unwrap().len() > 3);
+    for x in ["step", "stl", "3mf", "obj", "glb", "brep", "igs", "svg", "pdf", "dxf"] {
+        let p = a.dir.join(format!("out.{x}"));
+        let r = a.ok("export_file", json!({"path": p}));
+        assert!(std::fs::metadata(&p).unwrap().len() > 400, "{x} {r}");
+    }
+    a.ok("export_file", json!({"path": a.dir.join("cut.dxf"), "face": format!("{plate}.end")}));
+    // the STEP file holds the same solid
+    let c = a.ok("compare", json!({"a": {}, "b": {"file": a.dir.join("out.step")}}));
+    assert_eq!(c["same"], true, "{c}");
+    // and comes back, as do meshes
+    for x in ["step", "brep", "stl", "3mf", "obj"] {
+        let r = a.ok("import_file", json!({"path": a.dir.join(format!("out.{x}")), "new_doc": true}));
+        let v = r["components"][0]["volume"].as_f64().unwrap();
+        let want = m["volume_mm3"].as_f64().unwrap();
+        assert!(v > 0.0 && v < want, "{x}: {r}");
+        a.ok("doc_close", json!({}));
+    }
+}
+
+#[test]
+fn assembly_with_joints() {
+    let a = A::new("asm");
+    a.ok("doc_new", json!({"name": "Hinge"}));
+    let b = a.ok("component_add", json!({"name": "Base", "material": "steel"}));
+    a.ok("feature_add", json!({"component": "Base", "type": "box", "params": {"size": [60, 40, 10]}}));
+    a.ok("feature_add", json!({"component": "Base", "type": "hole", "params": {"on": {"faces": {"normal": "Z"}}, "at": [[20, 0]], "screw": "M6"}}));
+    a.ok("instance_edit", json!({"instance": b["instance"], "fixed": true}));
+    a.ok("component_add", json!({"name": "Arm", "material": "PLA"}));
+    a.ok("feature_add", json!({"component": "Arm", "type": "box", "params": {"size": [50, 12, 5], "at": [20, 0, 0]}}));
+    a.ok("feature_add", json!({"component": "Arm", "type": "hole", "params": {"on": {"faces": {"normal": "Z"}}, "at": [[0, 0]], "screw": "M6"}}));
+    let hole = |c: &str, side: &str| json!({"edges": {"type": "circle", (side): "Z"}, "_": c}).as_object().map(|m| json!({"edges": m["edges"]})).unwrap();
+    // bottom edge of the arm hole on the top edge of the base hole
+    let j = a.ok("joint_add", json!({"type": "revolute", "a": {"on": "Base", "ref": hole("Base", "max")}, "b": {"on": "Arm", "ref": hole("Arm", "min")}, "rot": 30, "limits": {"rot": [0, 90]}}));
+    let arm = j["instances"].as_array().unwrap().iter().find(|i| i["name"] == "Arm").unwrap().clone();
+    near(&arm["at"][0], 20.0);
+    near(&arm["at"][2], 10.0);
+    let r = a.ok("joint_edit", json!({"joint": j["id"], "rot": 200}));
+    let arm2 = r["instances"].as_array().unwrap().iter().find(|i| i["name"] == "Arm").unwrap().clone();
+    assert!(arm2["rot"] != arm["rot"], "limit 90: {arm2}");
+    a.ok("joint_edit", json!({"joint": j["id"], "rot": 0}));
+    // standard parts are shared
+    let s1 = a.ok("component_add", json!({"plugin": "screw", "args": {"size": "M6", "length": 25}, "material": "steel"}));
+    let s2 = a.ok("component_add", json!({"plugin": "screw", "args": {"size": "M6", "length": 25}}));
+    assert_eq!(s1["component"], s2["component"]);
+    a.ok("instance_edit", json!({"instance": s2["instance"], "delete": true}));
+    a.ok("joint_add", json!({"a": {"on": "Arm", "ref": hole("Arm", "max")}, "b": {"on": s1["instance"], "ref": "origin"}, "flip": true}));
+    let k = a.ok("check", json!({}));
+    assert_eq!(k["ok"], true, "{k}");
+    // push the arm into the base and see it reported
+    a.ok("joint_edit", json!({"joint": j["id"], "offset": -2}));
+    let k = a.ok("check", json!({}));
+    assert!(k["interferences"].as_array().unwrap().iter().any(|i| i["a"] == "Base" && i["b"] == "Arm" || i["a"] == "Arm" && i["b"] == "Base"), "{k}");
+    let b = a.ok("bom", json!({}));
+    assert_eq!(b["parts"].as_array().unwrap().len(), 3);
+    assert!(b["total_mass_g"].as_f64().unwrap() > 150.0);
+    a.ok("export_file", json!({"path": a.dir.join("asm.step")}));
+    let i = a.ok("import_file", json!({"path": a.dir.join("asm.step"), "new_doc": true}));
+    assert_eq!(i["imported"], 3, "{i}");
+}
+
+#[test]
+fn four_bar_linkage_closes() {
+    let a = A::new("fourbar");
+    a.ok("doc_new", json!({"name": "Linkage"}));
+    let bar = |n: &str, l: f64| {
+        a.ok("component_add", json!({"name": n}));
+        a.ok("sketch", json!({"component": n, "shapes": [{"type": "slot", "a": [0, 0], "b": [l, 0], "w": 8}, {"type": "circle", "center": [0, 0], "d": 3}, {"type": "circle", "center": [l, 0], "d": 3}], "name": "s"}));
+        a.ok("feature_add", json!({"component": n, "type": "extrude", "params": {"profile": "s", "distance": 2}}));
+    };
+    bar("ground", 100.0);
+    bar("crank", 30.0);
+    bar("rod", 90.0);
+    bar("rocker", 60.0);
+    a.ok("instance_edit", json!({"instance": "ground", "fixed": true}));
+    let pin = |l: f64, top: bool| json!([l, 0, if top { 2 } else { 0 }]);
+    let j = |x: &str, px: Value, y: &str, py: Value, rot: f64| a.ok("joint_add", json!({"type": "revolute", "a": {"on": x, "ref": px}, "b": {"on": y, "ref": py}, "flip": true, "rot": rot}));
+    let j1 = j("ground", pin(0., true), "crank", pin(0., false), 60.0);
+    j("crank", pin(30., true), "rod", pin(0., false), -50.0);
+    j("ground", pin(100., true), "rocker", pin(0., false), 100.0);
+    let last = a.ok("joint_add", json!({"type": "cylindrical", "a": {"on": "rod", "ref": pin(90., true)}, "b": {"on": "rocker", "ref": pin(60., false)}, "flip": true}));
+    assert!(last["problem"].is_null(), "{last}");
+    for rot in [90.0, 150.0, 220.0, 300.0] {
+        let r = a.ok("joint_edit", json!({"joint": j1["id"], "rot": rot}));
+        assert!(r["problem"].is_null(), "{rot}: {r}");
+        let k = a.ok("check", json!({"interference": false}));
+        assert_eq!(k["ok"], true, "{rot}: {k}");
+        let g = |n: &str| r["instances"].as_array().unwrap().iter().find(|i| i["name"] == n).unwrap()["at"].clone();
+        let c = g("rod");
+        let (x, y) = (c[0].as_f64().unwrap(), c[1].as_f64().unwrap());
+        assert!((x.hypot(y) - 30.0).abs() < 1e-2 && (y.atan2(x).to_degrees().rem_euclid(360.0) - rot).abs() < 0.1, "crank pin {c} at {rot}");
+    }
+}
+
+#[test]
+fn agents_in_parallel() {
+    let a = A::new("parallel");
+    a.ok("doc_new", json!({"name": "Team"}));
+    a.ok("params_set", json!({"set": {"w": 30}}));
+    let t = std::time::Instant::now();
+    std::thread::scope(|s| {
+        for k in 0..4 {
+            let b = a.other(&format!("agent{k}"));
+            s.spawn(move || {
+                let n = format!("Part {k}");
+                b.ok("component_add", json!({"name": n, "at": [k * 50, 0, 0]}));
+                b.ok("component_claim", json!({"component": n, "note": "modelling"}));
+                let r = b.ok("batch", json!({"steps": [
+                    {"tool": "sketch", "as": "s", "args": {"component": n, "shapes": [{"type": "rect", "center": [0, 0], "w": "w", "h": 20 + k}]}},
+                    {"tool": "feature_add", "as": "e", "args": {"component": n, "type": "extrude", "params": {"profile": "{s.id}", "distance": 10}}},
+                    {"tool": "feature_add", "args": {"component": n, "type": "fillet", "params": {"edges": "{e.id}.end", "r": 2}}},
+                    {"tool": "feature_add", "args": {"component": n, "type": "shell", "params": {"open": "{e.id}.start", "t": 1.5}}},
+                ]}));
+                assert_eq!(r["ok"], true, "{r}");
+            });
+        }
+    });
+    println!("four agents: {:?}", t.elapsed());
+    let o = a.ok("doc_overview", json!({"full": true}));
+    assert_eq!(o["components"].as_array().unwrap().len(), 5);
+    assert_eq!(a.ok("check", json!({}))["problems"], json!([]));
+    // claims hold
+    assert!(a.err("feature_add", json!({"component": "Part 1", "type": "box", "params": {"size": [1, 1, 1]}})).contains("claimed by 'agent1'"));
+    // undo is personal
+    let b = a.other("agent2");
+    b.ok("undo", json!({}));
+    let o = a.ok("doc_overview", json!({}));
+    let n = |p: &str| o["components"].as_array().unwrap().iter().find(|c| c["name"] == p).unwrap()["features"].clone();
+    assert_eq!((n("Part 1"), n("Part 2"), n("Part 3")), (json!(4), json!(3), json!(4)));
+}
+
+#[test]
+fn files_branches_versions() {
+    let a = A::new("files");
+    let p = a.dir.join("one.tenon");
+    a.ok("doc_new", json!({"name": "One", "path": p}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 10]}, "name": "Cube"}));
+    a.ok("version", json!({"action": "save", "name": "v1"}));
+    a.ok("doc_save", json!({}));
+    // somebody else edits a copy on another computer
+    let q = a.dir.join("copy.tenon");
+    std::fs::copy(&p, &q).unwrap();
+    let b = A::new("files2");
+    b.ok("doc_open", json!({"path": q}));
+    b.ok("feature_add", json!({"type": "hole", "params": {"on": {"faces": {"normal": "Z"}}, "at": [[0, 0]], "d": 4}}));
+    b.ok("doc_save", json!({}));
+    a.ok("feature_edit", json!({"feature": "Cube", "params": {"size": [20, 10, 10]}}));
+    let r = a.ok("doc_merge", json!({"path": q}));
+    assert!(r["changes_taken"].as_u64().unwrap() > 5 && r["features_with_errors"] == json!([]), "{r}");
+    near(&a.ok("measure", json!({}))["volume_mm3"], 2000.0 - std::f64::consts::PI * 40.0);
+    a.ok("version", json!({"action": "restore", "name": "v1"}));
+    near(&a.ok("measure", json!({}))["volume_mm3"], 1000.0);
+    a.ok("undo", json!({}));
+    near(&a.ok("measure", json!({}))["volume_mm3"], 2000.0 - std::f64::consts::PI * 40.0);
+    // reopening gives the same model
+    a.ok("doc_close", json!({}));
+    a.ok("doc_open", json!({"path": p}));
+    near(&a.ok("measure", json!({}))["volume_mm3"], 2000.0 - std::f64::consts::PI * 40.0);
+    // and its parts can be used elsewhere
+    a.ok("doc_new", json!({"name": "Two"}));
+    let r = a.ok("import_file", json!({"path": p}));
+    assert_eq!(r["imported"], 1, "the root becomes one component: {r}");
+    near(&a.ok("measure", json!({}))["volume_mm3"], 2000.0 - std::f64::consts::PI * 40.0);
+}
+
+#[test]
+fn scripts_and_plugins() {
+    let a = A::new("script");
+    a.ok("doc_new", json!({"name": "S"}));
+    let r = a.ok("script", json!({"code": "let v = 0; for (let i = 0; i < 3; i++) { const b = tenon.feature_add({type: 'box', params: {size: [10, 10, 5 + i], at: [i * 20, 0, 0], op: 'new'}}); v += b.bodies.length; } console.log('made', v); return tenon.measure({}).volume_mm3;"}));
+    near(&r["result"], 1800.0);
+    assert_eq!(r["log"][0], "made 6");
+    let e = a.err("script", json!({"code": "tenon.feature_add({type: 'nope', params: {}})"}));
+    assert!(e.contains("unknown feature type 'nope'"), "{e}");
+    let src = "feature({ name: 'plate_with_holes', label: 'Plate', doc: 'test', params: { n: {type: 'int', default: 3, doc: 'holes'}, w: {type: 'length', default: 50, doc: 'width'} }, build(c, p) { const b = c.box({size: [p.w, 20, 4]}); for (let i = 0; i < p.n; i++) c.hole({on: b + '.top', at: [[(i + 0.5 - p.n / 2) * p.w / p.n, 0]], d: 5}); c.body('Plate'); } });";
+    let r = a.ok("plugin_save", json!({"source": src}));
+    assert_eq!(r["tested"][0]["bodies"][0]["valid"], true, "{r}");
+    a.ok("doc_new", json!({"name": "T"}));
+    a.ok("params_set", json!({"set": {"holes": 4}}));
+    let r = a.ok("feature_add", json!({"type": "custom", "params": {"plugin": "plate_with_holes", "args": {"n": "holes", "w": "2 in"}}}));
+    near(&r["bodies"][0]["volume"], 50.8 * 80.0 - 4.0 * std::f64::consts::PI * 25.0);
+    assert!(a.err("plugin_save", json!({"source": "feature({name: 'bad', params: {}, build(c) { c.box({}) }})"})).contains("size"));
+    assert!(a.err("feature_add", json!({"type": "custom", "params": {"plugin": "plate_with_holes", "args": {"holes": 2}}})).contains("no argument 'holes'"));
+}
+
+#[test]
+fn sketch_editing() {
+    let a = A::new("sketchedit");
+    a.ok("doc_new", json!({"name": "S"}));
+    let r = a.ok("sketch", json!({"name": "S", "shapes": [{"type": "polyline", "closed": true, "pts": [[0, 0], [40, 0], [40, 20], [0, 20]]}]}));
+    assert_eq!(r["dof"], 4, "{r}");
+    let e: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "constrain": [{"type": "coincident", "of": [format!("{}.a", e[0]), "o"]}, {"type": "distance", "of": [e[0]], "value": 50}, {"type": "distance", "of": [e[1]], "value": 25}]}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    near(&r["regions"][0]["area"], 1250.0);
+    let er = a.err("sketch_edit", json!({"sketch": "S", "constrain": [{"type": "distance", "of": [e[2]], "value": 60}]}));
+    assert!(er.contains("conflict"), "{er}");
+    let dim = r["constraints"][1].as_str().unwrap().to_string();
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "set": {(dim): {"value": 80}}, "fillet": [{"lines": [e[0], e[1]], "r": 5}]}));
+    near(&r["regions"][0]["area"], 2000.0 - (25.0 - std::f64::consts::PI * 25.0 / 4.0));
+    // projection of model edges into a sketch on a face
+    a.ok("feature_add", json!({"type": "extrude", "name": "B", "params": {"profile": "S", "distance": 10}}));
+    let top = a.ok("find_geometry", json!({"query": {"faces": {"normal": "Z"}}}))["found"][0]["ref"].clone();
+    let ed = a.ok("find_geometry", json!({"query": {"edges": {"of": top, "type": "arc"}}}))["found"][0]["ref"].clone();
+    let r = a.ok("sketch", json!({"plane": top, "name": "T", "shapes": [{"type": "ref", "ref": ed}, {"type": "circle", "center": [20, 10], "r": 2, "dims": false}]}));
+    let (p, c) = (r["entities"][0]["ids"][0].clone(), r["entities"][1]["ids"][0].clone());
+    let r = a.ok("sketch_edit", json!({"sketch": "T", "constrain": [{"type": "concentric", "of": [c, p]}]}));
+    let x = r["regions"][0]["inside_point"][0].as_f64().unwrap();
+    assert!((x - 75.0).abs() < 1.5, "{x}");
+}
