@@ -10,15 +10,20 @@ for t in cmake cargo node npm; do command -v $t >/dev/null || miss="$miss $t"; d
 free=$(df -g . | awk 'NR==2 {print $4}')
 need=6; [ -f "${TENON_OCCT_DIR:-${TENON_BUILD_CACHE:-$HOME/Library/Caches/tenon-build}/occt}/lib/libTKernel.a" ] || need=14
 [ "$free" -ge "$need" ] || { echo "Only $free GB are free on this disk, the build needs about $need GB."; exit 1; }
-# compilers run side by side: leave 1.5 GB of memory for each
-mem=$(($(sysctl -n hw.memsize) / 1073741824)); jobs=$((mem * 2 / 3)); cpu=$(sysctl -n hw.ncpu)
-[ "$jobs" -lt "$cpu" ] || jobs=$cpu
+# compilers run side by side: leave 3 GB of memory for each, so that macOS does not kill one of them
+mem=$(($(sysctl -n hw.memsize) / 1073741824)); jobs=$((mem / 3)); cpu=$(sysctl -n hw.ncpu)
+[ "$jobs" -ge 1 ] || jobs=1; [ "$jobs" -lt "$cpu" ] || jobs=$cpu; [ -z "${JOBS:-}" ] || jobs=$JOBS
 mkdir -p dist; LOG=dist/build.log
 { date; sw_vers -productVersion; rustc --version; echo "memory $mem GB, free disk $free GB, $jobs jobs"; } > "$LOG"
 trap 'c=$?; [ $c = 0 ] || { echo; echo "The build stopped. The last lines of $LOG:"; tail -c 1500 "$LOG"; df -h . | tail -1; echo "Please send the file $LOG to the author."; }' EXIT
 scripts/build-occt.sh
 (cd ui && npm ci --silent --no-audit --no-fund && npm run --silent build)
-cargo build --release -p tenon -j "$jobs" 2>&1 | tee -a "$LOG"
+# when the system still runs out of memory it kills a compiler (SIGKILL); what is done stays, so go on with fewer at once
+if ! cargo build --release -p tenon -j "$jobs" 2>&1 | tee -a "$LOG"; then
+  grep -q "SIGKILL" "$LOG" || exit 1
+  echo "The system ran out of memory and stopped a compiler. Going on with 2 at a time…" | tee -a "$LOG"
+  cargo build --release -p tenon -j 2 2>&1 | tee -a "$LOG"
+fi
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=dist/Tenon.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
