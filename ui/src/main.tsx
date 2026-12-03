@@ -142,7 +142,7 @@ function Canvas() {
         <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.SectionPanel /><P.Timeline />
         {h && <div class="pane hint">{h}</div>}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
-      <P.Toasts />
+      <P.Toasts /><P.Knocks />
     </div>
   );
 }

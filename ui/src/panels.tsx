@@ -105,6 +105,7 @@ export function TopBar() {
         ))}
       </div>
       <div class="drag" />
+      {d && d.may !== "edit" && <button class="chip" style={{ color: "var(--accent)" }} title={lang.value === "ru" ? "Сделать свою копию, чтобы править" : "Make a copy of your own to change it"} onClick={async () => { const r = await S.run("doc_copy"); if (r) { await S.loadState(); S.show(r.doc); } }}><Icon n="eye" size={16} />{lang.value === "ru" ? (d.may === "view" ? "Только просмотр · сделать копию" : "Можно комментировать · сделать копию") : d.may === "view" ? "View only · make a copy" : "Comments only · make a copy"}</button>}
       {!S.online.value && <span class="chip" style={{ color: "var(--err)" }}>{t("offline")}</span>}
       {(S.busy.value > 0 || (d?.busy.length ?? 0) > 0) && <span class="spin" title={t("computing")} />}
       {ppl.map(p => <Ava n={p.name} color={p.color} />)}
@@ -456,26 +457,50 @@ function InstanceDlg() {
   const d = S.doc.value!;
   return <Win title={t("Insert Instance")}><div class="cards">{Object.values(d.components).filter(c => c.id !== "root" && c.id !== S.active.value.comp).map(c => <button class="card" onClick={async () => { const b = C.vp.value!.box; if (await S.run("instance_add", { component: c.id, parent: S.active.value.comp, at: [b.isEmpty() ? 0 : Math.round(b.max.x + 10), 0, 0] })) S.dialog.value = null; }}><b>{c.name}</b><small>{c.bodies.length} {t("Bodies").toLowerCase()}</small></button>)}</div></Win>;
 }
+const ROLES = (): [string, string][] => lang.value === "ru"
+  ? [["look", "смотреть модель в браузере"], ["view", "открывать без правки"], ["comment", "комментировать"], ["edit", "редактировать"], ["owner", "управлять доступом"]]
+  : [["look", "see the model in a browser"], ["view", "open, read only"], ["comment", "comment"], ["edit", "edit"], ["owner", "manage access"]];
+const roleName = (r: string) => ROLES().find(x => x[0] === r)?.[1] ?? r;
 function Share() {
-  const st = useSignal<any>(null), url = useSignal(""), srv = useSignal(S.app.value.settings.sync_server ?? ""), id = S.docId.value;
-  const load = () => api.tool("share", id ? { doc: id } : {}).then(r => (st.value = r));
-  useEffect(() => { load(); const k = setInterval(load, 2000); return () => clearInterval(k); }, []);
-  const act = async (a: any) => { const r = await S.run("share", a); if (r) { if (a.action === "join") { await S.loadState(); S.show(r.doc); S.dialog.value = null; } else load(); } };
-  const s = st.value?.shared?.[0], ru = lang.value === "ru";
+  const st = useSignal<any>(null), ls = useSignal<any>(null), url = useSignal(""), near = useSignal<any[]>([]), docs = useSignal<any[]>([]), role = useSignal("edit"), days = useSignal(""), made = useSignal<any>(null), form = useSignal(false), wait = useSignal(false), id = S.docId.value;
+  const ru = lang.value === "ru", s = st.value?.shared?.find((x: any) => x.doc === id), owner = s?.role === "owner";
+  const load = () => api.tool("share", id ? { doc: id } : {}).then(r => { st.value = r; if (id && r.shared?.some((x: any) => x.doc === id && x.role === "owner")) api.tool("share", { doc: id, action: "links" }).then(x => (ls.value = x)).catch(() => {}); });
+  const find = () => { api.tool("share", { action: "nearby", doc: id }).then(r => (near.value = r.nearby)).catch(() => {}); api.tool("share", { action: "documents", doc: id }).then(r => (docs.value = r.documents)).catch(() => {}); };
+  useEffect(() => { load(); find(); const k = setInterval(load, 2000), n = setInterval(find, 8000); return () => { clearInterval(k); clearInterval(n); }; }, []);
+  const act = async (a: any) => { wait.value = true; const r = await S.run("share", a); wait.value = false; if (r) { if (a.action === "join") { await S.loadState(); S.show(r.doc); S.dialog.value = null; } else { load(); find(); } } return r; };
+  const copy = (u: string) => { navigator.clipboard?.writeText(u); S.toast(ru ? "Ссылка скопирована" : "Link copied"); };
+  const join = (d: any) => act({ action: "join", url: d.url });
   return (
     <Win title={t("Share")}>
       {id && (s ? <>
-        <p>{ru ? "Отправьте эту ссылку. Открыть её можно в Tenon: «Поделиться», затем «Присоединиться»." : "Send this link. It opens in Tenon under Share, Join a document."}</p>
-        <Code s={s.url} />
-        {s.role === "guest" ? <p>{s.server}: {s.state}</p> : null}
-        <div class="row">{(s.people ?? []).map((n: string) => <span class="person"><Ava n={n} />{n}</span>)}<span class="grow" /><button class="btn danger" onClick={() => act({ action: "leave" })}>{t("Stop sharing")}</button></div>
+        <p>{s.where === "this computer" ? (ru ? <>Документом делится этот компьютер, пока Tenon открыт. Адрес в сети: <b>{s.addresses[0]}</b></> : <>This computer shares the document while Tenon is open. Address in the network: <b>{s.addresses[0]}</b></>) : <>{ru ? "Документ на сервере" : "The document is on"} <b>{s.where}</b>{s.state !== "connected" ? `, ${s.state}` : ""}. {ru ? "Ваше право" : "You may"}: {roleName(s.role)}.</>}</p>
+        {owner && <>
+          <div class="row"><span>{ru ? "Кто откроет ссылку, сможет" : "Whoever opens the link may"}</span><select value={role.value} onChange={e => { role.value = e.currentTarget.value; made.value = null; }}>{ROLES().map(([k, l]) => <option value={k}>{l}</option>)}</select><input style={{ width: "92px" }} placeholder={ru ? "дней" : "days"} title={ru ? "Через сколько дней ссылка перестанет работать. Пусто: без срока" : "Days until the link ends. Empty: never"} value={days.value} onInput={e => (days.value = e.currentTarget.value.replace(/[^0-9.]/g, ""))} /><button class="btn pri" onClick={async () => { const r = await act({ action: "link", role: role.value, ...(+days.value ? { days: +days.value } : {}) }); if (r) { made.value = r; copy(r.url); } }}>{ru ? "Копировать ссылку" : "Copy link"}</button></div>
+          {made.value && <Code s={made.value.url} />}
+          <p>{ru ? "Ссылка открывается в любом браузере, там модель можно покрутить и измерить. Чтобы править, её вставляют в Tenon: «Поделиться», поле внизу." : "The link opens in any browser, where the model can be turned and measured. To edit, paste it into Tenon: Share, the field below."}</p>
+          {(ls.value?.links ?? []).map((l: any) => <div class="row"><Icon n="people" size={15} /><span class="grow">{roleName(l.role)}{l.name ? ` · ${l.name}` : ""}{l.hours_left != null ? ` · ${l.hours_left > 48 ? Math.round(l.hours_left / 24) + (ru ? " дн." : " days") : l.hours_left + (ru ? " ч" : " h")}` : ""}</span><button class="btn" onClick={() => copy(l.url)}>{t("Copy text")}</button><button class="btn danger" onClick={() => act({ action: "revoke", link: l.id })}>{ru ? "Отозвать" : "Withdraw"}</button></div>)}
+          {(ls.value?.members ?? []).map((m: any) => <div class="row"><Ava n={m.name} /><span class="grow">{m.name}</span><select value={m.role} onChange={e => act({ action: "member", user: m.name, role: e.currentTarget.value })}>{ROLES().map(([k, l]) => <option value={k}>{l}</option>)}<option value="none">{ru ? "убрать" : "remove"}</option></select></div>)}
+          {s.where !== "this computer" && st.value?.servers?.some((x: any) => x.url === s.where) && <form class="row" onSubmit={e => { e.preventDefault(); const f = e.target as HTMLFormElement; act({ action: "member", user: new FormData(f).get("u"), role: "edit" }).then(() => f.reset()); }}><input name="u" required placeholder={ru ? "имя аккаунта на сервере" : "account on the server"} /><button class="btn">{ru ? "Добавить человека" : "Add a person"}</button></form>}
+        </>}
+        <div class="row">{(s.people ?? []).map((n: any) => <span class="person" title={roleName(n.role)}><Ava n={n.name} />{n.name}</span>)}<span class="grow" /><button class="btn danger" onClick={() => act({ action: "leave" })}>{s.where === "this computer" ? t("Stop sharing") : ru ? "Отключиться" : "Disconnect"}</button></div>
       </> : <>
-        <div class="row"><button class="btn pri" onClick={() => act({ action: "host" })}>{t("Share this document")}</button><span style={{ color: "var(--dim)" }}>{ru ? "в локальной сети, пока приложение открыто" : "in the local network, while the app is open"}</span></div>
-        <div class="row"><input placeholder="wss://sync.example.com" value={srv.value} onInput={e => (srv.value = e.currentTarget.value)} /><button class="btn" disabled={!srv.value} onClick={() => { api.post("/api/settings", { sync_server: srv.value }); act({ action: "host", url: srv.value }); }}>{t("Through a server")}</button></div>
+        <div class="row"><button class="btn pri" disabled={wait.value} onClick={() => act({ action: "host" })}>{t("Share this document")}</button><span style={{ color: "var(--dim)" }}>{ru ? "в локальной сети, пока приложение открыто" : "in the local network, while the app is open"}</span></div>
+        {(st.value?.servers ?? []).map((v: any) => <div class="row"><button class="btn" disabled={wait.value} onClick={() => act({ action: "host", url: v.url })}>{ru ? "Выложить на сервер" : "Put on the server"}</button><span class="grow" style={{ color: "var(--dim)" }}>{v.url}, {v.name}</span><button class="btn" onClick={() => api.post("/api/sign_in", { server: v.url, out: true }).then(load)}>{ru ? "Выйти" : "Sign out"}</button></div>)}
+        {form.value ? <form class="row" style={{ flexWrap: "wrap" }} onSubmit={e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target as HTMLFormElement)); if (String(f.server).includes("#join=")) { const [a, c] = String(f.server).split("#join="); f.server = a; f.invite = c; } api.post("/api/sign_in", f).then(() => { form.value = false; load(); find(); }).catch(x => S.toast(x.message, "error")); }}><input name="server" required placeholder={ru ? "адрес сервера или приглашение" : "server address or invitation"} style={{ flex: "1 1 100%" }} /><input name="name" required placeholder={ru ? "имя" : "name"} autocomplete="username" /><input name="password" type="password" required placeholder={ru ? "пароль" : "password"} autocomplete="current-password" /><button class="btn pri">{ru ? "Войти" : "Sign in"}</button></form>
+          : <div class="row"><button class="btn" onClick={() => (form.value = true)}>{ru ? "Войти на сервер…" : "Sign in to a server…"}</button><span style={{ color: "var(--dim)" }}>{ru ? "для работы через интернет" : "for work over the internet"}</span></div>}
       </>)}
-      <div class="row" style={{ borderTop: "1px solid var(--line2)", paddingTop: "12px" }}><input placeholder="tenon://…" value={url.value} onInput={e => (url.value = e.currentTarget.value)} /><button class="btn" disabled={!url.value} onClick={() => act({ action: "join", url: url.value.trim() })}>{t("Join a document")}</button></div>
+      <div class="hd" style={{ padding: "8px 0 0", fontSize: "13px" }}>{t("Join a document")}</div>
+      <div class="row"><input placeholder="http://…/v/…#…" value={url.value} onInput={e => (url.value = e.currentTarget.value)} /><button class="btn" disabled={!url.value || wait.value} onClick={() => act({ action: "join", url: url.value.trim() })}>{ru ? "Открыть" : "Open"}</button></div>
+      {near.value.map(d => <div class="row"><Icon n="box" size={16} /><span class="grow"><b>{d.name}</b> <span style={{ color: "var(--dim)" }}>{d.by}, {ru ? "рядом, в этой сети" : "nearby, in this network"}</span></span><button class="btn" disabled={wait.value} onClick={() => join(d)}>{ru ? "Попроситься" : "Ask to join"}</button></div>)}
+      {docs.value.filter(d => d.doc && d.doc !== id).map(d => <div class="row"><Icon n="box" size={16} /><span class="grow"><b>{d.name}</b> <span style={{ color: "var(--dim)" }}>{d.url.split("/v/")[0]}, {roleName(d.role)}</span></span><button class="btn" disabled={wait.value} onClick={() => join(d)}>{ru ? "Открыть" : "Open"}</button></div>)}
+      {wait.value && <p>{ru ? "Подождите…" : "One moment…"}</p>}
     </Win>
   );
+}
+/** People who ask to be let in. Only the person at this computer answers. */
+export function Knocks() {
+  const ru = lang.value === "ru", say = (k: any, role: string | null) => { S.knocks.value = S.knocks.value.filter(x => x.knock !== k.knock); api.post("/api/knock", { knock: k.knock, role }).catch(e => S.toast(e.message, "error")); };
+  return <div class="knocks">{S.knocks.value.map(k => <div><Ava n={k.name} /><span><b>{k.name}</b> {ru ? "просит открыть" : "asks to open"} «{k.document}»</span><button class="btn pri" onClick={() => say(k, "edit")}>{ru ? "Пусть правит" : "Let edit"}</button><button class="btn" onClick={() => say(k, "view")}>{ru ? "Только смотреть" : "Only view"}</button><button class="btn" onClick={() => say(k, null)}>{ru ? "Нет" : "No"}</button></div>)}</div>;
 }
 function Agents() {
   const exe = S.app.value.exe ?? "tenon", ru = lang.value === "ru", l = useSignal<any>(null);

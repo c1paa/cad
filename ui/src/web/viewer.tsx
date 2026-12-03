@@ -92,7 +92,7 @@ async function load() {
     (await Promise.all(s.meshes.map(async h => [h, await v.load(h)] as const))).forEach(([h, g]) => g && v.got.set(h, g));
     scene.value = s;
     document.title = s.name;
-    if (first && (s.tree.children?.length ?? 0) <= 12) open.value = { "": true };
+    if (first && (s.tree.children?.length ?? 0) <= 40) open.value = { "": true };
     fail.value = "";
   } catch (e: any) { fail.value = e.message; }
   busy.value = false;
