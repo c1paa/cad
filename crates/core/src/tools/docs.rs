@@ -1,6 +1,6 @@
 //! Documents, files, history, parameters.
 use super::*;
-use crate::doc::{now_ms, pack, unpack, Store, META};
+use crate::doc::{now_ms, pack, unpack, META};
 use std::path::{Path, PathBuf};
 
 pub fn expand(p: &str) -> PathBuf {
@@ -276,56 +276,13 @@ fn version(c: &Cx, a: &Value) -> R<Reply> {
             if name.is_empty() {
                 return Err("a version needs a 'name'".into());
             }
-            let (id, ..) = c.e.edit(&d, &format!("version {name}"), c.by(), |s, _| {
-                // a snapshot without older snapshots, so that versions do not nest
-                let mut flat = s.clone();
-                flat.objs.retain(|o, _| s.kind(o) != "version");
-                let mut j = flat.to_json();
-                j.as_object_mut().unwrap().remove("blobs");
-                let h = s.add_blob(serde_json::to_vec(&j).map_err(|e| e.to_string())?);
-                let id = s.new_id("ver", &[]);
-                Ok((vec![set(&id, "kind", json!("version")), set(&id, "name", json!(name)), set(&id, "by", json!(c.by())), set(&id, "time", json!(now_ms())), set(&id, "p.blob", json!(h))], id))
-            })?;
+            let id = super::branch::save_version(c, &d, name, None)?;
             Ok(json!({"version": id, "name": name}).into())
         }
         "restore" => {
             let s = d.snap();
             let v = s.view.versions.iter().find(|v| v["id"] == name || v["name"] == name).ok_or_else(|| format!("no version '{name}'"))?.clone();
-            let (n, ..) = c.e.edit(&d, &format!("restore version {}", v["name"].as_str().unwrap_or("")), c.by(), |s, _| {
-                let h = s.str(v["id"].as_str().unwrap_or(""), "p.blob");
-                let b = s.blobs.get(&h).ok_or("the version data is missing")?;
-                let old = Store::from_json(&serde_json::from_slice(b).map_err(|e| e.to_string())?, "x")?;
-                let mut sets = vec![];
-                for (o, f) in &s.objs {
-                    if s.kind(o) == "version" {
-                        continue;
-                    }
-                    match old.objs.get(o).filter(|_| old.alive(o)) {
-                        None => {
-                            if s.alive(o) {
-                                sets.push(set(o, "_del", json!(true)));
-                            }
-                        }
-                        Some(g) => {
-                            for k in f.keys().filter(|k| !g.contains_key(*k)) {
-                                sets.push(set(o, k, Value::Null));
-                            }
-                        }
-                    }
-                }
-                for (o, f) in old.objs.iter().filter(|(o, _)| old.alive(o)) {
-                    for (k, (val, _)) in f {
-                        if s.objs.get(o).and_then(|x| x.get(k)).map(|x| &x.0) != Some(val) {
-                            sets.push(set(o, k, val.clone()));
-                        }
-                    }
-                    if !s.alive(o) && s.objs.contains_key(o) {
-                        sets.push(set(o, "_del", json!(false)));
-                    }
-                }
-                let n = sets.len();
-                Ok((sets, n))
-            })?;
+            let n = super::branch::restore(c, &d, &v)?;
             Ok(json!({"restored": v["name"], "changes": n}).into())
         }
         "list" => Ok(json!({"versions": d.snap().view.versions}).into()),

@@ -462,6 +462,7 @@ pub struct View {
     pub comments: Vec<Value>,
     pub versions: Vec<Value>,
     pub studies: Vec<Value>,
+    pub branches: Vec<Value>,
 }
 
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
@@ -530,7 +531,8 @@ impl Store {
                 }
                 "comment" => v.comments.push(json!({"id": o, "text": s("text"), "by": s("by"), "time": self.get(o, "time"), "on": self.get(o, "on"), "resolved": b("resolved")})),
                 "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
-                "version" => v.versions.push(json!({"id": o, "name": s("name"), "by": s("by"), "time": self.get(o, "time")})),
+                "version" => v.versions.push(json!({"id": o, "name": s("name"), "by": s("by"), "time": self.get(o, "time"), "parents": self.get(o, "parents"), "branch": self.get(o, "branch")})),
+                "branch" => v.branches.push(json!({"id": o, "name": s("name"), "doc": s("doc"), "file": self.get(o, "file"), "from": s("from"), "merged_at": self.get(o, "merged_at"), "by": s("by"), "time": self.get(o, "time")})),
                 _ => {}
             }
         }
