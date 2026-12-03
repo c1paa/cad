@@ -1,0 +1,256 @@
+import "./style.css";
+import { effect } from "@preact/signals";
+import { render } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import * as api from "./api";
+import * as C from "./commands";
+import { Icon } from "./icons";
+import { t } from "./i18n";
+import * as P from "./panels";
+import { SketchLayer } from "./sketcher";
+import * as S from "./store";
+import type { Sel, V3 } from "./store";
+import { camTick, THREE, vec, Viewport } from "./viewport";
+
+if (api.isNative) document.documentElement.classList.add("native");
+const mq = matchMedia("(prefers-color-scheme: dark)");
+const dark = () => (S.opts.value.theme === "system" ? mq.matches : S.opts.value.theme === "dark");
+
+function Canvas() {
+  const el = useRef<HTMLDivElement>(null), gl = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const v = new Viewport(gl.current!);
+    C.vp.value = v;
+    (window as any).__view = v;
+    const stops = [
+      effect(() => {
+        const d = S.doc.value, o = S.opts.value, s = S.section.value, dk = dark();
+        document.documentElement.classList.toggle("dark", dk);
+        v.setDark(dk); v.persp = o.persp; v.grid.visible = o.grid;
+        v.setClip(s ? { ...s.f, o: [0, 1, 2].map(i => s.f.o[i] + s.f.z[i] * s.off) as V3 } : null, s?.flip);
+        if (!d) { v.seen = false; v.placed = false; v.bodies.clear(); v.flats.clear(); v.datums.clear(); v.items = []; v.fl = []; v.box.makeEmpty(); v.invalidate(); return; }
+        v.update(d, { active: S.active.value, override: S.override.value, hidden: S.hiddenItems.value, opts: o, sketch: S.sketching.value?.id ?? null, wantRegions: C.wantRegions(), wantOrigin: C.wantOrigin() }).then(marks);
+      }),
+      effect(marks),
+      effect(() => { const h = S.hover.value; v.mark(v.hov, h ? [h] : [], "#57a0f0", 0.22, 3); }),
+    ];
+    function marks() {
+      const c = S.cmd.value;
+      let l: Sel[] = S.sel.value;
+      if (c?.kind === "feature") l = c.spec.params.filter(C.isPick).flatMap((p: any) => (p.type === "profile" && c.values.regions?.length ? regionSel(c) : C.toSel(c.values[p.name], p, c.comp, c.path)));
+      else if (c?.kind === "measure") l = c.picks;
+      else if (c?.kind === "joint") l = ["a", "b"].flatMap(k => { const x = c.values[k]; if (!x) return []; const base = c.path ?? S.active.value.path, path = x.on ? (base ? base + "/" : "") + x.on : base; const id = x.on?.split("/").pop(), comp = id ? Object.values(S.doc.value!.components).flatMap(q => q.instances).find(i => i.id === id)?.component ?? c.comp : c.comp; return C.toSel(x.ref, { type: "any" }, comp, path); });
+      v.mark(v.marks, l, "#1f6fd6", 0.34, 3.6);
+      for (const p of Object.values(S.people.value) as any[]) if (p.remote && p.sel?.length) { const g = new THREE.Group(); v.mark(g, p.sel, p.color ?? "#e8590c", 0.25, 3); v.marks.add(g); }
+    }
+    const regionSel = (c: any): Sel[] => { const r = S.doc.value?.components[c.comp]?.sketches[c.values.profile]?.regions ?? []; return c.values.regions.flatMap((q: any) => { const i = r.findIndex((x: any) => JSON.stringify(x.loops[0]) === JSON.stringify(q.bounded_by) && Math.hypot(x.point[0] - (q.at?.[0] ?? x.point[0]), x.point[1] - (q.at?.[1] ?? x.point[1])) < 1 + Math.sqrt(x.area)); return i < 0 ? [] : [{ kind: "region", ref: c.values.profile, comp: c.comp, path: c.path, idx: i } as Sel]; }); };
+    const redraw = () => { S.opts.value = { ...S.opts.value }; };
+    mq.addEventListener("change", redraw);
+
+    // --- pointer
+    const dom = el.current!;
+    let drag: any = null, last = 0;
+    const pos = (e: MouseEvent): [number, number] => { const r = dom.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const down = (e: PointerEvent) => {
+      if ((e.target as Element).closest(".pane, .cube, .dimin, .handle")) return;
+      (document.activeElement as HTMLElement)?.blur?.();
+      const [x, y] = pos(e);
+      drag = { x: e.clientX, y: e.clientY, sx: x, sy: y, b: e.button, moved: false, mode: e.button === 1 ? (e.shiftKey ? "orbit" : "pan") : e.button === 2 ? (e.shiftKey ? "pan" : "orbit") : e.shiftKey && !S.cmd.value ? "box" : "orbit" };
+      dom.setPointerCapture(e.pointerId);
+    };
+    const move = (e: PointerEvent) => {
+      const [x, y] = pos(e);
+      if (drag) {
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        if (!drag.moved) { drag.moved = true; S.hover.value = null; }
+        if (S.sketching.value && drag.b === 0) return;
+        if (drag.mode === "orbit") v.orbit(dx, dy); else if (drag.mode === "pan") v.pan(dx, dy);
+        drag.x = e.clientX; drag.y = e.clientY;
+        return;
+      }
+      if (S.sketching.value || !S.doc.value) return;
+      const now = performance.now();
+      if (now - last < 24) return;
+      last = now;
+      if ((e.target as Element).closest(".pane, .cube, .handle")) { S.hover.value = null; return; }
+      const h = v.pick(x, y, C.allowed()), o = S.hover.value;
+      if (!(h && o && S.same(h, o)) && h !== o) S.hover.value = h;
+    };
+    const up = (e: PointerEvent) => {
+      const d = drag; drag = null;
+      if (!d || d.moved || S.sketching.value) return;
+      const [x, y] = pos(e), s = S.doc.value ? v.pick(x, y, C.allowed()) : null;
+      if (d.b === 2) { context(e, s); return; }
+      if (d.b !== 0) return;
+      if (C.commandPick(s, x, y)) return;
+      if (!s) { if (!e.shiftKey) S.sel.value = []; return; }
+      const a = S.active.value;
+      // outside of the active component a click selects the part, a second one goes into it
+      const q: Sel = s.path !== a.path && s.path ? partOf(s) : s;
+      const on = S.sel.value.some(z => S.same(z, q));
+      S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(z => !S.same(z, q)) : [...S.sel.value, q]) : on && S.sel.value.length === 1 ? [] : [q];
+    };
+    const partOf = (s: Sel): Sel => { const i = C.direct(s.path), base = S.active.value.path, path = (base && s.path.startsWith(base) ? base + "/" : "") + i, inst = Object.values(S.doc.value!.components).flatMap(c => c.instances).find(z => z.id === i); return { kind: "instance", ref: i, comp: inst?.component ?? s.comp, path }; };
+    const dbl = (e: MouseEvent) => {
+      if ((e.target as Element).closest(".pane, .cube, .sk, .handle") || S.cmd.value || S.sketching.value) return;
+      const [x, y] = pos(e), s = v.pick(x, y, k => k !== "region");
+      if (!s) { v.fit(); return; }
+      if (s.path !== S.active.value.path) C.activate(s.comp, s.path);
+      else if (s.kind === "sketch_ent") C.editSketch(s.ref.split(".")[0]);
+      else if (s.kind === "face") { const id = s.ref.split(/[.(]/)[0], f = S.comp.value?.features.find(f => f.id === id); if (f && f.type !== "import") C.startFeature(f.type, f); }
+    };
+    const context = (e: MouseEvent, s: Sel | null) => {
+      const items: any[] = [];
+      if (S.cmd.value) items.push({ label: t("OK"), icon: "finish", run: C.accept }, { label: t("Cancel"), icon: "close", run: C.endCommand });
+      else {
+        if (s && !S.sel.value.some(z => S.same(z, s)) && s.path === S.active.value.path) S.sel.value = [s];
+        const go = (f: string) => ({ label: t(S.app.value.feature_types.find((q: any) => q.type === f).label), icon: f, run: () => C.startFeature(f) });
+        const q = S.sel.value[0];
+        if (q?.kind === "face") items.push({ label: t("Sketch"), icon: "sketch", run: C.startSketch }, go("extrude"), go("offset_face"), go("hole"), go("shell"), go("delete_face"), { hr: true });
+        if (q?.kind === "edge") items.push(go("fillet"), go("chamfer"), { hr: true });
+        if (q?.kind === "sketch" || q?.kind === "sketch_ent") items.push({ label: t("Edit Sketch"), icon: "sketch", run: () => C.editSketch(q.ref.split(".")[0]) }, { label: t("Extrude"), icon: "extrude", run: () => { S.sel.value = [{ ...q, kind: "sketch", ref: q.ref.split(".")[0] }]; C.startFeature("extrude"); } }, { hr: true });
+        if (q?.kind === "instance") { items.push({ label: t("Activate"), icon: "sketch", run: () => C.activate(q.comp, q.path) }, { label: t("Move"), icon: "move", run: C.startMove }, { label: t("Joint"), icon: "joint", run: () => C.startJoint() }, { label: t("Hide"), icon: "eyeoff", run: () => S.run("instance_edit", { instance: q.ref, hidden: true }) }, { label: t("Delete"), icon: "close", run: S.removeSelected }, { hr: true }); }
+        items.push({ label: t("Measure"), icon: "measure", run: C.startMeasure }, { label: t("Fit"), icon: "fit", run: () => v.fit() }, { label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) });
+      }
+      S.menu.value = { x: e.clientX, y: e.clientY, items };
+    };
+    const wheel = (e: WheelEvent) => {
+      if ((e.target as Element).closest(".pane")) return;
+      e.preventDefault();
+      const [x, y] = pos(e);
+      // two fingers on a trackpad move, pinch and mouse wheels zoom
+      const pad = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+      if (e.ctrlKey) v.zoom(Math.exp(e.deltaY * 0.011), x, y);
+      else if (pad) { if (e.shiftKey || e.altKey) v.orbit(-e.deltaX, -e.deltaY); else v.pan(-e.deltaX, -e.deltaY); }
+      else v.zoom(Math.exp(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY) * 0.0022, 0.3)), x, y);
+    };
+    let g0 = 1;
+    const gs = (e: any) => { e.preventDefault(); g0 = 1; }, gc = (e: any) => { e.preventDefault(); const [x, y] = pos(e); v.zoom(g0 / e.scale, x, y); g0 = e.scale; };
+    const stop = (e: Event) => e.preventDefault();
+    dom.addEventListener("pointerdown", down); dom.addEventListener("pointermove", move); dom.addEventListener("pointerup", up); dom.addEventListener("dblclick", dbl); dom.addEventListener("wheel", wheel, { passive: false }); dom.addEventListener("contextmenu", stop);
+    dom.addEventListener("gesturestart", gs as any); dom.addEventListener("gesturechange", gc as any);
+    return () => { stops.forEach(f => f()); };
+  }, []);
+  const h = C.hint.value;
+  return (
+    <div class="view" ref={el}>
+      <div class="gl" ref={gl} />
+      {S.doc.value ? <>
+        {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
+        <Handle /><MoveTool />
+        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.SectionPanel /><P.Timeline />
+        {h && <div class="pane hint">{h}</div>}
+      </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
+      <P.Toasts />
+    </div>
+  );
+}
+
+/** Arrow that pulls the main distance of the running feature. */
+function Handle() {
+  camTick.value;
+  const h = C.handle(), v = C.vp.value, st = useRef<any>(null);
+  if (!h || !v) return null;
+  const xf = v.xfOf(S.active.value.path), o = vec(h.o).applyMatrix4(xf), d = vec(h.d).transformDirection(xf);
+  const len = h.value * h.sign, tip = o.clone().addScaledVector(d, len), a = v.project(o), b = v.project(tip), q = v.project(tip.clone().addScaledVector(d, v.scale * 34 * Math.sign(len || 1)));
+  const ang = (Math.atan2(q[1] - b[1], q[0] - b[0]) * 180) / Math.PI, flat = Math.hypot(q[0] - b[0], q[1] - b[1]) < 5;
+  if (flat) return null;
+  const move = (e: PointerEvent) => {
+    if (!st.current) return;
+    e.stopPropagation();
+    const r = v.el.getBoundingClientRect(), s = v.onAxis(o.toArray() as V3, d.toArray() as V3, e.clientX - r.left, e.clientY - r.top);
+    const step = e.altKey ? 0.1 : v.half > 400 ? 5 : v.half > 40 ? 1 : 0.5, k = Math.round(((s - st.current.off) * h.sign) / step) * step;
+    if (Math.abs(k) > 1e-6) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
+  };
+  return (
+    <svg class="ov">
+      <path d={`M${a}L${b}`} stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3" />
+      <g class="handle" transform={`translate(${b[0]} ${b[1]}) rotate(${ang})`} style={{ pointerEvents: "auto", cursor: "grab" }}
+        onPointerDown={e => { e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId); const r = v.el.getBoundingClientRect(); st.current = { off: v.onAxis(o.toArray() as V3, d.toArray() as V3, e.clientX - r.left, e.clientY - r.top) - len }; }}
+        onPointerMove={move} onPointerUp={e => { e.stopPropagation(); st.current = null; }}>
+        <rect x="-6" y="-14" width="52" height="28" fill="transparent" /><path d="M4 0H24" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" /><path d="M22 -9L40 0L22 9z" fill="var(--accent)" />
+      </g>
+    </svg>
+  );
+}
+
+/** Three arrows and three rings that move an instance of the assembly. */
+function MoveTool() {
+  camTick.value;
+  const c = S.cmd.value, v = C.vp.value, st = useRef<any>(null);
+  if (c?.kind !== "move" || !v) return null;
+  const par = S.comp.value, i = par?.instances.find(x => x.id === c.inst);
+  if (!i) return null;
+  const xf = v.xfOf(S.active.value.path), at = (st.current?.at ?? i.at) as V3, o = vec(at).applyMatrix4(xf), L = v.scale * 78;
+  const ax: [V3, string][] = [[[1, 0, 0], "#d9443f"], [[0, 1, 0], "#3e9b57"], [[0, 0, 1], "#2f6fd6"]], O = v.project(o);
+  const start = (e: PointerEvent, k: number, rot: boolean) => {
+    e.stopPropagation(); (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    const r = v.el.getBoundingClientRect(), d = vec(ax[k][0]).transformDirection(xf), x = e.clientX - r.left, y = e.clientY - r.top;
+    st.current = { k, rot, at0: [...i.at], rot0: [...i.rot], at: [...i.at], s0: v.onAxis(o.toArray() as V3, d.toArray() as V3, x, y), a0: Math.atan2(y - O[1], x - O[0]), o: o.toArray(), O, d: d.toArray(), face: d.dot(new THREE.Vector3(0, 0, 1).applyQuaternion(v.q)) };
+  };
+  const move = (e: PointerEvent) => {
+    const s = st.current;
+    if (!s) return;
+    e.stopPropagation();
+    const r = v.el.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, label = `${t("Move")}: ${i.name}`;
+    let a: any;
+    if (!s.rot) { const step = e.altKey ? 0.1 : 1, n = Math.round((v.onAxis(s.o, s.d, x, y) - s.s0) / step) * step; s.at = s.at0.map((q: number, j: number) => q + ax[s.k][0][j] * n); a = { at: s.at, rot: s.rot0 }; }
+    else {
+      const step = e.altKey ? 1 : 15, g = Math.round(((-(Math.atan2(y - s.O[1], x - s.O[0]) - s.a0) * (s.face < 0 ? -1 : 1) * 180) / Math.PI) / step) * step;
+      const E = (q: number[]) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...(q.map(z => (z * Math.PI) / 180) as [number, number, number]), "ZYX"));
+      const q = new THREE.Quaternion().setFromAxisAngle(vec(ax[s.k][0]), (g * Math.PI) / 180).multiply(E(s.rot0)), u = new THREE.Euler().setFromQuaternion(q, "ZYX");
+      a = { at: s.at0, rot: [u.x, u.y, u.z].map(z => +((z * 180) / Math.PI).toFixed(4)) };
+    }
+    s.next = { instance: i.id, label, ...a };
+    if (s.on) return;
+    s.on = true;
+    (async () => { while (s.next) { const n = s.next; s.next = null; await S.run("instance_edit", n, true); } s.on = false; })();
+  };
+  const end = (e: PointerEvent) => { e.stopPropagation(); st.current = null; camTick.value++; };
+  return (
+    <svg class="ov">
+      {ax.map(([d, col], k) => { const p = v.project(o.clone().addScaledVector(vec(d).transformDirection(xf), L)); if (Math.hypot(p[0] - O[0], p[1] - O[1]) < 12) return null; return <g class="handle" style={{ pointerEvents: "auto", cursor: "grab" }} onPointerDown={e => start(e, k, false)} onPointerMove={move} onPointerUp={end}><path d={`M${O}L${p}`} stroke="transparent" stroke-width="16" /><path d={`M${O}L${p}`} stroke={col} stroke-width="4" stroke-linecap="round" /><circle cx={p[0]} cy={p[1]} r="7" fill={col} /></g>; })}
+      {ax.map(([d, col], k) => { const u = vec(ax[(k + 1) % 3][0]).transformDirection(xf), w = vec(ax[(k + 2) % 3][0]).transformDirection(xf); const pts = Array.from({ length: 13 }, (_, n) => v.project(o.clone().addScaledVector(u, L * 0.62 * Math.cos((n / 24) * Math.PI)).addScaledVector(w, L * 0.62 * Math.sin((n / 24) * Math.PI)))); void d; return <g class="handle" style={{ pointerEvents: "auto", cursor: "grab" }} onPointerDown={e => start(e, k, true)} onPointerMove={move} onPointerUp={end}><path d={"M" + pts.join("L")} stroke="transparent" stroke-width="14" fill="none" /><path d={"M" + pts.join("L")} stroke={col} stroke-opacity=".65" stroke-width="3" fill="none" /></g>; })}
+    </svg>
+  );
+}
+
+function App() {
+  useEffect(() => {
+    S.start();
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).matches?.("input, textarea, select")) return;
+      const m = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+      const run = (f: () => void) => { e.preventDefault(); f(); };
+      if (m && k === "z") return run(() => S.undo(e.shiftKey));
+      if (m && k === "s") return run(() => (S.doc.value?.file && !e.shiftKey ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()));
+      if (m && k === "o") return run(S.openDoc);
+      if (m && k === "n") return run(S.newDoc);
+      if (m && k === "k") return run(() => (S.panel.value = "palette"));
+      if (m || !S.doc.value) return;
+      if (k === "escape") { if (S.menu.value) S.menu.value = null; else if (S.cmd.value) C.endCommand(); else if (S.sel.value.length) S.sel.value = []; else if (S.active.value.path) C.activate("root", ""); return; }
+      if (k === "enter" && S.cmd.value) return run(C.accept);
+      if ((k === "delete" || k === "backspace") && !S.cmd.value && !S.sketching.value) return run(S.removeSelected);
+      if (k === "f6") return run(() => C.vp.value!.fit());
+      if (k === "s" && !S.cmd.value) return run(() => (S.panel.value = "palette"));
+      const tb = P.toolbar(), l = (S.sketching.value ? ["Sketch"] : ["Solid", "Assemble", "Inspect"]).flatMap(q => tb[q].flatMap(g => g[1])).find(a => a.key === k);
+      if (l && !S.cmd.value) run(l.run);
+    };
+    addEventListener("keydown", key);
+    // the native menu and the Finder talk to the window through these
+    (window as any).__menu = (id: string) => ({ new: S.newDoc, open: S.openDoc, save: () => (S.doc.value?.file ? S.run("doc_save") : S.saveAs()), save_as: S.saveAs, import: S.importInto, export: () => (S.dialog.value = { kind: "export" }), undo: () => S.undo(), redo: () => S.undo(true), settings: () => (S.dialog.value = { kind: "settings" }), agents: () => (S.dialog.value = { kind: "agents" }), share: () => (S.dialog.value = { kind: "share" }), fit: () => C.vp.value?.fit(), palette: () => (S.panel.value = "palette") }[id] as any)?.();
+    (window as any).__open = (p: string) => S.openPath(p);
+    return () => removeEventListener("keydown", key);
+  }, []);
+  return (
+    <div class="main">
+      <P.TopBar /><P.Toolbar /><Canvas />
+      <P.Dialogs /><P.Menu /><P.Palette />
+      <datalist id="params">{(S.doc.value?.params ?? []).map(p => <option value={p.name} />)}</datalist>
+    </div>
+  );
+}
+void Icon;
+(window as any).__tenon = { S, C };
+render(<App />, document.getElementById("app")!);

@@ -1,0 +1,583 @@
+// Everything around the view: title bar, toolbar, browser, timeline, dialogs.
+import { useSignal } from "@preact/signals";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import * as api from "./api";
+import * as C from "./commands";
+import { Icon } from "./icons";
+import { lang, setLang, t } from "./i18n";
+import { constrain, setTool, toggleConstruction } from "./sketcher";
+import * as S from "./store";
+import type { Comp, Feature, Sel } from "./store";
+import { camTick, THREE, Viewport } from "./viewport";
+
+const num = (v: number, d = 3) => String(+v.toFixed(d));
+const hue = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; };
+const initials = (n: string) => n.split(/[\s_-]+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+export const Ava = ({ n, color }: { n: string; color?: string }) => <div class="ava" title={n} style={{ background: color ?? hue(n) }}>{initials(n)}</div>;
+
+// ---------------------------------------------------------------- actions, one list for toolbar, palette and keys
+export interface Act { id: string; label: string; icon: string; key?: string; group?: string; run: () => void; when?: () => boolean }
+const F = (type: string, key?: string): Act => { const s = S.app.value?.feature_types.find((f: any) => f.type === type); return { id: type, label: s?.label ?? type, icon: type, key, run: () => C.startFeature(type), when: () => !!S.doc.value }; };
+const A = (id: string, label: string, icon: string, run: () => void, key?: string): Act => ({ id, label, icon, key, run, when: () => !!S.doc.value });
+const K = (id: string, label: string, key?: string): Act => ({ id, label, icon: id, key, run: () => setTool(id) });
+const Z = (id: string): Act => ({ id, label: id === "hv" ? "Horizontal / Vertical" : id, icon: id, run: () => { constrain(id); } });
+
+export function toolbar(): Record<string, [string, Act[], number][]> {
+  return {
+    Solid: [
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
+      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
+      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
+      ["Construct", [F("plane"), F("axis"), F("point")], 2],
+      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 4],
+    ],
+    Assemble: [
+      ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
+      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m")], 2],
+      ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
+    ],
+    Inspect: [
+      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("check", "Check", "check", () => check())], 4],
+      ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
+    ],
+    Sketch: [
+      ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("trim", "Trim", "t"), K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
+      ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
+    ],
+  };
+}
+
+async function newComponent() {
+  const r = await S.run("component_add", { name: t("Part"), parent: S.active.value.comp });
+  if (r) { await S.refresh(); C.activate(r.component, S.active.value.path ? S.active.value.path + "/" + r.instance : r.instance); }
+}
+async function check() { const r = await S.run("check", {}); if (r) S.dialog.value = { kind: "check", r }; }
+async function recognize() {
+  const r = await S.run("recognize_features", { component: S.active.value.comp });
+  if (r) S.dialog.value = { kind: "text", title: t("Recognize Features"), lines: [r.summary, ...(r.notes ?? [])].filter(Boolean) };
+}
+export function toggleSection() {
+  if (S.section.value) { S.section.value = null; return; }
+  const s = S.sel.value.map(C.frameOf).find(Boolean);
+  const b = C.vp.value!.box, c = b.isEmpty() ? new THREE.Vector3() : b.getCenter(new THREE.Vector3());
+  S.section.value = { f: s ?? { o: [c.x, c.y, c.z], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] }, off: 0, flip: false };
+}
+
+const tip = (a: Act) => t(a.label) + (a.key ? `  (${a.key.toUpperCase()})` : "");
+export function Toolbar() {
+  const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : S.tab.value === "Sketch" ? "Solid" : S.tab.value;
+  const c = S.cmd.value, v = sk && (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[sk.id];
+  return (
+    <div class="bar">
+      {!sk && <div class="ws">{["Solid", "Assemble", "Inspect"].map(k => <button class={cur === k ? "on" : ""} onClick={() => (S.tab.value = k)}>{t(k)}</button>)}</div>}
+      {(tb[cur] ?? []).map(([name, acts, n]) => (
+        <div class="grp">
+          <div class="row">
+            {acts.slice(0, n).map(a => <button class={"tb" + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value)) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
+          </div>
+          <button class="cap" onClick={e => { const r = (e.currentTarget as Element).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}{acts.length > n ? " ▾" : ""}</button>
+        </div>
+      ))}
+      {sk && (
+        <button class="finish" onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}{v && v.dof > 0 ? ` · ${v.dof}` : ""}</button>
+      )}
+    </div>
+  );
+}
+
+export function TopBar() {
+  const d = S.doc.value, ppl = Object.values(S.people.value) as any[], now = Date.now();
+  const ai = Object.entries(S.agents.value).filter(([, x]) => now - x < 120000).map(x => x[0]);
+  return (
+    <div class="top" onMouseDown={e => { if ((e.target as Element).classList.contains("drag")) api.native("drag"); }} onDblClick={e => { if ((e.target as Element).classList.contains("drag")) api.native("zoom"); }}>
+      <button class="ib" title={t("New")} aria-label={t("New")} onClick={S.newDoc}><Icon n="plus" size={17} /></button>
+      <button class="ib" title={t("Open")} aria-label={t("Open")} onClick={S.openDoc}><Icon n="folder" size={17} /></button>
+      <button class="ib" title={t("Undo")} aria-label={t("Undo")} disabled={!d?.can_undo} onClick={() => S.undo()}><Icon n="undo" size={17} /></button>
+      <button class="ib" title={t("Redo")} aria-label={t("Redo")} disabled={!d?.can_redo} onClick={() => S.undo(true)}><Icon n="redo" size={17} /></button>
+      <div class="tabs">
+        {S.docs.value.map(x => (
+          <div class={"tabx" + (x.id === S.docId.value ? " on" : "")} onMouseDown={() => x.id !== S.docId.value && S.show(x.id)} title={x.file ?? ""}>
+            <Icon n="bodies" size={14} /><span>{x.id === S.docId.value && d ? d.name : x.name}</span>{!x.file && <span style={{ color: "var(--accent)" }}>•</span>}
+            <button aria-label={t("Close")} onMouseDown={async e => { e.stopPropagation(); await S.run("doc_close", { doc: x.id }); S.docId.value = null; S.loadState(); }}><Icon n="close" size={11} /></button>
+          </div>
+        ))}
+      </div>
+      <div class="drag" />
+      {!S.online.value && <span class="chip" style={{ color: "var(--err)" }}>{t("offline")}</span>}
+      {(S.busy.value > 0 || (d?.busy.length ?? 0) > 0) && <span class="spin" title={t("computing")} />}
+      {ppl.map(p => <Ava n={p.name} color={p.color} />)}
+      <button class={"chip" + (ai.length ? " live" : "")} onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={16} />{ai.length ? ai.join(", ") : t("Agents")}</button>
+      <button class="chip" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={16} />{t("Share")}</button>
+      <button class="ib" title={t("History")} aria-label={t("History")} onClick={() => (S.dialog.value = { kind: "history" })}><Icon n="history" size={17} /></button>
+      <button class="ib" title={t("Settings")} aria-label={t("Settings")} onClick={() => (S.dialog.value = { kind: "settings" })}><Icon n="gear" size={17} /></button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- browser
+const open = new Map<string, boolean>();
+function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, menu, badge, rename, color }: any) {
+  const tick = useSignal(0), ed = useSignal(false), isOpen = open.get(k) ?? (d < 2);
+  tick.value;
+  return (
+    <>
+      <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} style={{ paddingLeft: 4 + d * 13 + "px" }} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
+        <span class={"tw" + (isOpen ? " open" : "")} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}>{sub ? <Icon n="chev" size={11} /> : null}</span>
+        <span class="ic"><Icon n={icon} size={16} /></span>
+        {color && <span class="sw" style={{ background: color }} />}
+        {ed.value ? <input autofocus defaultValue={name} ref={x => { x?.focus(); }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLElement).blur(); if (e.key === "Escape") ed.value = false; }} onBlur={e => { const v = e.currentTarget.value.trim(); if (ed.value && v && v !== name) rename(v); ed.value = false; }} /> : <span class="nm" title={name}>{name}</span>}
+        {badge}
+        {onEye && <button class={"ey" + (eye ? "" : " off")} aria-label={eye ? t("Hide") : t("Show")} onClick={e => { e.stopPropagation(); onEye(); }}><Icon n={eye ? "eye" : "eyeoff"} size={14} /></button>}
+      </div>
+      {sub && isOpen && sub()}
+    </>
+  );
+}
+const isSel = (k: Sel["kind"], ref: string, path: string) => S.sel.value.some(s => s.kind === k && s.ref === ref && s.path === path);
+const pickRow = (s: Sel) => (e: MouseEvent) => { const on = S.sel.value.some(x => S.same(x, s)); if (C.commandPick(s, 0, 0)) return; S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(x => !S.same(x, s)) : [...S.sel.value, s]) : [s]; };
+
+function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst?: S.Instance }) {
+  const a = S.active.value, act = a.path === path && a.comp === c.id, h = S.hiddenItems.value, doc = S.doc.value!;
+  const kids = () => (
+    <>
+      {c.bodies.length > 0 && <Row d={d + 1} k={path + c.id + "b"} icon="folder" name={t("Bodies")} sub={() => c.bodies.map(b => (
+        <Row d={d + 2} k={b.id} icon="bodies" name={b.name} color={b.color} on={isSel("body", b.id, path)} eye={!b.hidden && !h[`b:${path}:${b.id}`]} onEye={() => S.run("component_edit", { component: c.id, bodies: { [b.id]: { hidden: !b.hidden } } })}
+          onClick={pickRow({ kind: "body", ref: b.id, comp: c.id, path, body: b.id })} rename={(v: string) => S.run("component_edit", { component: c.id, bodies: { [b.id]: { name: v } } })}
+          menu={() => [{ label: t("Colour"), icon: "shade", run: () => color(b.color, v => S.run("component_edit", { component: c.id, bodies: { [b.id]: { color: v } } })) }, { label: t("Remove Body"), icon: "delete_body", run: () => S.run("feature_add", { component: c.id, type: "delete_body", params: { bodies: [b.id] } }) }]} />
+      ))} />}
+      {Object.keys(c.sketches).length > 0 && <Row d={d + 1} k={path + c.id + "s"} icon="folder" name={t("Sketches")} sub={() => c.features.filter(f => f.type === "sketch").map(f => <Row d={d + 2} k={f.id} icon="sketch" name={f.name} on={isSel("sketch", f.id, path)} eye={!(h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id))} onEye={() => { const cur = h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id); S.hiddenItems.value = { ...h, ["s:" + f.id]: !cur }; }} onClick={pickRow({ kind: "sketch", ref: f.id, comp: c.id, path })} onDbl={() => { if (act) C.editSketch(f.id); }} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
+      {Object.keys(c.datums).length > 0 && <Row d={d + 1} k={path + c.id + "d"} icon="folder" name={t("Planes")} sub={() => c.features.filter(f => c.datums[f.id]).map(f => <Row d={d + 2} k={f.id} icon={f.type} name={f.name} on={isSel("plane", f.id, path)} eye={!h["s:" + f.id]} onEye={() => S.toggleHidden("s:" + f.id)} onClick={pickRow({ kind: "plane", ref: f.id, comp: c.id, path, info: c.datums[f.id] })} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
+      {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon="joint" name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => C.startJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => C.startJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
+      {c.instances.map(i => doc.components[i.component] && <CompRows c={doc.components[i.component]} path={path ? path + "/" + i.id : i.id} d={d + 1} inst={i} />)}
+    </>
+  );
+  const me: Sel = inst ? { kind: "instance", ref: inst.id, comp: c.id, path } : { kind: "component", ref: c.id, comp: c.id, path };
+  const bad = c.status.some(s => s.state === "error");
+  return (
+    <Row d={d} k={path + c.id} icon={c.instances.length ? "component" : "box"} name={inst ? inst.name : S.doc.value!.name} act={act} color={c.bodies.length && inst ? c.bodies[0].color : undefined} on={isSel(me.kind, me.ref, path)} dim={a.path !== "" && !(path.startsWith(a.path) || a.path.startsWith(path))}
+      eye={!inst?.hidden && !h["c:" + path]} onEye={inst ? () => S.run("instance_edit", { instance: inst.id, hidden: !inst.hidden }) : () => S.toggleHidden("c:" + path)}
+      badge={<>{inst?.fixed && <span title={t("Ground")} style={{ color: "var(--faint)" }}><Icon n="anchor" size={13} /></span>}{bad && <span style={{ color: "var(--err)" }}><Icon n="warn" size={14} /></span>}{c.claim && <span class="badge" title={c.claim.note}>{c.claim.by}</span>}</>}
+      onClick={pickRow(me)} onDbl={() => C.activate(c.id, path)} rename={inst ? (v: string) => { S.run("instance_edit", { instance: inst.id, name: v }); S.run("component_edit", { component: c.id, name: v }, true); } : (v: string) => S.run("doc_save", { name: v })}
+      menu={() => [
+        { label: t("Activate"), icon: "sketch", run: () => C.activate(c.id, path) },
+        ...(inst ? [
+          { label: t(inst.fixed ? "Unground" : "Ground"), icon: "anchor", run: () => S.run("instance_edit", { instance: inst.id, fixed: !inst.fixed }) },
+          { label: t("Copy"), icon: "instance", run: () => S.run("instance_add", { component: c.id, parent: parentOf(inst.id), at: [inst.at[0] + 10, inst.at[1] + 10, inst.at[2]] }) },
+          { label: t("Isolate"), icon: "eye", run: () => isolate(path) },
+        ] : [{ label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) }]),
+        { label: t("Colour"), icon: "shade", run: () => color(c.color || c.bodies[0]?.color, v => S.run("component_edit", { component: c.id, color: v })) },
+        { label: t("Material") + "…", icon: "properties", run: async () => { const v = prompt(t("Material") + " (steel, aluminium, PLA, PETG, oak…)", c.material); if (v != null) S.run("component_edit", { component: c.id, material: v }); } },
+        { label: t("Export") + "…", icon: "export", run: () => { C.activate(c.id, path); S.dialog.value = { kind: "export" }; } },
+        ...(inst ? [{ label: t("Delete"), icon: "close", run: () => S.run("instance_edit", { instance: inst.id, delete: true }) }] : []),
+      ]} sub={kids} />
+  );
+}
+const parentOf = (i: string) => Object.values(S.doc.value!.components).find(c => c.instances.some(x => x.id === i))?.id;
+function isolate(path: string) {
+  const h: any = {}, top = path.split("/")[0];
+  for (const i of S.doc.value!.components.root.instances) if (i.id !== top) h["c:" + i.id] = true;
+  S.hiddenItems.value = { ...h };
+}
+function color(cur: string, set: (v: string) => void) {
+  const i = document.createElement("input");
+  i.type = "color"; i.value = cur || "#8899aa"; i.style.cssText = "position:fixed;left:300px;top:200px;opacity:0";
+  document.body.appendChild(i); i.onchange = () => { set(i.value); i.remove(); }; i.click();
+}
+
+export function Browser() {
+  const d = S.doc.value;
+  if (!d) return null;
+  return (
+    <div class="pane browser">
+      <div class="tree">
+        <CompRows c={d.components.root} path="" d={0} />
+        <Row d={0} k="origin" icon="point" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} />
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- timeline
+export const featureMenu = (f: Feature) => [
+  f.type === "sketch" ? { label: t("Edit Sketch"), icon: "sketch", run: () => C.editSketch(f.id) } : { label: t("Edit"), icon: f.type, run: () => C.startFeature(f.type, f) },
+  ...(f.type === "sketch" ? [{ label: t("Extrude"), icon: "extrude", run: () => { S.sel.value = [{ kind: "sketch", ref: f.id, comp: f.component, path: S.active.value.path }]; C.startFeature("extrude"); } }] : []),
+  { label: t("Rename"), icon: "text", run: () => { const v = prompt(t("Name"), f.name); if (v) S.run("feature_edit", { feature: f.id, name: v }); } },
+  { label: t(f.suppressed ? "Unsuppress" : "Suppress"), icon: "eyeoff", run: () => S.run("feature_edit", { feature: f.id, suppressed: !f.suppressed, force: true }) },
+  { label: t("Delete"), icon: "close", run: () => S.run("feature_delete", { features: [f.id] }) },
+];
+export function Timeline() {
+  const c = S.comp.value, drag = useSignal<{ id: string; over: string | null } | null>(null), list = useRef<HTMLDivElement>(null);
+  const n = c?.features.length ?? 0;
+  useEffect(() => { list.current?.scrollTo({ left: 1e6 }); }, [n, c?.id]);
+  if (!c) return null;
+  const ed = S.cmd.value?.editing ?? S.sketching.value?.id, at = ed ? c.features.findIndex(f => f.id === ed) : -1;
+  return (
+    <div class="pane time">
+      {S.active.value.path && <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => C.activate("root", "")}><Icon n="home" size={17} /></button>}
+      <div class="list" ref={list} onWheel={e => { list.current!.scrollLeft += e.deltaY + e.deltaX; }}>
+        {c.features.map((f, i) => {
+          const s = c.status.find(x => x.id === f.id), on = S.sel.value.some(x => (x.kind === "feature" || x.kind === "sketch") && x.ref === f.id);
+          return (
+            <div class={"fi" + (on ? " on" : "") + (f.suppressed ? " sup" : "") + (s?.state === "error" ? " err" : s?.state === "warning" ? " warn" : "") + (drag.value?.over === f.id ? " drop" : "") + (at >= 0 && i > at ? " late" : "")} draggable
+              title={`${f.name}${f.by ? " · " + f.by : ""}${s?.messages?.length ? "\n" + s.messages.join("\n") : ""}\n${s ? num(s.ms, 0) + " ms" : ""}`}
+              onClick={e => { if (S.cmd.value?.field === "features") { C.commandPick({ kind: "feature", ref: f.id, comp: c.id, path: S.active.value.path }, 0, 0); return; } const q: Sel = { kind: f.type === "sketch" ? "sketch" : "feature", ref: f.id, comp: c.id, path: S.active.value.path }; S.sel.value = e.shiftKey ? [...S.sel.value, q] : [q]; }}
+              onDblClick={() => (f.type === "sketch" ? C.editSketch(f.id) : C.startFeature(f.type, f))}
+              onContextMenu={e => { e.preventDefault(); S.menu.value = { x: e.clientX, y: e.clientY - 150, items: featureMenu(f) }; }}
+              onDragStart={() => (drag.value = { id: f.id, over: null })} onDragOver={e => { e.preventDefault(); if (drag.value) drag.value = { ...drag.value, over: f.id }; }}
+              onDrop={() => { const q = drag.value; drag.value = null; if (q && q.id !== f.id) S.run("feature_edit", { feature: q.id, move_after: i ? c.features[i - 1].id : "start" }); }} onDragEnd={() => (drag.value = null)}>
+              <Icon n={f.type} size={21} />
+            </div>
+          );
+        })}
+        {!n && <span style={{ color: "var(--faint)", paddingLeft: "8px" }}>{c.id === "root" ? "" : c.name}</span>}
+      </div>
+      <Stat />
+    </div>
+  );
+}
+function Stat() {
+  const s = S.sel.value, d = S.doc.value!, sk = S.sketching.value, out: ComponentChildren[] = [];
+  if (sk) {
+    const v = (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[sk.id];
+    if (v) out.push(v.errors.length ? <span style={{ color: "var(--err)" }} title={v.errors.join("\n")}>{t("Sketch has errors")}</span> : v.dof ? <span><b>{v.dof}</b> {t("degrees of freedom")}</span> : <span style={{ color: "var(--ok)" }}>{t("Fully defined")}</span>);
+  } else if (s.length === 1) {
+    const x = s[0], i = x.info;
+    if (x.kind === "face" && i) out.push(<b>{x.ref}</b>, <span>{num(i.a)} mm²</span>, i.r && <span>R {num(i.r)}</span>);
+    else if (x.kind === "edge" && i) out.push(<span>{t("Length")} <b>{num(i.l)}</b></span>, i.r && <span>⌀ {num(2 * i.r)}</span>);
+    else if (x.kind === "body") { const b = d.components[x.comp]?.bodies.find(b => b.id === x.ref); if (b) out.push(<b>{b.name}</b>, <span>{[0, 1, 2].map(k => num(b.max[k] - b.min[k], 2)).join(" × ")}</span>, <span>{num(b.volume / 1000)} cm³</span>); }
+    else if (x.kind === "instance") { const q = Object.values(d.components).flatMap(c => c.instances).find(q => q.id === x.ref); if (q) out.push(<b>{q.name}</b>, <span>{q.at.map(v => num(v, 2)).join(", ")}</span>); }
+  } else if (s.length > 1) {
+    const l = s.filter(x => x.kind === "edge").reduce((a, x) => a + (x.info?.l ?? 0), 0);
+    out.push(<span><b>{s.length}</b> {t("selected")}</span>, l > 0 && <span>Σ {num(l)}</span>);
+  }
+  if (!out.length) { const b = C.vp.value?.box; camTick.value; if (b && !b.isEmpty()) { const z = b.getSize(new THREE.Vector3()); out.push(<span>{num(z.x, 1)} × {num(z.y, 1)} × {num(z.z, 1)} mm</span>); } }
+  return <div class="stat">{out}</div>;
+}
+
+// ---------------------------------------------------------------- view cube and navigation
+export function Cube() {
+  camTick.value;
+  const v = C.vp.value;
+  if (!v) return null;
+  const m = new THREE.Matrix4().makeRotationFromQuaternion(v.q.clone().invert()).elements;
+  // css y points down
+  const css = `matrix3d(${[m[0], -m[1], m[2], 0, m[4], -m[5], m[6], 0, m[8], -m[9], m[10], 0, 0, 0, 0, 1].join(",")})`;
+  const faces: [string, string, S.V3, S.V3, S.V3][] = [
+    ["TOP", "translateZ(28px)", [0, 0, 1], [0, 1, 0], [1, 0, 0]], ["BOTTOM", "rotateX(180deg) translateZ(28px)", [0, 0, -1], [0, -1, 0], [1, 0, 0]],
+    ["FRONT", "rotateX(90deg) translateZ(28px)", [0, -1, 0], [0, 0, 1], [1, 0, 0]], ["BACK", "rotateX(90deg) rotateY(180deg) translateZ(28px)", [0, 1, 0], [0, 0, 1], [-1, 0, 0]],
+    ["RIGHT", "rotateX(90deg) rotateY(90deg) translateZ(28px)", [1, 0, 0], [0, 0, 1], [0, 1, 0]], ["LEFT", "rotateX(90deg) rotateY(-90deg) translateZ(28px)", [-1, 0, 0], [0, 0, 1], [0, -1, 0]],
+  ];
+  const RU: any = { TOP: "ВЕРХ", BOTTOM: "НИЗ", FRONT: "СПЕРЕДИ", BACK: "СЗАДИ", RIGHT: "СПРАВА", LEFT: "СЛЕВА" };
+  return (
+    <div class="cube"><div class="c" style={{ transform: `${css} scale3d(1,-1,1)` }}>
+      {faces.map(([n, tr, d, up, r]) => (
+        <div class="f" style={{ transform: fix(tr) }} onClick={() => v.look(d, up)}>
+          {lang.value === "ru" ? <span style={{ fontSize: "9px" }}>{RU[n]}</span> : n}
+          {[[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]].map(([a, b]) => (
+            <div class="k" style={{ left: a < 0 ? 0 : a > 0 ? "41px" : "13px", top: b < 0 ? 0 : b > 0 ? "41px" : "13px", width: a ? "13px" : "28px", height: b ? "13px" : "28px" }}
+              onClick={e => { e.stopPropagation(); const q = [0, 1, 2].map(i => d[i] + r[i] * a - up[i] * b) as S.V3; v.look(q, Math.abs(q[2]) > 0.9 && !q[0] && !q[1] ? [0, 1, 0] : [0, 0, 1]); }} />
+          ))}
+        </div>
+      ))}
+    </div></div>
+  );
+}
+// the cube is mirrored once so that css coordinates match the model
+const fix = (s: string) => s.replace(/rotateX\(([-\d]+)deg\)/, (_, a) => `rotateX(${-a}deg)`) + " scale3d(1,1,1)";
+
+export function Nav() {
+  const o = S.opts.value, set = (x: any) => { S.opts.value = { ...o, ...x }; };
+  return (
+    <div class="pane nav">
+      <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => { const v = C.vp.value!; v.look([1, -1, 0.8], [0, 0, 1], false); v.fit(); }}><Icon n="home" size={17} /></button>
+      <button class="ib" title={t("Fit") + "  (F6)"} aria-label={t("Fit")} onClick={() => C.vp.value!.fit()}><Icon n="fit" size={17} /></button>
+      <button class={"ib" + (o.wire ? " on" : "")} title={t(o.wire ? "Wireframe" : o.edges ? "Shaded" : "No edges")} aria-label={t("Shaded")} onClick={() => set(o.wire ? { wire: false, edges: true } : o.edges ? { edges: false } : { wire: true })}><Icon n="shade" size={17} /></button>
+      <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} onClick={toggleSection}><Icon n="section" size={17} /></button>
+      <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
+      <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- command dialogs
+export function Expr({ v, set, bad }: { v: any; set: (v: any) => void; bad?: boolean }) {
+  const r = useRef<HTMLInputElement>(null), txt = v == null ? "" : String(v);
+  useEffect(() => { if (r.current && document.activeElement !== r.current) r.current.value = txt; }, [txt]);
+  const val = () => { const s = r.current!.value.trim(); return s === "" ? null : isNaN(+s) ? s : +s; };
+  return <input ref={r} class={bad ? "bad" : ""} defaultValue={txt} list="params" onInput={() => set(val())} onKeyDown={e => {
+    if (e.key === "Enter") { e.preventDefault(); C.accept(); }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") { const m = /^(-?[\d.]+)(.*)$/.exec(r.current!.value); if (m) { e.preventDefault(); const n = +(+m[1] + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1)).toFixed(4); r.current!.value = n + m[2]; set(val()); } }
+  }} />;
+}
+const names = (v: any): string => { const r = typeof v === "string" ? v : v?.ref ?? v?.sketch; if (!r) return "…"; const c = S.comp.value, [h, ...q] = r.split("."); const f = c?.features.find(f => f.id === h), b = c?.bodies.find(b => b.id === r); return b ? b.name : f ? (q.length ? `${f.name}.${q.join(".")}` : f.name) : r; };
+
+function Field({ p, c }: { p: any; c: any }) {
+  const v = c.values[p.name], set = (x: any) => C.change({ [p.name]: x });
+  let el: any;
+  if (c.type === "hole" && p.name === "at") {
+    const l: any[] = Array.isArray(v) ? v : [];
+    el = typeof v === "string" ? <div class="pickf"><span class="tok"><span>{names(v)}</span><button onClick={() => set(null)}><Icon n="close" size={11} /></button></span></div> : (
+      <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}><Expr v={q[0]} set={x => set(l.map((z, k) => (k === i ? [x ?? 0, z[1]] : z)))} /><Expr v={q[1]} set={x => set(l.map((z, k) => (k === i ? [z[0], x ?? 0] : z)))} /><button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} onClick={() => set(l.length > 1 ? l.filter((_, k) => k !== i) : null)}><Icon n="close" size={11} /></button></div>)}{!l.length && <span style={{ color: "var(--dim)" }}>{t("Select")}…</span>}</div>
+    );
+  } else if (C.isPick(p)) {
+    const l = v == null ? [] : Array.isArray(v) ? v : [v], many = l.length > 3, on = c.field === p.name;
+    el = (
+      <div class={"pickf" + (on ? " on" : "")} onClick={() => (S.cmd.value = { ...c, field: on ? null : p.name })}>
+        {many ? <span class="tok"><span>{l.length} {t("selected")}</span><button aria-label={t("Delete")} onClick={e => { e.stopPropagation(); set(null); }}><Icon n="close" size={11} /></button></span>
+          : l.map((x, i) => <span class="tok"><span title={names(x)}>{x && typeof x === "object" && !x.ref && !x.sketch ? JSON.stringify(x) : names(x)}{p.type === "profile" && c.values.regions?.length ? ` ×${c.values.regions.length}` : ""}</span><button aria-label={t("Delete")} onClick={e => { e.stopPropagation(); const n = l.filter((_, k) => k !== i); C.change({ [p.name]: n.length ? (Array.isArray(v) ? n : null) : null, ...(p.type === "profile" ? { regions: null } : {}) }); }}><Icon n="close" size={11} /></button></span>)}
+        {!l.length && t("Select") + (on ? "…" : "")}
+        {["plane", "axis"].includes(p.type) && !l.length && on && <>{(p.type === "plane" ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(x => <button class="tok" style={{ padding: "0 6px" }} onClick={e => { e.stopPropagation(); C.change({ [p.name]: x }, { field: null }); }}>{x}</button>)}</>}
+      </div>
+    );
+  } else if (p.type === "enum") el = <select value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
+  else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
+  else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
+  else if (p.name === "plugin") el = <select value={v ?? ""} onChange={e => C.change({ plugin: e.currentTarget.value, args: {} })}><option value="" />{Object.values(S.doc.value!.plugins).map((x: any) => <option value={x.name}>{x.label}</option>)}</select>;
+  else if (p.name === "args") return <Args c={c} />;
+  else el = <Expr v={v ?? (p.default !== undefined && p.type !== "any" ? p.default : null)} set={set} />;
+  return <div class="fld" title={p.doc}><label>{t(p.label)}{p.required ? "" : ""}</label>{el}</div>;
+}
+export function ArgFields({ meta, v, set }: { meta: any; v: any; set: (v: any) => void }) {
+  return <>{Object.entries(meta?.params ?? {}).map(([k, d]: any) => (
+    <div class="fld" title={d.doc}><label>{k.replace(/_/g, " ")}</label>
+      {d.type === "enum" ? <select value={v[k] ?? d.default} onChange={e => set({ ...v, [k]: e.currentTarget.value })}>{d.options.map((o: string) => <option>{o}</option>)}</select>
+        : d.type === "bool" ? <input type="checkbox" checked={v[k] ?? d.default} onChange={e => set({ ...v, [k]: e.currentTarget.checked })} />
+        : d.type === "any" && Array.isArray(d.default) ? <div class="v3">{(v[k] ?? d.default).map((x: any, i: number) => <Expr v={x} set={y => set({ ...v, [k]: (v[k] ?? d.default).map((z: any, j: number) => (j === i ? y ?? 0 : z)) })} />)}</div>
+        : <Expr v={v[k] ?? d.default} set={x => { const n = { ...v }; if (x == null) delete n[k]; else n[k] = x; set(n); }} />}
+    </div>
+  ))}</>;
+}
+function Args({ c }: { c: any }) { return <ArgFields meta={S.doc.value!.plugins[c.values.plugin]} v={c.values.args ?? {}} set={v => C.change({ args: v })} />; }
+
+export function CommandPanel() {
+  const c = S.cmd.value;
+  if (!c) return null;
+  const head = (n: string, icon: string) => <div class="hd"><Icon n={icon} size={17} /><span>{n}</span><span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Cancel")} onClick={C.endCommand}><Icon n="close" size={13} /></button></div>;
+  if (c.kind === "feature") {
+    const show = (p: any) => { if (p.type === "regions" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
+    return (
+      <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
+        {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
+        <div class="body">
+          {c.spec.params.filter(show).map((p: any) => <Field key={p.name} p={p} c={c} />)}
+          {c.error && <div class="msg">{c.error}</div>}
+          {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
+        </div>
+        <div class="foot"><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button><button class="btn pri" disabled={!C.ready(c) || !!c.error} onClick={C.accept}>{t("OK")}</button></div>
+      </div>
+    );
+  }
+  if (c.kind === "joint") {
+    const v = c.values, set = (x: any) => (S.cmd.value = { ...c, values: { ...v, ...x } });
+    const sideF = (k: string, l: string) => <div class="fld"><label>{t(l)}</label><div class={"pickf" + (c.field === k ? " on" : "")} onClick={() => (S.cmd.value = { ...c, field: k })}>{v[k] ? <span class="tok"><span>{(v[k].on ? Object.values(S.doc.value!.components).flatMap(x => x.instances).find(i => i.id === v[k].on.split("/").pop())?.name + ": " : "") + names(v[k].ref)}</span></span> : t("Select") + "…"}</div></div>;
+    return (
+      <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
+        {head(t("Joint"), "joint")}
+        <div class="body">
+          <div class="fld"><label>{t("Type")}</label><select value={v.type} onChange={e => set({ type: e.currentTarget.value })}>{["rigid", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball"].map(o => <option value={o}>{t(o)}</option>)}</select></div>
+          {sideF("a", "First side")}{sideF("b", "Second side")}
+          <div class="fld"><label>{t("Offset")}</label><Expr v={v.offset} set={x => set({ offset: x })} /></div>
+          <div class="fld"><label>{t("Angle")}</label><Expr v={v.angle} set={x => set({ angle: x })} /></div>
+          <div class="fld"><label>{t("Same direction")}</label><input type="checkbox" checked={v.flip} onChange={e => set({ flip: e.currentTarget.checked })} /></div>
+        </div>
+        <div class="foot"><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button><button class="btn pri" disabled={!v.a || !v.b} onClick={C.accept}>{t("OK")}</button></div>
+      </div>
+    );
+  }
+  if (c.kind === "measure") {
+    const m = S.measured.value, row = (l: string, v: any) => v != null && <tr><td>{l}</td><td class="n"><b>{Array.isArray(v) ? v.map((x: number) => num(x)).join(", ") : typeof v === "number" ? num(v) : v}</b></td></tr>;
+    const one = (x: any) => x && <>{row(t("Length"), x.length)}{row(t("Diameter"), x.diameter)}{row(t("Area"), x.area)}{row(t("Centre"), x.center ?? x.at)}</>;
+    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Select")}…</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle)}</> : one(m)}</tbody></table>}</div></div>;
+  }
+  return null;
+}
+
+/** Sliders for the joint that is selected. */
+export function JointPanel() {
+  const s = S.sel.value.find(x => x.kind === "joint"), j = s && S.doc.value?.components[s.comp]?.joints.find(j => j.id === s.ref), b = useRef<any>({});
+  if (!j || S.cmd.value || !j.free.length) return null;
+  const drive = (k: string, v: number) => { b.current.next = { [k]: v }; if (b.current.on) return; b.current.on = true; (async () => { while (b.current.next) { const n = b.current.next; b.current.next = null; await S.run("joint_edit", { joint: j.id, label: `${t("Drive")}: ${j.name}`, ...n }, true); } b.current.on = false; })(); };
+  return (
+    <div class="pane dlg"><div class="hd"><Icon n="joint" size={17} />{j.name}</div><div class="body">
+      {j.free.map(k => { const rot = k.startsWith("r"), v = +(j.params[k] ?? 0) || 0, l = j.params.limits?.[k] ?? (rot ? [-180, 180] : [-50, 50]); return <div class="fld"><label>{k === "rot" ? t("Angle") : k}</label><div class="row"><input type="range" min={l[0] ?? -180} max={l[1] ?? 180} step={rot ? 1 : 0.1} value={v} onInput={e => drive(k, +e.currentTarget.value)} /><span style={{ width: "44px", textAlign: "right" }}>{num(v, 1)}</span></div></div>; })}
+    </div></div>
+  );
+}
+export function SectionPanel() {
+  const s = S.section.value;
+  if (!s || S.cmd.value) return null;
+  const b = C.vp.value!.box, m = b.isEmpty() ? 50 : b.getSize(new THREE.Vector3()).length() / 2, set = (x: any) => (S.section.value = { ...s, ...x });
+  return <div class="pane dlg"><div class="hd"><Icon n="section" size={17} />{t("Section")}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={toggleSection}><Icon n="close" size={13} /></button></div><div class="body">
+    <div class="row">{([["XY", [0, 0, 1], [1, 0, 0], [0, 1, 0]], ["XZ", [0, -1, 0], [1, 0, 0], [0, 0, 1]], ["YZ", [1, 0, 0], [0, 1, 0], [0, 0, 1]]] as any[]).map(([n, z, x, y]) => <button class="btn grow" onClick={() => set({ f: { ...s.f, z, x, y } })}>{n}</button>)}</div>
+    <input type="range" min={-m} max={m} step={m / 200} value={s.off} onInput={e => set({ off: +e.currentTarget.value })} />
+    <button class="btn" onClick={() => set({ flip: !s.flip })}>{t("Flip")}</button>
+  </div></div>;
+}
+
+// ---------------------------------------------------------------- windows
+function Win({ title, wide, children, foot }: { title: string; wide?: boolean; children: ComponentChildren; foot?: ComponentChildren }) {
+  return <div class="modal" onMouseDown={e => { if (e.target === e.currentTarget) S.dialog.value = null; }}><div class={"win" + (wide ? " wide" : "")} role="dialog" aria-label={title} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") S.dialog.value = null; }}><div class="hd">{title}<span class="sp" /><button class="ib" aria-label={t("Close")} onClick={() => (S.dialog.value = null)}><Icon n="close" size={15} /></button></div><div class="body">{children}</div>{foot && <div class="foot">{foot}</div>}</div></div>;
+}
+const copy = (s: string) => { navigator.clipboard?.writeText(s); S.toast(t("Copied")); };
+const Code = ({ s }: { s: string }) => <div class="row"><code>{s}</code><button class="btn" onClick={() => copy(s)}>{t("Copy text")}</button></div>;
+const ago = (x: number) => { const s = Math.max(0, (Date.now() - x) / 1000); return s < 60 ? "<1 min" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : new Date(x).toLocaleDateString(); };
+
+function Params() {
+  const d = S.doc.value!, n = useSignal(""), e = useSignal("10 mm");
+  const set = (s: any, notes?: any) => S.run("params_set", { set: s, notes });
+  return (
+    <Win title={t("Parameters")} wide>
+      <table><thead><tr><th style={{ width: "22%" }}>{t("Name")}</th><th>{t("Expression")}</th><th style={{ width: "14%", textAlign: "right" }}>{t("Value")}</th><th style={{ width: "30%" }}>{t("Note")}</th><th /></tr></thead><tbody>
+        {d.params.map(p => <tr key={p.id}><td><b>{p.name}</b></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
+        <tr><td><input placeholder="width" value={n.value} onInput={x => (n.value = x.currentTarget.value)} /></td><td><input value={e.value} onInput={x => (e.value = x.currentTarget.value)} onKeyDown={x => x.key === "Enter" && n.value && set({ [n.value]: e.value }).then(r => r && (n.value = ""))} /></td><td /><td><button class="btn" disabled={!n.value} onClick={() => set({ [n.value]: e.value }).then(r => r && (n.value = ""))}>{t("Add")}</button></td><td /></tr>
+      </tbody></table>
+      <p>{lang.value === "ru" ? "В любом поле размера можно писать выражения: width/2 + 3, 1 in, sin(30)*r, max(a, b)." : "Any size field takes expressions: width/2 + 3, 1 in, sin(30)*r, max(a, b)."}</p>
+    </Win>
+  );
+}
+function Library() {
+  const q = useSignal(""), pick = useSignal<any>(null), args = useSignal<any>({}), list = useSignal<any[]>([]);
+  useEffect(() => { api.tool("plugin_list", { doc: S.docId.value }).then(async r => { list.value = r.plugins; }); }, []);
+  if (pick.value) {
+    const face = Object.values(pick.value.params ?? {}).some((d: any) => d.type === "face"), root = S.active.value.comp;
+    const asFeature = async () => { S.dialog.value = null; await C.startFeature("custom", undefined, { plugin: pick.value.name, args: args.value, op: pick.value.op ?? "new" }); };
+    return <Win title={pick.value.label} foot={<><button class="btn" onClick={() => (pick.value = null)}>{t("Cancel")}</button><button class="btn" onClick={asFeature}>{t("Features")}</button><button class="btn pri" disabled={face} onClick={async () => { const r = await S.run("component_add", { plugin: pick.value.name, args: args.value, parent: root }); if (r) S.dialog.value = null; }}>{t("Insert into this document")}</button></>}>
+      <p>{pick.value.doc}</p><ArgFields meta={pick.value} v={args.value} set={v => (args.value = v)} />
+    </Win>;
+  }
+  const g = list.value.filter(p => !q.value || JSON.stringify(p).toLowerCase().includes(q.value.toLowerCase()));
+  return <Win title={t("Library")} wide><input autofocus placeholder={t("Search commands")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} />
+    <div class="cards">{g.map(p => <button class="card" onClick={async () => { pick.value = await api.tool("plugin_list", { name: p.name, doc: S.docId.value }); args.value = {}; }}><b>{p.label}</b><small>{p.doc.split(/(?<=\.)\s/)[0]}</small></button>)}</div></Win>;
+}
+function InstanceDlg() {
+  const d = S.doc.value!;
+  return <Win title={t("Insert Instance")}><div class="cards">{Object.values(d.components).filter(c => c.id !== "root" && c.id !== S.active.value.comp).map(c => <button class="card" onClick={async () => { const b = C.vp.value!.box; if (await S.run("instance_add", { component: c.id, parent: S.active.value.comp, at: [b.isEmpty() ? 0 : Math.round(b.max.x + 10), 0, 0] })) S.dialog.value = null; }}><b>{c.name}</b><small>{c.bodies.length} {t("Bodies").toLowerCase()}</small></button>)}</div></Win>;
+}
+function Share() {
+  const st = useSignal<any>(null), url = useSignal(""), srv = useSignal(S.app.value.settings.sync_server ?? ""), id = S.docId.value;
+  const load = () => api.tool("share", id ? { doc: id } : {}).then(r => (st.value = r));
+  useEffect(() => { load(); const k = setInterval(load, 2000); return () => clearInterval(k); }, []);
+  const act = async (a: any) => { const r = await S.run("share", a); if (r) { if (a.action === "join") { await S.loadState(); S.show(r.doc); S.dialog.value = null; } else load(); } };
+  const s = st.value?.shared?.[0], ru = lang.value === "ru";
+  return (
+    <Win title={t("Share")}>
+      {id && (s ? <>
+        <p>{ru ? "Отправьте эту ссылку. Открыть её можно в Tenon: «Поделиться», затем «Присоединиться»." : "Send this link. It opens in Tenon under Share, Join a document."}</p>
+        <Code s={s.url} />
+        {s.role === "guest" ? <p>{s.server}: {s.state}</p> : null}
+        <div class="row">{(s.people ?? []).map((n: string) => <span class="person"><Ava n={n} />{n}</span>)}<span class="grow" /><button class="btn danger" onClick={() => act({ action: "leave" })}>{t("Stop sharing")}</button></div>
+      </> : <>
+        <div class="row"><button class="btn pri" onClick={() => act({ action: "host" })}>{t("Share this document")}</button><span style={{ color: "var(--dim)" }}>{ru ? "в локальной сети, пока приложение открыто" : "in the local network, while the app is open"}</span></div>
+        <div class="row"><input placeholder="wss://sync.example.com" value={srv.value} onInput={e => (srv.value = e.currentTarget.value)} /><button class="btn" disabled={!srv.value} onClick={() => { api.post("/api/settings", { sync_server: srv.value }); act({ action: "host", url: srv.value }); }}>{t("Through a server")}</button></div>
+      </>)}
+      <div class="row" style={{ borderTop: "1px solid var(--line2)", paddingTop: "12px" }}><input placeholder="tenon://…" value={url.value} onInput={e => (url.value = e.currentTarget.value)} /><button class="btn" disabled={!url.value} onClick={() => act({ action: "join", url: url.value.trim() })}>{t("Join a document")}</button></div>
+    </Win>
+  );
+}
+function Agents() {
+  const exe = S.app.value.exe ?? "tenon", ru = lang.value === "ru", l = useSignal<any>(null);
+  useEffect(() => { const f = () => api.tool("doc_list").then(r => (l.value = r)); f(); const k = setInterval(f, 2000); return () => clearInterval(k); }, []);
+  const ag = (l.value?.agents ?? []).filter((a: any) => a.name !== api.getMe());
+  return (
+    <Win title={t("Connect an AI agent")}>
+      <p>{ru ? "Агент работает в тех же документах, что и вы: видно каждое его действие, и любое можно отменить. Для Claude Code выполните в терминале:" : "An agent works in the same documents as you: you see every step and can undo any of them. For Claude Code, run in a terminal:"}</p>
+      <Code s={`claude mcp add --scope user tenon -- "${exe}" mcp`} />
+      <p>{ru ? "Для Claude Desktop, Cursor и других добавьте в настройки MCP:" : "For Claude Desktop, Cursor and others, add to their MCP settings:"}</p>
+      <Code s={JSON.stringify({ mcpServers: { tenon: { command: exe, args: ["mcp"] } } }, null, 2)} />
+      <p>{ru ? "По HTTP, пока приложение открыто:" : "Over HTTP, while the app is open:"} <b>{`http://${location.host}/mcp`}</b></p>
+      {ag.length > 0 && <div class="row" style={{ flexWrap: "wrap" }}>{ag.map((a: any) => <span class="person"><Ava n={a.name} />{a.name} <span style={{ color: "var(--faint)" }}>{a.idle_s < 60 ? "" : Math.round(a.idle_s / 60) + " min"}</span></span>)}</div>}
+      <div class="hd" style={{ padding: "4px 0", fontSize: "13px" }}>{t("Activity")}</div>
+      <Log />
+    </Win>
+  );
+}
+const Log = () => <div class="log">{(S.doc.value?.log ?? []).map(x => <div><b>{x.by || "—"}</b><span>{x.label}</span><time>{ago(x.time)}</time></div>)}</div>;
+function History() {
+  const n = useSignal(""), d = S.doc.value!, c = useSignal("");
+  return (
+    <Win title={t("History")}>
+      <div class="row"><input placeholder={t("Version name")} value={n.value} onInput={e => (n.value = e.currentTarget.value)} /><button class="btn pri" disabled={!n.value} onClick={() => S.run("version", { action: "save", name: n.value }).then(() => (n.value = ""))}>{t("Save version")}</button></div>
+      {d.versions.length === 0 && <p>{t("No versions yet")}</p>}
+      {[...d.versions].reverse().map(v => <div class="row"><Icon n="save" size={16} /><b>{v.name}</b><span class="grow" style={{ color: "var(--dim)" }}>{v.by}, {new Date(v.time).toLocaleString()}</span><button class="btn" onClick={() => S.run("version", { action: "restore", name: v.id })}>{t("Restore")}</button></div>)}
+      <div class="hd" style={{ padding: "6px 0", fontSize: "13px" }}>{t("Comments")}</div>
+      {d.comments.filter(x => !x.resolved).map(x => <div class="row"><Ava n={x.by} /><span class="grow">{x.text}</span><button class="btn" onClick={() => S.run("comment", { resolve: x.id })}>✓</button></div>)}
+      <div class="row"><input value={c.value} placeholder="…" onInput={e => (c.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter" && c.value) { S.run("comment", { text: c.value, on: S.sel.value[0]?.ref }); c.value = ""; } }} /></div>
+      <div class="hd" style={{ padding: "6px 0", fontSize: "13px" }}>{t("Activity")}</div>
+      <Log />
+    </Win>
+  );
+}
+function Settings() {
+  const s = S.app.value.settings, save = async (x: any) => { const r = await api.post("/api/settings", x); S.app.value = { ...S.app.value, settings: r }; if (x.name) api.setMe(x.name); };
+  return (
+    <Win title={t("Settings")}>
+      <div class="fld"><label>{t("Your name")}</label><input defaultValue={api.getMe()} onChange={e => save({ name: e.currentTarget.value })} /></div>
+      <div class="fld"><label>{t("Colour")}</label><input type="color" defaultValue={s.color ?? "#e8590c"} onChange={e => save({ color: e.currentTarget.value })} /></div>
+      <div class="fld"><label>{t("Language")}</label><select value={lang.value} onChange={e => setLang(e.currentTarget.value as any)}><option value="en">English</option><option value="ru">Русский</option></select></div>
+      <div class="fld"><label>{t("Theme")}</label><select value={S.opts.value.theme} onChange={e => { localStorage.setItem("theme", e.currentTarget.value); S.opts.value = { ...S.opts.value, theme: e.currentTarget.value }; }}>{[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => <option value={v}>{t(l)}</option>)}</select></div>
+      <p>Tenon {S.app.value.version}</p>
+    </Win>
+  );
+}
+function Export() {
+  const F: [string, string][] = [["step", "STEP"], ["stl", "STL"], ["3mf", "3MF"], ["glb", "GLB"], ["obj", "OBJ"], ["iges", "IGES"], ["pdf", "PDF"], ["svg", "SVG"], ["dxf", "DXF"]];
+  const face = S.sel.value.find(s => s.kind === "face" && s.info?.t === "plane"), q = useSignal(2), ru = lang.value === "ru";
+  return <Win title={`${t("Export")}: ${S.comp.value?.id === "root" ? S.doc.value?.name : S.comp.value?.name}`}>
+    <div class="cards">{F.map(([e, l]) => <button class="card" onClick={() => { S.dialog.value = null; S.exportAs(e, ["stl", "3mf", "glb", "obj"].includes(e) ? { quality: q.value } : {}); }}><b>{l}</b><small>{["pdf", "svg", "dxf"].includes(e) ? t("Drawing") : ["stl", "3mf"].includes(e) ? (ru ? "3D-печать" : "3D printing") : e === "step" ? (ru ? "другие CAD" : "other CAD") : ""}</small></button>)}
+      {face && <button class="card" onClick={() => { S.dialog.value = null; S.exportAs("dxf", { face: S.asRef(face) }); }}><b>DXF · {t("Face")}</b><small>{ru ? "контур грани для резки" : "outline for cutting"}</small></button>}</div>
+    <div class="fld"><label>{t("Quality")}</label><input type="range" min="0.5" max="10" step="0.5" value={q.value} onInput={e => (q.value = +e.currentTarget.value)} /></div>
+  </Win>;
+}
+function Props() {
+  const m = useSignal<any>(null);
+  useEffect(() => { S.run("measure", { component: S.active.value.comp }).then(r => (m.value = r)); }, []);
+  const r = m.value, f = (l: string, v: any) => v != null && <tr><td>{l}</td><td class="n"><b>{v}</b></td></tr>;
+  return <Win title={t("Properties")}>{r && <table><tbody>{f(t("Size"), r.size.map((x: number) => num(x, 2)).join(" × ") + " mm")}{f(t("Volume"), num(r.volume_mm3 / 1000) + " cm³")}{f(t("Area"), num(r.area_mm2 / 100) + " cm²")}{f(t("Mass"), r.mass_g != null ? num(r.mass_g, 1) + " g" : "—")}{f(t("Centre of mass"), r.center_of_mass.map((x: number) => num(x, 2)).join(", "))}</tbody></table>}{r?.mass_hint && <p>{r.mass_hint}</p>}</Win>;
+}
+function Bom() {
+  const m = useSignal<any>(null);
+  useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
+  return <Win title={t("Parts List")} wide>{m.value && <table><thead><tr><th>{t("Part")}</th><th style={{ textAlign: "right" }}>{t("Quantity")}</th><th>{t("Material")}</th><th style={{ textAlign: "right" }}>{t("Volume")}, cm³</th><th style={{ textAlign: "right" }}>{t("Mass")}, g</th></tr></thead><tbody>{m.value.parts.map((p: any) => <tr><td>{p.name}</td><td class="n">{p.quantity}</td><td>{p.material}</td><td class="n">{num(p.volume_cm3, 2)}</td><td class="n">{p.mass_g != null ? num(p.mass_g, 1) : "—"}</td></tr>)}<tr><td colspan={4} /><td class="n"><b>{num(m.value.total_mass_g, 1)}</b></td></tr></tbody></table>}</Win>;
+}
+export function Dialogs() {
+  const d = S.dialog.value;
+  if (!d) return null;
+  switch (d.kind) {
+    case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />;
+    case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
+    case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
+  }
+  return null;
+}
+
+export function Menu() {
+  const m = S.menu.value, r = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!m || !r.current) return; const b = r.current.getBoundingClientRect(); if (b.right > innerWidth) r.current.style.left = innerWidth - b.width - 8 + "px"; if (b.bottom > innerHeight) r.current.style.top = innerHeight - b.height - 8 + "px"; if (b.top < 0) r.current.style.top = "8px"; }, [m]);
+  if (!m) return null;
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.menu.value = null)} onContextMenu={e => { e.preventDefault(); S.menu.value = null; }} /><div class="menu" ref={r} style={{ left: m.x + "px", top: m.y + "px" }}>{m.items.map(i => i.hr ? <hr /> : <button disabled={i.when ? !i.when() : false} onClick={() => { S.menu.value = null; i.run(); }}><span class="ic"><Icon n={i.icon ?? "custom"} size={17} /></span>{i.label}{i.key && <kbd>{i.key.toUpperCase()}</kbd>}</button>)}</div></>;
+}
+export const palette = S.panel;
+export function Palette() {
+  const q = useSignal(""), i = useSignal(0);
+  if (S.panel.value !== "palette") return null;
+  const tb = toolbar(), all = (S.sketching.value ? ["Sketch"] : ["Solid", "Assemble", "Inspect"]).flatMap(k => tb[k].flatMap(g => g[1]));
+  const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" }))];
+  const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s)).slice(0, 40);
+  const go = (a?: Act) => { S.panel.value = null; q.value = ""; i.value = 0; a?.run(); };
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 54 }} onMouseDown={() => go()} /><div class="pal"><input ref={x => { x?.focus(); }} placeholder={t("Search commands")} value={q.value} onInput={e => { q.value = e.currentTarget.value; i.value = 0; }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") go(); if (e.key === "Enter") go(l[i.value]); if (e.key === "ArrowDown") { e.preventDefault(); i.value = Math.min(l.length - 1, i.value + 1); } if (e.key === "ArrowUp") { e.preventDefault(); i.value = Math.max(0, i.value - 1); } }} /><div class="l">{l.map((a, k) => <button class={k === i.value ? "on" : ""} onMouseMove={() => (i.value = k)} onClick={() => go(a)}><Icon n={a.icon} size={18} />{t(a.label)}{a.key && <kbd>{a.key.toUpperCase()}</kbd>}</button>)}</div></div></>;
+}
+export const Toasts = () => <div class="toasts">{S.toasts.value.map(x => <div key={x.id} class={"toast " + x.kind}>{x.text}</div>)}</div>;
+
+export function Welcome() {
+  const drafts = useSignal<string[]>([]);
+  useEffect(() => { api.tool("doc_list").then(r => (drafts.value = r.unsaved_drafts)).catch(() => {}); }, []);
+  const ru = lang.value === "ru";
+  return <div class="empty"><div class="in"><h1>Tenon</h1><p>{ru ? "Лёгкий CAD, в котором люди и ИИ работают над одной моделью." : "A light CAD where people and AI work on one model."}</p>
+    <div class="cards"><button class="card" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New")}</b><small>{t("Start something new")}</small></button><button class="card" onClick={S.openDoc}><Icon n="folder" size={22} /><b>{t("Open")}</b><small>.tenon, STEP, FreeCAD, Fusion, Onshape, STL…</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={22} /><b>{t("Agents")}</b><small>{t("Connect an AI agent")}</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={22} /><b>{t("Share")}</b><small>{t("Join a document")}</small></button></div>
+    {drafts.value.length > 0 && <p>{t("Recent drafts")}: {drafts.value.slice(0, 5).map(d => <button class="btn" style={{ marginRight: "6px" }} onClick={() => S.openPath(d)}>{d.split("/").pop()!.replace(".tenon", "").slice(0, 8)}</button>)}</p>}
+  </div></div>;
+}
+export { Viewport };
