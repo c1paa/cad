@@ -369,3 +369,41 @@ fn strength_of_a_bracket() {
     let e = a.err("analyze", json!({"supports": [{"faces": format!("{b}.e1"), "kind": "slide"}], "loads": [{"faces": format!("{b}.e5"), "force": 10}], "materials": {"Bracket": "pla"}}));
     assert!(e.contains("can still"), "{e}");
 }
+
+/// A branch, changes on both sides, a merge that keeps both, a conflict, and the graph of versions.
+#[test]
+fn branches_merge_like_git() {
+    let a = A::new("branches");
+    let p = a.dir.join("part.tenon");
+    a.ok("doc_new", json!({"name": "Part", "path": p}));
+    a.ok("params_set", json!({"set": {"w": 40, "h": 10}}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": ["w", 20, "h"]}, "name": "Block"}));
+    let main = a.ok("doc_list", json!({}))["open"][0]["doc"].as_str().unwrap().to_string();
+    a.ok("version", json!({"action": "save", "name": "v1"}));
+    let r = a.ok("branch", json!({"action": "create", "name": "taller"}));
+    let br = r["doc"].as_str().unwrap().to_string();
+    assert!(a.dir.join("part - taller.tenon").exists());
+    // the branch changes the height and adds a hole; the main line changes the width
+    a.ok("params_set", json!({"doc": br, "set": {"h": 30}}));
+    a.ok("feature_add", json!({"doc": br, "type": "hole", "params": {"on": format!("{}.top", b["id"].as_str().unwrap()), "at": [[0, 0]], "d": 5}}));
+    a.ok("params_set", json!({"doc": main, "set": {"w": 50}}));
+    let m = a.ok("branch", json!({"doc": main, "action": "merge", "from": "taller"}));
+    assert!(m["conflicts"].is_null(), "{m}");
+    let v = a.ok("measure", json!({"doc": main}))["volume_mm3"].as_f64().unwrap();
+    assert!((v - (50.0 * 20.0 * 30.0 - std::f64::consts::PI * 6.25 * 30.0)).abs() < 1.0, "{v}");
+    // both change the same parameter: theirs wins unless asked otherwise
+    a.ok("params_set", json!({"doc": br, "set": {"h": 12}}));
+    a.ok("params_set", json!({"doc": main, "set": {"h": 15}}));
+    let m = a.ok("branch", json!({"doc": main, "action": "merge", "from": "taller", "prefer": "mine"}));
+    assert_eq!(m["conflicts"][0]["theirs"], json!("12"), "{m}");
+    assert_eq!(a.ok("params_set", json!({"doc": main}))["params"][1]["value"], json!(15.0));
+    let g = a.ok("branch", json!({"doc": main}));
+    let names: Vec<&str> = g["versions"].as_array().unwrap().iter().filter_map(|v| v["name"].as_str()).collect();
+    assert!(names.contains(&"v1") && names.contains(&"start of taller") && names.iter().filter(|n| n.starts_with("merge taller")).count() == 2, "{names:?}");
+    let merge = g["versions"].as_array().unwrap().iter().find(|v| v["name"] == "merge taller").unwrap();
+    assert_eq!(merge["parents"].as_array().unwrap().len(), 2, "{g}");
+    // a version brings an old state back, history stays
+    a.ok("version", json!({"doc": main, "action": "restore", "name": "v1"}));
+    assert!((a.ok("measure", json!({"doc": main}))["volume_mm3"].as_f64().unwrap() - 8000.0).abs() < 1e-6);
+    assert!(a.ok("branch", json!({"doc": main}))["versions"].as_array().unwrap().len() >= 5);
+}

@@ -1,5 +1,6 @@
 //! Tools: the one interface through which agents, the window, the command line and scripts work with documents.
 mod assembly;
+pub mod branch;
 mod docs;
 mod extend;
 mod inspect;
@@ -57,7 +58,7 @@ pub struct Tool {
 }
 
 pub fn all() -> Vec<&'static Tool> {
-    [docs::TOOLS, model::TOOLS, assembly::TOOLS, inspect::TOOLS, extend::TOOLS].into_iter().flatten().collect()
+    [docs::TOOLS, branch::TOOLS, model::TOOLS, assembly::TOOLS, inspect::TOOLS, extend::TOOLS].into_iter().flatten().collect()
 }
 
 const DOC_PROP: &str = "document id or name; default: the current one";

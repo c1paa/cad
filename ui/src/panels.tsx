@@ -99,7 +99,7 @@ export function TopBar() {
       <div class="tabs">
         {S.docs.value.map(x => (
           <div class={"tabx" + (x.id === S.docId.value ? " on" : "")} onMouseDown={() => x.id !== S.docId.value && S.show(x.id)} title={x.file ?? ""}>
-            <Icon n="bodies" size={14} /><span>{x.id === S.docId.value && d ? d.name : x.name}</span>{!x.file && <span style={{ color: "var(--accent)" }}>•</span>}
+            <Icon n="bodies" size={14} /><span>{x.id === S.docId.value && d ? d.name : x.name}{((x.id === S.docId.value && d ? (d as any).branch : (x as any).branch) ?? "main") !== "main" && <small style={{ color: "var(--dim)", fontWeight: 400 }}> ⑂ {x.id === S.docId.value && d ? (d as any).branch : (x as any).branch}</small>}</span>{!x.file && <span style={{ color: "var(--accent)" }}>•</span>}
             <button aria-label={t("Close")} onMouseDown={async e => { e.stopPropagation(); await S.run("doc_close", { doc: x.id }); S.docId.value = null; S.loadState(); }}><Icon n="close" size={11} /></button>
           </div>
         ))}
@@ -550,13 +550,39 @@ function Agents() {
   );
 }
 const Log = () => <div class="log">{(S.doc.value?.log ?? []).map(x => <div><b>{x.by || "—"}</b><span>{x.label}</span><time>{ago(x.time)}</time></div>)}</div>;
+/** Versions of all branches as a graph, like a git history. */
+function Graph() {
+  const g = useSignal<any>(null), ru = lang.value === "ru", id = S.docId.value, rev = S.doc.value?.rev;
+  const load = () => api.tool("branch", { doc: id }).then(r => (g.value = r)).catch(() => {});
+  useEffect(() => { load(); }, [rev]);
+  const x = g.value;
+  if (!x) return null;
+  const lanes: string[] = [x.branch, ...x.branches.map((b: any) => b.branch).filter((b: string) => b !== x.branch)].filter((b, i, l) => l.indexOf(b) === i);
+  const vs: any[] = [...x.versions].reverse(), row = new Map(vs.map((v, i) => [v.id, i])), lane = (v: any) => Math.max(0, lanes.indexOf(v.branch ?? "main"));
+  const H = 34, X = (l: number) => 12 + l * 20, Y = (i: number) => 18 + (i + 1) * H, W = 12 + lanes.length * 20;
+  const heads = x.branches.filter((b: any) => b.state !== "missing");
+  const col = (l: number) => ["#e8590c", "#1f6fd6", "#2c8a4b", "#9c36b5", "#c92a2a", "#0c8599"][l % 6];
+  const act = async (a: any) => { const r = await S.run("branch", { doc: id, ...a }); if (r) { await S.loadState(); if (r.doc && a.action !== "merge") S.show(r.doc); load(); if (r.conflicts) S.toast((ru ? "Конфликтов: " : "Conflicts: ") + r.conflicts.length + ". " + r.conflicts.slice(0, 3).map((c: any) => `${c.name}.${c.field}`).join(", "), "error"); else if (a.action === "merge") S.toast(ru ? `Влито изменений: ${r.changes_taken}` : `Changes taken: ${r.changes_taken}`); } };
+  const branchFrom = (v?: any) => { const n = prompt(ru ? "Имя ветки" : "Branch name"); if (n) act({ action: "create", name: n, ...(v ? { from: v.id } : {}) }); };
+  return <div class="graph">
+    <div class="row" style={{ flexWrap: "wrap" }}>{lanes.map((l, i) => { const h = heads.find((b: any) => b.branch === l); return <span class="person"><i style={{ width: "10px", height: "10px", borderRadius: "5px", background: col(i), display: "inline-block" }} /><b>{l}</b>{h?.current ? <small style={{ color: "var(--dim)" }}>{ru ? " (открыта)" : " (here)"}</small> : <>{h?.state === "merged" && <small style={{ color: "var(--dim)" }}>{ru ? " влита" : " merged"}</small>}<button class="btn" onClick={() => act({ action: "open", name: l })}>{ru ? "Открыть" : "Open"}</button>{h?.state !== "parent" && <button class="btn" onClick={() => act({ action: "merge", from: l })}>{ru ? "Влить сюда" : "Merge here"}</button>}</>}</span>; })}<span class="grow" /><button class="btn" onClick={() => branchFrom()}>{ru ? "Новая ветка" : "New branch"}</button></div>
+    <div style={{ position: "relative", minHeight: Y(vs.length) + "px" }}>
+      <svg width={W} height={Y(vs.length)} style={{ position: "absolute", left: 0, top: 0 }}>
+        {vs.flatMap(v => (v.parents ?? []).filter((p: string) => row.has(p)).map((p: string) => { const a = [X(lane(v)), Y(row.get(v.id)!)], b = [X(lane(vs[row.get(p)!])), Y(row.get(p)!)]; return <path d={`M${a[0]},${a[1]} C${a[0]},${(a[1] + b[1]) / 2} ${b[0]},${(a[1] + b[1]) / 2} ${b[0]},${b[1]}`} fill="none" stroke={col(lane(v))} stroke-width="2" />; }))}
+        {heads.filter((h: any) => row.has(h.head)).map((h: any) => { const l = lanes.indexOf(h.branch), y = Y(row.get(h.head)!); return <><path d={`M${X(l)},18 L${X(l)},${y}`} stroke={col(l)} stroke-width="2" stroke-dasharray="3 3" /><circle cx={X(l)} cy={18} r={5} fill="var(--pane-solid)" stroke={col(l)} stroke-width="2" /></>; })}
+        {vs.map((v, i) => <circle cx={X(lane(v))} cy={Y(i)} r={(v.parents ?? []).length > 1 ? 6 : 5} fill={col(lane(v))} />)}
+      </svg>
+      <div class="row" style={{ height: H + "px", marginLeft: W + 6 + "px", color: "var(--dim)" }}>{ru ? "сейчас" : "now"}</div>
+      {vs.map(v => <div class="row" style={{ height: H + "px", marginLeft: W + 6 + "px" }}><b class="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}</b><span style={{ color: "var(--dim)", whiteSpace: "nowrap" }}>{v.by}, {ago(v.time)}</span>{(v.branch ?? "main") === x.branch && <button class="btn" onClick={() => S.run("version", { action: "restore", name: v.id }).then(load)}>{t("Restore")}</button>}<button class="btn" title={ru ? "Ветка от этой версии" : "Branch from this version"} onClick={() => branchFrom(v)}>⑂</button></div>)}
+    </div>
+  </div>;
+}
 function History() {
   const n = useSignal(""), d = S.doc.value!, c = useSignal("");
   return (
-    <Win title={t("History")}>
+    <Win title={t("History")} wide>
       <div class="row"><input placeholder={t("Version name")} value={n.value} onInput={e => (n.value = e.currentTarget.value)} /><button class="btn pri" disabled={!n.value} onClick={() => S.run("version", { action: "save", name: n.value }).then(() => (n.value = ""))}>{t("Save version")}</button></div>
-      {d.versions.length === 0 && <p>{t("No versions yet")}</p>}
-      {[...d.versions].reverse().map(v => <div class="row"><Icon n="save" size={16} /><b>{v.name}</b><span class="grow" style={{ color: "var(--dim)" }}>{v.by}, {new Date(v.time).toLocaleString()}</span><button class="btn" onClick={() => S.run("version", { action: "restore", name: v.id })}>{t("Restore")}</button></div>)}
+      <Graph />
       <div class="hd" style={{ padding: "6px 0", fontSize: "13px" }}>{t("Comments")}</div>
       {d.comments.filter(x => !x.resolved).map(x => <div class="row"><Ava n={x.by} /><span class="grow">{x.text}</span><button class="btn" onClick={() => S.run("comment", { resolve: x.id })}>✓</button></div>)}
       <div class="row"><input value={c.value} placeholder="…" onInput={e => (c.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter" && c.value) { S.run("comment", { text: c.value, on: S.sel.value[0]?.ref }); c.value = ""; } }} /></div>
