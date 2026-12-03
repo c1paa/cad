@@ -10,3 +10,4 @@ pub mod sketch;
 pub mod solver;
 pub mod spec;
 pub mod text;
+pub mod engine;
