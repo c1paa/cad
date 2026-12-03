@@ -1,0 +1,89 @@
+# Builds Tenon for macOS, Linux and Windows. A tag v* publishes a release with the three downloads.
+# OpenCASCADE takes 30-60 minutes to build the first time; it is cached per system afterwards.
+# For a signed and notarized Mac build add the secrets MACOS_CERT (p12, base64), MACOS_CERT_PASSWORD,
+# CODESIGN_IDENTITY ("Developer ID Application: ..."), NOTARY_KEY (App Store Connect .p8, base64), NOTARY_KEY_ID, NOTARY_ISSUER.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+env:
+  OCCT_TAG: V8_0_2
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, name: mac }
+          - { os: ubuntu-22.04, name: linux }
+          - { os: windows-2022, name: windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      TENON_OCCT_DIR: ${{ github.workspace }}/../occt
+      HAS_MAC_CERT: ${{ secrets.MACOS_CERT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../occt
+          key: occt-${{ env.OCCT_TAG }}-${{ matrix.os }}-${{ hashFiles('scripts/build-occt.*') }}
+      - name: Linux libraries
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev pkg-config
+      - name: Mac certificate
+        if: matrix.name == 'mac' && env.HAS_MAC_CERT == 'true'
+        env:
+          MACOS_CERT: ${{ secrets.MACOS_CERT }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY }}
+        run: |
+          echo "$MACOS_CERT" | base64 --decode > cert.p12
+          security create-keychain -p ci build.keychain && security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+          echo "$NOTARY_KEY_B64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+      - name: Mac
+        if: matrix.name == 'mac'
+        env:
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/package-mac.sh
+      - name: Linux
+        if: matrix.name == 'linux'
+        run: scripts/package-linux.sh
+      - name: Windows
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: scripts/package-windows.ps1
+      - name: Tests
+        if: matrix.name != 'windows'
+        run: cargo test --release --workspace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tenon-${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

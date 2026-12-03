@@ -32,4 +32,10 @@ codesign --force --deep --sign "${CODESIGN_IDENTITY:--}" ${CODESIGN_IDENTITY:+--
 DMG="dist/Tenon-$V-$(uname -m).dmg"; rm -f "$DMG"
 T=$(mktemp -d); cp -R "$APP" "$T/"; ln -s /Applications "$T/Applications"
 hdiutil create -quiet -volname Tenon -srcfolder "$T" -format ULFO "$DMG"; rm -rf "$T"
+# with an Apple Developer ID: notarized, so that it opens everywhere without warnings
+if [ -n "${CODESIGN_IDENTITY:-}" ] && [ -n "${NOTARY_KEY:-}" ]; then
+  codesign --sign "$CODESIGN_IDENTITY" --timestamp "$DMG"
+  xcrun notarytool submit "$DMG" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
+  xcrun stapler staple "$DMG"
+fi
 du -sh "$APP" "$DMG"
