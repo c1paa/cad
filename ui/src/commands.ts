@@ -167,6 +167,7 @@ export async function accept() {
 }
 export async function endCommand() {
   clearTimeout(timer); ctl?.abort();
+  if (S.cmd.value?.kind === "motion") { S.cmd.value.play = false; vp.value?.pose(null); }
   S.cmd.value = null; S.override.value = null; hint.value = ""; S.measured.value = null;
 }
 
@@ -216,6 +217,13 @@ export function startStudy() {
   endCommand();
   const st = S.doc.value?.studies?.[0]?.p;
   S.cmd.value = { kind: "study", comp: S.active.value.comp, field: st ? null : "support", supports: st?.supports ?? [], loads: st?.loads ?? [], quality: st?.quality ?? "normal", result: null, scale: 0 };
+}
+export function startMotion() {
+  endCommand();
+  const d = S.doc.value!, comp = S.active.value.comp, js = d.components[comp]?.joints.filter(j => j.free.length) ?? [];
+  if (!js.length) { S.toast(t("Add a joint that moves first"), "error"); return; }
+  const kept = (d as any).motions?.[0]?.p;
+  S.cmd.value = { kind: "motion", comp, joint: kept?.joint ?? js[0].id, from: kept?.from ?? "", to: kept?.to ?? "", steps: kept?.steps ?? 24, result: null, k: 0, play: false };
 }
 export function startJoint(editing?: S.Joint) {
   endCommand();

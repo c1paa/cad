@@ -465,6 +465,8 @@ pub struct View {
     pub comments: Vec<Value>,
     pub versions: Vec<Value>,
     pub studies: Vec<Value>,
+    /// motion studies: {id, name, p}
+    pub motions: Vec<Value>,
     pub branches: Vec<Value>,
     /// named sets of parameter values and switched off features
     pub configs: Vec<Value>,
@@ -542,6 +544,7 @@ impl Store {
                 "config" => v.configs.push(json!({"id": o, "name": s("name"), "params": self.get(o, "params").cloned().unwrap_or(json!({})), "suppress": self.get(o, "suppress").cloned().unwrap_or(json!([])), "pos": s("pos")})),
                 "paramlink" => v.param_links.push(json!({"id": o, "file": s("file"), "doc": s("doc")})),
                 "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
+                "motion" => v.motions.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
                 "version" => v.versions.push(json!({"id": o, "name": s("name"), "by": s("by"), "time": self.get(o, "time"), "parents": self.get(o, "parents"), "branch": self.get(o, "branch")})),
                 "branch" => v.branches.push(json!({"id": o, "name": s("name"), "doc": s("doc"), "file": self.get(o, "file"), "from": s("from"), "merged_at": self.get(o, "merged_at"), "by": s("by"), "time": self.get(o, "time")})),
                 _ => {}

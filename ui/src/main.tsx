@@ -139,7 +139,7 @@ function Canvas() {
       {S.doc.value ? <>
         {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
         <Handle /><MoveTool />
-        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.SectionPanel /><P.Timeline />
+        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><P.SectionPanel /><P.Timeline />
         {h && <div class="pane hint">{h}</div>}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
       <P.Toasts /><P.Knocks />

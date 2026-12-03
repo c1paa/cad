@@ -3,6 +3,7 @@ pub mod asm;
 pub mod describe;
 pub mod eval;
 pub mod feature;
+pub mod motion;
 pub mod geo;
 pub mod plugin;
 pub mod publish;

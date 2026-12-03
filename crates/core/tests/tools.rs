@@ -456,3 +456,50 @@ fn linked_parts_and_configurations() {
     a.ok("params_set", json!({"doc": sizes, "set": {"T": 8}}));
     wait("variables", &|| vol(&asm, "Plate") == 800.0);
 }
+
+#[test]
+fn gears_racks_and_motion() {
+    let a = A::new("motion");
+    let id = a.ok("doc_new", json!({"name": "Drive"}))["doc"].as_str().unwrap().to_string();
+    let part = |n: &str, feats: Vec<Value>| {
+        a.ok("component_add", json!({"name": n}));
+        for f in feats {
+            a.ok("feature_add", json!({"component": n, "type": f["type"], "params": f["params"]}));
+        }
+    };
+    // a big gear with an arm on top, a small gear, a rack and a post in the arm's way
+    part("big", vec![json!({"type": "cylinder", "params": {"d": 40, "h": 5}}), json!({"type": "box", "params": {"at": [17.5, 0, 5], "size": [35, 4, 3]}})]);
+    part("small", vec![json!({"type": "cylinder", "params": {"d": 20, "h": 5}})]);
+    part("rack", vec![json!({"type": "box", "params": {"size": [4, 4, 60]}})]);
+    part("post", vec![json!({"type": "box", "params": {"at": [0, 28, 0], "size": [6, 6, 10]}})]);
+    a.ok("instance_edit", json!({"instance": "post", "fixed": true}));
+    let hinge = |n: &str, at: Value| a.ok("joint_add", json!({"type": "revolute", "a": {"ref": at}, "b": {"on": n, "ref": "origin"}, "flip": true, "name": format!("{n} axle")}));
+    hinge("big", json!([0, 0, 0]));
+    hinge("small", json!([31, 0, 0]));
+    a.ok("joint_add", json!({"type": "slider", "a": {"ref": [-60, 0, 0]}, "b": {"on": "rack", "ref": "origin"}, "flip": true, "name": "rack guide"}));
+    let g = a.ok("joint_add", json!({"type": "gear", "a": "big axle", "b": "small axle", "teeth": [20, 10]}));
+    assert!(g["problem"].is_null(), "{g}");
+    a.ok("joint_add", json!({"type": "rack", "a": "big axle", "b": "rack guide", "d": 40}));
+    let at = |r: &Value, n: &str| r["instances"].as_array().unwrap().iter().find(|i| i["name"] == n).unwrap().clone();
+    let r = a.ok("joint_edit", json!({"joint": "big axle", "rot": 45}));
+    near(&at(&r, "small")["rot"][2], -90.0);
+    near(&at(&r, "rack")["at"][2], std::f64::consts::PI * 40.0 * 45.0 / 360.0);
+    // the follower is not driven by hand
+    let e = a.err("joint_edit", json!({"joint": "small axle", "rot": 10}));
+    assert!(e.contains("follows 'big axle'"), "{e}");
+    // a full turn: the arm hits the post near 90 degrees, nothing else collides
+    a.ok("joint_edit", json!({"joint": "big axle", "rot": 0}));
+    let m = a.ok("motion", json!({"joint": "big axle", "steps": 12}));
+    let t = m["text"].as_str().unwrap();
+    assert!(t.contains("big axle rot from 0° to 360° in 12 steps"), "{t}");
+    assert!(t.contains("big and post at 90°"), "{t}");
+    assert_eq!(t.matches(" and ").count(), 1, "{t}");
+    assert!(t.contains("small: turns 720°"), "{t}");
+    // kept motions play in viewers
+    a.ok("motion", json!({"action": "save", "name": "turn", "joint": "big axle", "steps": 8}));
+    let k = a.ok("motion", json!({"name": "turn", "frames": true}));
+    assert_eq!(k["frames"].as_array().unwrap().len(), 9);
+    let snap = a.e.doc(&id).unwrap().snap();
+    let sc = tenon_core::publish::scene(&snap, "root", "t").unwrap();
+    assert_eq!(sc.value["motions"][0]["frames"].as_array().unwrap().len(), 9);
+}
