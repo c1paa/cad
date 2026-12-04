@@ -63,6 +63,9 @@ Release build on an M4, from `scripts/bench.py`:
 | Eight agents build eight parts at once | 0.6 s, against 0.18 s for one part |
 | Recognising 102 features in a STEP plate | 3.3 s |
 | Memory of the engine | about 70 MB |
+| Assembly of 800 parts (400 plates, 400 screws): placing them | 0.47 s |
+| ... measuring it, a parameter change, `check` without overlaps | 2 ms, 0.27 s, 5 ms |
+| ... gaps under 2 mm between all parts | 1.5 s |
 
 ## Working on it
 

@@ -348,6 +348,22 @@ pub fn curve2(c: &Curve) -> Draw2 {
 }
 
 /// Bodies placed in assembly coordinates as kernel shapes.
+/// Mass properties of a placed body. A body that is only moved (no turn) keeps its own, shifted: no copy of the
+/// shape is made, which is what makes measuring an assembly of hundreds of parts quick. The inertia is not moved.
+pub fn placed_props(v: &Vis) -> R<tenon_kernel::Props> {
+    let m = &v.xf.0;
+    let turned = [(0, 1.0), (1, 0.0), (2, 0.0), (4, 0.0), (5, 1.0), (6, 0.0), (8, 0.0), (9, 0.0), (10, 1.0)].iter().any(|(i, x)| (m[*i] - x).abs() > 1e-12);
+    if turned {
+        return Ok(v.body.shape.transform(&v.xf)?.props());
+    }
+    let t = DVec3::new(m[3], m[7], m[11]);
+    let mut p = v.body.shape.props();
+    p.com += t;
+    p.min += t;
+    p.max += t;
+    Ok(p)
+}
+
 pub fn placed_shapes(l: &[Vis]) -> R<Vec<Shape>> {
     l.iter().map(|v| v.body.shape.transform(&v.xf)).collect()
 }

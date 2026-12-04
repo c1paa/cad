@@ -64,7 +64,7 @@ impl Measured<'_> {
             let (mut vol, mut area, mut mass, mut known) = (0.0, 0.0, 0.0, true);
             let (mut lo, mut hi) = (V3::splat(f64::INFINITY), V3::splat(f64::NEG_INFINITY));
             for v in l.iter() {
-                let p = v.body.shape.transform(&v.xf)?.props();
+                let p = crate::export::placed_props(v)?;
                 let c = &self.snap.view.comps[&v.comp];
                 let dn = crate::export::material_density(&c.material).filter(|_| !c.material.is_empty());
                 known &= dn.is_some();

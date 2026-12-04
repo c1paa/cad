@@ -182,7 +182,7 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
         let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
         let mut wsum = 0.0;
         for v in &l {
-            let p = v.body.shape.transform(&v.xf)?.props();
+            let p = crate::export::placed_props(v)?;
             let dn = crate::export::material_density(&s.view.comps[&v.comp].material).filter(|_| !s.view.comps[&v.comp].material.is_empty());
             known &= dn.is_some();
             let w = p.volume * dn.unwrap_or(1.0);
