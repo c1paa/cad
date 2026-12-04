@@ -148,7 +148,20 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
         return Ok(Reply { value: json!({"ok": ok, "groups": v}), images });
     }
     let steps = a["steps"].as_array().ok_or("give 'steps' or 'parallel'")?;
-    let (o, images, ok) = run_steps(c, steps, common, go_on);
+    let atomic = a["atomic"].as_bool().unwrap_or(false);
+    if atomic && go_on {
+        return Err("'atomic' and 'continue_on_error' contradict each other".into());
+    }
+    // where every open document stands, to come back to when a step fails
+    let marks: Vec<(Arc<crate::engine::Doc>, usize)> = if atomic { c.e.docs.read().values().map(|d| (d.clone(), c.e.undo_depth(d, c.by()))).collect() } else { vec![] };
+    let (mut o, images, ok) = run_steps(c, steps, common, go_on);
+    if atomic && !ok {
+        let n: usize = marks.iter().map(|(d, m)| c.e.back_to(d, c.by(), *m)).sum();
+        if let Some(l) = o.iter_mut().rev().find(|x| x["skipped"].is_number()) {
+            l["note"] = json!("nothing stays: the batch was atomic");
+        }
+        o.push(json!({"rolled_back": n, "note": "the batch was atomic: every change it made is taken back, documents look as before it"}));
+    }
     Ok(Reply { value: json!({"ok": ok, "steps": o}), images })
 }
 
@@ -310,8 +323,8 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "guide", group: "help", doc: "Instructions for working with Tenon. Read topic 'start' first; others: references, sketches, assemblies, teamwork, strength, checking, plugins, import, api.", props: r#"{"topic":{"type":"string","description":"default start"}}"#, required: &[], read: true, run: guide },
     Tool {
         name: "batch", group: "automation",
-        doc: "Runs many tool calls at once, much faster than one by one. Later steps use results of earlier ones through {name.path} in strings: {\"steps\":[{\"tool\":\"sketch\",\"as\":\"s\",\"args\":{...}},{\"tool\":\"feature_add\",\"as\":\"b\",\"args\":{\"type\":\"extrude\",\"params\":{\"profile\":\"{s.id}\",\"distance\":10}}},{\"tool\":\"feature_add\",\"args\":{\"type\":\"fillet\",\"params\":{\"edges\":\"{b.id}.end\",\"r\":2}}}]}. 'parallel' takes several step lists that run at the same time on different components or documents. After an error the steps before it stay done. 'doc' and 'component' apply to all steps.",
-        props: r#"{"doc":null,"component":null,"steps":{"type":"array","items":{"type":"object"},"description":"[{tool, args, as}]"},"parallel":{"type":"array","items":{"type":"array","items":{"type":"object"}},"description":"independent step lists"},"continue_on_error":{"type":"boolean","description":"default: stop at the first error"},"report":{"type":"string","enum":["brief","full"],"description":"full: every step with all faces and bodies; default: only the last one"}}"#,
+        doc: "Runs many tool calls at once, much faster than one by one. Later steps use results of earlier ones through {name.path} in strings: {\"steps\":[{\"tool\":\"sketch\",\"as\":\"s\",\"args\":{...}},{\"tool\":\"feature_add\",\"as\":\"b\",\"args\":{\"type\":\"extrude\",\"params\":{\"profile\":\"{s.id}\",\"distance\":10}}},{\"tool\":\"feature_add\",\"args\":{\"type\":\"fillet\",\"params\":{\"edges\":\"{b.id}.end\",\"r\":2}}}]}. 'parallel' takes several step lists that run at the same time on different components or documents. After an error the steps before it stay done, unless 'atomic' takes them all back. 'doc' and 'component' apply to all steps.",
+        props: r#"{"doc":null,"component":null,"steps":{"type":"array","items":{"type":"object"},"description":"[{tool, args, as}]"},"parallel":{"type":"array","items":{"type":"array","items":{"type":"object"}},"description":"independent step lists"},"continue_on_error":{"type":"boolean","description":"default: stop at the first error"},"atomic":{"type":"boolean","description":"all or nothing: when a step fails, every change of the batch is taken back"},"report":{"type":"string","enum":["brief","full"],"description":"full: every step with all faces and bodies; default: only the last one"}}"#,
         required: &[], read: false, run: batch,
     },
     Tool {
