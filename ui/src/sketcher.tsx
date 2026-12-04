@@ -31,7 +31,7 @@ export async function edit(args: any, label?: string) {
 export function setTool(tool: string) {
   S.sketching.value = { ...S.sketching.value!, tool };
   pts.value = []; snaps.value = [];
-  const H: any = { line: "Pick the first point", rect: "Pick the first corner", crect: "Pick the centre", circle: "Pick the centre", arc: "Pick the first point", polygon: "Pick the centre", slot: "Pick the first point", spline: "Pick the first point", spoint: "Pick where it goes", text: "Pick where it goes", sfillet: "Pick two lines that share a corner", trim: "Click the piece to remove", project: "Pick an edge of the model", dimension: "Select geometry to dimension" };
+  const H: any = { line: "Pick the first point", rect: "Pick the first corner", crect: "Pick the centre", circle: "Pick the centre", arc: "Pick the first point", polygon: "Pick the centre", slot: "Pick the first point", spline: "Pick the first point", spoint: "Pick where it goes", text: "Pick where it goes", sfillet: "Pick two lines that share a corner", schamfer: "Pick two lines that share a corner", extend: "Click a line near the end to lengthen", trim: "Click the piece to remove", project: "Pick an edge of the model", dimension: "Select geometry to dimension" };
   hint.value = H[tool] ? t(H[tool]) : "";
   if (tool !== "select") skSel.value = [];
 }
@@ -133,7 +133,7 @@ export function SketchLayer() {
   const k = S.sketching.value, v = view(), f = frame(), w = vp.value;
   if (!k || !v || !f || !w) return null;
   const at = (p: P): P => w.project([0, 1, 2].map(i => f.o[i] + f.x[i] * p[0] + f.y[i] * p[1]) as any);
-  const tool = k.tool, draw = !["select", "dimension", "trim", "sfillet", "project"].includes(tool);
+  const tool = k.tool, draw = !["select", "dimension", "trim", "extend", "sfillet", "schamfer", "project"].includes(tool);
   const xy = (e: MouseEvent): P => { const r = svg.current!.getBoundingClientRect(); return w.onPlane(f, e.clientX - r.left, e.clientY - r.top) ?? [0, 0]; };
   const path = (l: P[]) => l.map((p, i) => { const q = at(p); return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("");
   const tol = 9 * w.scale;
@@ -186,7 +186,7 @@ export function SketchLayer() {
       const r = dist(l[0], l[1]);
       if (r < 1e-6) return;
       if (tool === "circle") await done({ type: "circle", center: l[0], d: r3(2 * r), dims: false }, ids => [...tie(ids[0] + ".c", sn[0]), ...(sn[1]?.ref && sn[1].pt && sn[1].ref !== "o" ? [{ type: "coincident", of: [sn[1].ref, ids[0]] }] : [])]);
-      else { const s = +(prompt(t("Number of sides"), "6") ?? 0); if (s >= 3) await done({ type: "polygon", center: l[0], n: s, d: r3(2 * r), dims: false }, ids => tie(ids[s] + ".c", sn[0])); }
+      else S.dialog.value = { kind: "ask", title: t("Polygon"), label: t("Number of sides"), value: "6", ok: async (v: string) => { const s = Math.round(+v); if (s >= 3) await done({ type: "polygon", center: l[0], n: s, d: r3(2 * r), dims: false }, ids => tie(ids[s] + ".c", sn[0])); } };
       hint.value = t("Pick the centre");
     } else if (tool === "arc") {
       if (n === 1) { hint.value = t("Pick the end"); return keep(); }
@@ -204,7 +204,7 @@ export function SketchLayer() {
       hint.value = t("Pick the first point");
     } else if (tool === "spline") { keep(); hint.value = t("Enter to finish"); }
     else if (tool === "spoint") await done({ type: "point", p: c.p, dims: false }, ids => tie(ids[0], c.snap));
-    else if (tool === "text") { const s = prompt(t("Text")); if (s) await done({ type: "text", text: s, at: c.p, size: r3(w!.half / 10) }); }
+    else if (tool === "text") { const at = c.p, size = r3(w!.half / 10); S.dialog.value = { kind: "ask", title: t("Text"), label: t("Text"), value: "", ok: async (x: string) => { if (x) await done({ type: "text", text: x, at, size }); } }; }
   }
   const finishSpline = async () => { if (pts.value.length > 1) { const l = pts.value; pts.value = []; snaps.value = []; const closed = dist(l[0], l[l.length - 1]) < tol && l.length > 3; await edit({ add: [{ type: "spline", pts: closed ? l.slice(0, -1) : l, closed, ...cst }] }, t("Spline")); } };
 
@@ -258,11 +258,20 @@ export function SketchLayer() {
       if (!s?.ent || s.ent.type !== "line") return;
       const l = [...skSel.value.filter(x => x !== s.ref), s.ref];
       if (l.length < 2) { skSel.value = l; return; }
-      const r = prompt(t("Radius"), "3");
       skSel.value = [];
-      if (r) await edit({ fillet: [{ lines: l, r: isNaN(+r) ? r : +r }] }, t("Fillet"));
+      // a dialog of our own: the native window has no prompt()
+      S.dialog.value = { kind: "ask", title: t("Fillet"), label: t("Radius"), value: "3", ok: (r: string) => r && edit({ fillet: [{ lines: l, r: isNaN(+r) ? r : +r }] }, t("Fillet")) };
       return;
     }
+    if (tool === "schamfer") {
+      if (!s?.ent || s.ent.type !== "line") return;
+      const l = [...skSel.value.filter(x => x !== s.ref), s.ref];
+      if (l.length < 2) { skSel.value = l; return; }
+      skSel.value = [];
+      S.dialog.value = { kind: "ask", title: t("Chamfer"), label: t("Distance"), value: "2", ok: (d: string) => d && edit({ chamfer: [{ lines: l, d: isNaN(+d) ? d : +d }] }, t("Chamfer")) };
+      return;
+    }
+    if (tool === "extend" && s?.ent) { await edit({ extend: { entity: s.ref, at: R(p) } }, t("Extend")); return; }
     if (tool === "project") { const m = modelEdge(e); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: S.asRef(m), construction: false }] }, t("Project")); return; }
     if (tool === "trim" && s?.ent) await edit({ trim: { entity: s.ref, at: R(p) } }, t("Trim"));
   }

@@ -60,6 +60,8 @@ const I: Record<string, [string?, string?, string?]> = {
   spoint: [, "M12 5v14M5 12h14"],
   text: [, "M5 6V4h14v2M12 4v16M9 20h6"],
   sfillet: [, "M4 20v-8M12 4h8", "M4 12a8 8 0 018-8"],
+  schamfer: [, "M4 20v-8M12 4h8", "M4 12l8-8"],
+  extend: [, "M4 12h8M20 4v16", "M12 12h8M16 9l3 3-3 3"],
   trim: [, "M4 19L14 9M20 5l-3 3M4 5l16 14", "M14 5l5 5M19 5l-5 5"],
   project: ["M3 17l5-4h13l-5 4z", "M3 17l5-4h13l-5 4z", "M9 3h7v4H9zM10 9v3M15 9v3"],
   dimension: [, "M4 5v14M20 5v14", "M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"],

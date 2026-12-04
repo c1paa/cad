@@ -49,7 +49,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
-      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("trim", "Trim", "t"), { id: "skoffset", label: "Offset curves", icon: "offset_face", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), { id: "skoffset", label: "Offset curves", icon: "offset_face", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
       ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
     ],
   };
@@ -175,7 +175,7 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
           { label: t("Isolate"), icon: "eye", run: () => isolate(path) },
         ] : [{ label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) }]),
         { label: t("Colour"), icon: "shade", run: () => color(c.color || c.bodies[0]?.color, v => S.run("component_edit", { component: c.id, color: v })) },
-        { label: t("Material") + "…", icon: "properties", run: async () => { const v = prompt(t("Material") + " (steel, aluminium, PLA, PETG, oak…)", c.material); if (v != null) S.run("component_edit", { component: c.id, material: v }); } },
+        { label: t("Material") + "…", icon: "properties", run: async () => { const v = await S.ask(t("Material") + " (steel, aluminium, PLA, PETG, oak…)", c.material, t("Material")); if (v != null) S.run("component_edit", { component: c.id, material: v }); } },
         { label: t("Export") + "…", icon: "export", run: () => { C.activate(c.id, path); S.dialog.value = { kind: "export" }; } },
         ...(inst ? [{ hr: true }, ...linkMenu(c)] : []),
         ...(inst ? [{ label: t("Delete"), icon: "close", run: () => S.run("instance_edit", { instance: inst.id, delete: true }) }] : []),
@@ -190,7 +190,7 @@ function linkMenu(c: Comp): any[] {
     { label: t("Configuration") + "…", icon: "properties", run: async () => {
       const r = await api.tool("configure", { doc: l.doc }).catch(() => null);
       const names = r?.configurations?.map((x: any) => x.name) ?? [];
-      const v = prompt(t("Configuration") + (names.length ? " (" + names.join(", ") + ")" : "") + "; " + t("empty for the default"), l.config ?? "");
+      const v = await S.ask(t("Configuration") + (names.length ? " (" + names.join(", ") + ")" : "") + "; " + t("empty for the default"), l.config ?? "", t("Configuration"));
       if (v != null) S.run("component_link", { action: "config", component: c.id, config: v || null });
     } },
     { label: t("Bring back into assembly"), icon: "component", run: () => S.run("component_link", { action: "embed", component: c.id }) },
@@ -225,7 +225,7 @@ export function Browser() {
 export const featureMenu = (f: Feature) => [
   f.type === "sketch" ? { label: t("Edit Sketch"), icon: "sketch", run: () => C.editSketch(f.id) } : { label: t("Edit"), icon: f.type, run: () => C.startFeature(f.type, f) },
   ...(f.type === "sketch" ? [{ label: t("Extrude"), icon: "extrude", run: () => { S.sel.value = [{ kind: "sketch", ref: f.id, comp: f.component, path: S.active.value.path }]; C.startFeature("extrude"); } }] : []),
-  { label: t("Rename"), icon: "text", run: () => { const v = prompt(t("Name"), f.name); if (v) S.run("feature_edit", { feature: f.id, name: v }); } },
+  { label: t("Rename"), icon: "text", run: async () => { const v = await S.ask(t("Name"), f.name, t("Rename")); if (v) S.run("feature_edit", { feature: f.id, name: v }); } },
   { label: t(f.suppressed ? "Unsuppress" : "Suppress"), icon: "eyeoff", run: () => S.run("feature_edit", { feature: f.id, suppressed: !f.suppressed, force: true }) },
   { label: t("Delete"), icon: "close", run: () => S.run("feature_delete", { features: [f.id] }) },
 ];
@@ -479,7 +479,7 @@ export function MotionPanel() {
     };
     tm.current = requestAnimationFrame(go);
   };
-  const save = () => { const n = prompt(t("Name"), d.motions?.[0]?.name ?? (ru ? "Движение" : "Motion")); if (n) S.run("motion", { ...args(), action: "save", name: n }); };
+  const save = async () => { const n = await S.ask(t("Name"), d.motions?.[0]?.name ?? (ru ? "Движение" : "Motion")); if (n) S.run("motion", { ...args(), action: "save", name: n }); };
   const r = c.result, hits: any[] = r?.collisions ?? [], at = r ? r.values[c.k] : 0;
   const lines: string[] = r ? String(r.text).trim().split("\n") : [];
   return (
@@ -569,9 +569,11 @@ function Params() {
 function Configs() {
   const d = S.doc.value!, cfgs = d.configs ?? [], links = d.param_links ?? [];
   const own = d.params.filter(p => !String(p.id).startsWith("link:"));
-  const save = () => {
-    const n = prompt(t("Configuration name"), d.config || "");
-    if (n) S.run("configure", { action: "save", name: n, params: Object.fromEntries(own.map(p => [p.name, p.expr])) });
+  const save = async () => {
+    const n = await S.ask(t("Configuration name"), d.config || "");
+    if (n) await S.run("configure", { action: "save", name: n, params: Object.fromEntries(own.map(p => [p.name, p.expr])) });
+    // the question took the place of the parameters: bring them back
+    S.dialog.value = { kind: "params" };
   };
   const use = async () => {
     const p = await api.pickOpen(t("Document with variables"), ["tenon"]);
@@ -614,7 +616,7 @@ function Catalogue({ reload }: { reload: () => void }) {
   const find = () => { r.value = null; api.tool("catalog", { query: q.value }).then(x => (r.value = x)).catch(e => (r.value = { packages: [], unreachable: [String(e)] })); };
   useEffect(find, []);
   const install = async (p: any) => { busy.value = p.name; const x = await S.run("catalog", { action: "install", name: p.name, source: p.source }); busy.value = ""; if (x) { S.toast((ru ? "Установлено: " : "Installed: ") + x.features.join(", ")); reload(); find(); } };
-  const add = () => { const u = prompt(ru ? "Адрес каталога или папка с index.json" : "Catalogue address, or a folder with index.json"); if (u) S.run("catalog", { action: "sources", add: u }).then(find); };
+  const add = async () => { const u = await S.ask(ru ? "Адрес каталога или папка с index.json" : "Catalogue address, or a folder with index.json"); if (u) S.run("catalog", { action: "sources", add: u }).then(find); };
   return <>
     <div class="row"><input class="grow" autofocus placeholder={t("Search")} value={q.value} onInput={e => (q.value = e.currentTarget.value)} onKeyDown={e => e.key === "Enter" && find()} /><button class="btn" onClick={find}>{t("Search")}</button><button class="btn" onClick={add}>{ru ? "Добавить каталог" : "Add catalogue"}</button></div>
     {!r.value ? <p>{ru ? "Ищу…" : "Looking…"}</p> : <div class="cards">{r.value.packages.map((p: any) => <div class="card"><b>{p.label || p.name}</b><small>{p.doc}</small><small style={{ color: "var(--faint)" }}>{p.author} · v{p.version}</small><button class="btn" disabled={p.installed || busy.value === p.name} onClick={() => install(p)}>{p.installed ? (ru ? "Установлено" : "Installed") : busy.value === p.name ? "…" : ru ? "Установить" : "Install"}</button></div>)}</div>}
@@ -702,7 +704,7 @@ function Graph() {
   const heads = x.branches.filter((b: any) => b.state !== "missing");
   const col = (l: number) => ["#e8590c", "#1f6fd6", "#2c8a4b", "#9c36b5", "#c92a2a", "#0c8599"][l % 6];
   const act = async (a: any) => { const r = await S.run("branch", { doc: id, ...a }); if (r) { await S.loadState(); if (r.doc && a.action !== "merge") S.show(r.doc); load(); if (r.conflicts) S.toast((ru ? "Конфликтов: " : "Conflicts: ") + r.conflicts.length + ". " + r.conflicts.slice(0, 3).map((c: any) => `${c.name}.${c.field}`).join(", "), "error"); else if (a.action === "merge") S.toast(ru ? `Влито изменений: ${r.changes_taken}` : `Changes taken: ${r.changes_taken}`); } };
-  const branchFrom = (v?: any) => { const n = prompt(ru ? "Имя ветки" : "Branch name"); if (n) act({ action: "create", name: n, ...(v ? { from: v.id } : {}) }); };
+  const branchFrom = async (v?: any) => { const n = await S.ask(ru ? "Имя ветки" : "Branch name"); if (n) act({ action: "create", name: n, ...(v ? { from: v.id } : {}) }); };
   return <div class="graph">
     <div class="row" style={{ flexWrap: "wrap" }}>{lanes.map((l, i) => { const h = heads.find((b: any) => b.branch === l); return <span class="person"><i style={{ width: "10px", height: "10px", borderRadius: "5px", background: col(i), display: "inline-block" }} /><b>{l}</b>{h?.current ? <small style={{ color: "var(--dim)" }}>{ru ? " (открыта)" : " (here)"}</small> : <>{h?.state === "merged" && <small style={{ color: "var(--dim)" }}>{ru ? " влита" : " merged"}</small>}<button class="btn" onClick={() => act({ action: "open", name: l })}>{ru ? "Открыть" : "Open"}</button>{h?.state !== "parent" && <button class="btn" onClick={() => act({ action: "merge", from: l })}>{ru ? "Влить сюда" : "Merge here"}</button>}</>}</span>; })}<span class="grow" /><button class="btn" onClick={() => branchFrom()}>{ru ? "Новая ветка" : "New branch"}</button></div>
     <div style={{ position: "relative", minHeight: Y(vs.length) + "px" }}>
@@ -810,6 +812,7 @@ function KeysDlg() {
 /** A question with one answer, such as a distance. */
 function Ask() {
   const d = S.dialog.value, v = useSignal(d.value ?? ""), go = () => { S.dialog.value = null; d.ok(v.value); };
+  useEffect(() => () => { if (S.dialog.value !== d) d.cancel?.(); }, []);
   return <Win title={d.title} foot={<><button class="btn" onClick={() => (S.dialog.value = null)}>{t("Cancel")}</button><button class="btn pri" onClick={go}>{t("OK")}</button></>}>
     <div class="fld"><label>{d.label}</label><input list="params" ref={x => { x?.focus(); }} value={v.value} onInput={e => (v.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} /></div>
     {d.note && <p style={{ color: "var(--dim)" }}>{d.note}</p>}

@@ -52,6 +52,10 @@ export const toasts = signal<{ id: number; text: string; kind: "error" | "info" 
 export const busy = signal(0);
 export const panel = signal<string | null>(null);
 export const dialog = signal<any>(null);
+/** Asks for one line of text in a dialog of the window (the native window has no prompt()). Null when cancelled. */
+export function ask(label: string, value = "", title?: string): Promise<string | null> {
+  return new Promise(res => { dialog.value = { kind: "ask", title: title ?? label, label, value, ok: (v: string) => res(v), cancel: () => res(null) }; });
+}
 export const knocks = signal<any[]>([]);
 export const menu = signal<{ x: number; y: number; items: any[] } | null>(null);
 export const people = signal<Record<string, any>>({});
