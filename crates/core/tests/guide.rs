@@ -14,7 +14,7 @@ fn examples_work() {
     let e = Engine::new(dir.join("home"));
     let s = Session::new("reader");
     let ok = |n: &str, a: Value| call(&e, &s, n, &a).map(|r| r.value).unwrap_or_else(|m| panic!("{n} {a}: {m}"));
-    for t in ["start", "references", "sketches", "assemblies", "teamwork", "strength", "plugins", "import", "api"] {
+    for t in ["start", "references", "sketches", "assemblies", "teamwork", "strength", "checking", "plugins", "import", "api"] {
         assert!(ok("guide", json!({"topic": t}))["text"].as_str().unwrap().len() > 500);
     }
     // start
@@ -78,4 +78,18 @@ fn gearbox_example_turns() {
     names.sort();
     names.dedup();
     assert_eq!((n, names.len()), (13, 13), "{names:?}");
+}
+
+#[test]
+fn checking_examples_work() {
+    let dir = std::env::temp_dir().join(format!("tenon-guide-check-{}", std::process::id()));
+    let e = Engine::new(dir.join("home"));
+    let s = Session::new("reader");
+    let ok = |n: &str, a: Value| call(&e, &s, n, &a).map(|r| r.value).unwrap_or_else(|m| panic!("{n} {a}: {m}"));
+    ok("doc_new", json!({"name": "Check"}));
+    ok("feature_add", json!({"type": "box", "params": {"size": [60, 40, 15]}}));
+    let r = ok("require", serde_json::from_str(&block("checking", "json", 0)).unwrap());
+    assert_eq!(r["requirements"][0]["state"], "pass", "{r}");
+    let q = ok("query", serde_json::from_str(&block("checking", "json", 1)).unwrap());
+    assert_eq!(q["ok"], true, "{q}");
 }
