@@ -286,7 +286,13 @@ fn version(c: &Cx, a: &Value) -> R<Reply> {
             Ok(json!({"restored": v["name"], "changes": n}).into())
         }
         "list" => Ok(json!({"versions": d.snap().view.versions}).into()),
-        x => Err(format!("unknown action '{x}' (save, restore, list)")),
+        "compare" => {
+            if name.is_empty() {
+                return Err("compare needs 'name': the version to compare with; 'with' is the other side, default the document now".into());
+            }
+            Ok(super::branch::compare_versions(c, &d, name, a["with"].as_str().unwrap_or("")).map(Reply::from)?)
+        }
+        x => Err(format!("unknown action '{x}' (save, restore, list, compare)")),
     }
 }
 
@@ -428,7 +434,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool { name: "undo", group: "documents", doc: "Undoes your own last changes; work of others stays.", props: r#"{"doc":null,"steps":{"type":"integer","description":"how many, default 1"},"redo":{"type":"boolean","description":"redo instead"}}"#, required: &[], read: false, run: undo },
     Tool { name: "history", group: "documents", doc: "Recent changes: who did what.", props: r#"{"doc":null,"limit":{"type":"integer","description":"default 30"}}"#, required: &[], read: true, run: history },
-    Tool { name: "version", group: "documents", doc: "Named versions of a document: save one before a risky change, list them, or restore one.", props: r#"{"doc":null,"action":{"type":"string","enum":["save","list","restore"],"description":"default list"},"name":{"type":"string","description":"version name or id"}}"#, required: &[], read: false, run: version },
+    Tool { name: "version", group: "documents", doc: "Named versions of a document: save one before a risky change, list them, restore one, or compare one with another or with the document now: features and parameters that changed, and the geometry (volume added and removed, size, faces).", props: r#"{"doc":null,"action":{"type":"string","enum":["save","list","restore","compare"],"description":"default list"},"name":{"type":"string","description":"version name or id"},"with":{"type":"string","description":"compare: the other version; default the document now"}}"#, required: &[], read: false, run: version },
     Tool {
         name: "params_set", group: "documents",
         doc: "Creates, changes or deletes (null) named parameters and returns them all. Values are expressions with units: 40, \"2 in\", \"width/2 - wall\". Any length, angle or count in the model can use them.",

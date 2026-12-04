@@ -712,9 +712,26 @@ function Graph() {
         {vs.map((v, i) => <circle cx={X(lane(v))} cy={Y(i)} r={(v.parents ?? []).length > 1 ? 6 : 5} fill={col(lane(v))} />)}
       </svg>
       <div class="row" style={{ height: H + "px", marginLeft: W + 6 + "px", color: "var(--dim)" }}>{ru ? "сейчас" : "now"}</div>
-      {vs.map(v => <div class="row" style={{ height: H + "px", marginLeft: W + 6 + "px" }}><b class="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}</b><span style={{ color: "var(--dim)", whiteSpace: "nowrap" }}>{v.by}, {ago(v.time)}</span>{(v.branch ?? "main") === x.branch && <button class="btn" onClick={() => S.run("version", { action: "restore", name: v.id }).then(load)}>{t("Restore")}</button>}<button class="btn" title={ru ? "Ветка от этой версии" : "Branch from this version"} onClick={() => branchFrom(v)}>⑂</button></div>)}
+      {vs.map(v => <div class="row" style={{ height: H + "px", marginLeft: W + 6 + "px" }}><b class="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.name}</b><span style={{ color: "var(--dim)", whiteSpace: "nowrap" }}>{v.by}, {ago(v.time)}</span>{(v.branch ?? "main") === x.branch && <button class="btn" onClick={() => S.run("version", { action: "restore", name: v.id }).then(load)}>{t("Restore")}</button>}<button class="btn" title={ru ? "Ветка от этой версии" : "Branch from this version"} onClick={() => branchFrom(v)}>⑂</button><button class="btn" title={ru ? "Что изменилось с этой версии" : "What changed since this version"} onClick={() => compareWith(v)}>≠</button></div>)}
     </div>
   </div>;
+}
+/** What changed since a version, in words: features, parameters, and volume added or removed. */
+async function compareWith(v: any) {
+  const r = await S.run("version", { action: "compare", name: v.id }), ru = lang.value === "ru";
+  if (!r) return;
+  const L: string[] = [];
+  if (r.same) L.push(ru ? "Ничего не изменилось." : "Nothing changed.");
+  for (const p of r.parameters ?? []) L.push(`${p.name}: ${p.was ?? "—"} → ${p.now ?? "—"}`);
+  for (const c of r.components ?? []) {
+    const g = c.geometry, head = c.component || "";
+    if (c.change) { L.push(`${head}: ${c.change === "added" ? (ru ? "добавлен" : "added") : ru ? "удалён" : "removed"}`); continue; }
+    if (c.features_added) L.push(`${head}: + ${c.features_added.join(", ")}`);
+    if (c.features_removed) L.push(`${head}: − ${c.features_removed.join(", ")}`);
+    for (const f of c.features_changed ?? []) L.push(`${head}: ${f.feature} ${(f.params ?? []).map((p: any) => `${p.param} ${JSON.stringify(p.was)} → ${JSON.stringify(p.now)}`).join(", ")}${f.sketch ? (ru ? " (эскиз)" : " (sketch)") : ""}`);
+    if (g && g !== "same") L.push(`${head}: ${ru ? "объём" : "volume"} +${num(g.added_volume)} / −${num(g.removed_volume)} mm³, ${ru ? "габарит" : "size"} ${c.a.size.map((x: number) => num(x, 1)).join("×")} → ${c.b.size.map((x: number) => num(x, 1)).join("×")}`);
+  }
+  S.dialog.value = { kind: "text", title: `${v.name} → ${ru ? "сейчас" : "now"}`, lines: L };
 }
 function History() {
   const n = useSignal(""), d = S.doc.value!, c = useSignal("");

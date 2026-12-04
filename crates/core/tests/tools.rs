@@ -603,3 +603,26 @@ fn walls_gaps_and_overhangs_in_numbers() {
     near(&c["min_gap"], (8.5f64 * 8.5 + 100.0).sqrt());
     assert!(a.ok("query", json!({"what": "clearance"}))["close"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn versions_compare_by_geometry() {
+    let a = A::new("vercmp");
+    a.ok("doc_new", json!({"name": "Block"}));
+    a.ok("params_set", json!({"set": {"h": 10}}));
+    let r = a.ok("feature_add", json!({"type": "box", "params": {"size": [20, 20, "h"]}}));
+    let id = r["id"].as_str().unwrap().to_string();
+    a.ok("version", json!({"action": "save", "name": "v1"}));
+    let same = a.ok("version", json!({"action": "compare", "name": "v1"}));
+    assert_eq!(same["same"], true, "{same}");
+    a.ok("params_set", json!({"set": {"h": 15}}));
+    a.ok("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{id}.top")}, "r": 2}}));
+    let d = a.ok("version", json!({"action": "compare", "name": "v1"}));
+    assert_eq!(d["parameters"][0]["name"], "h", "{d}");
+    let c = &d["components"][0];
+    assert_eq!(c["features_added"].as_array().unwrap().len(), 1, "{d}");
+    near(&c["a"]["size"][2], 10.0);
+    near(&c["b"]["size"][2], 15.0);
+    assert!(c["geometry"]["added_volume"].as_f64().unwrap() > 1000.0, "{d}");
+    // the old version did not disturb the document
+    near(&a.ok("measure", json!({}))["size"][2], 15.0);
+}
