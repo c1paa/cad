@@ -92,3 +92,7 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .kb.own { border-color: var(--accent); } .kb.on { background: var(--accent); color: #fff; }
 .ctxbar { display: flex; gap: 2px; padding: 4px; z-index: 6; }
 .ctxbar .ib { width: 32px; height: 32px; }
+:root { --ui-zoom: 1; }
+.bar, .pane, .modal .win, .pal, .toasts { zoom: var(--ui-zoom); }
+/* placed at the pointer in screen coordinates: not scaled */
+.pane.ctxbar, .pane.hint { zoom: 1; }

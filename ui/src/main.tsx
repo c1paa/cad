@@ -14,6 +14,7 @@ import type { Sel, V3 } from "./store";
 import { camTick, THREE, vec, Viewport } from "./viewport";
 
 if (api.isNative) document.documentElement.classList.add("native");
+P.applyScale();
 // errors of the interface go to the same log as the program's
 let sent = 0;
 const report = (message: string, stack?: string) => { if (sent++ < 50) api.post("/api/log", { message, stack }).catch(() => {}); };

@@ -765,6 +765,7 @@ function Settings() {
       <div class="fld"><label>{t("Your name")}</label><input defaultValue={api.getMe()} onChange={e => save({ name: e.currentTarget.value })} /></div>
       <div class="fld"><label>{t("Colour")}</label><input type="color" defaultValue={s.color ?? "#e8590c"} onChange={e => save({ color: e.currentTarget.value })} /></div>
       <div class="fld"><label>{t("Language")}</label><select value={lang.value} onChange={e => setLang(e.currentTarget.value as any)}><option value="en">English</option><option value="ru">Русский</option></select></div>
+      <div class="fld"><label>{t("Interface size")}</label><select value={localStorage.getItem("uiScale") ?? "1"} onChange={e => { localStorage.setItem("uiScale", e.currentTarget.value); applyScale(); }}>{["1", "1.15", "1.3", "1.5"].map(v => <option value={v}>{Math.round(+v * 100)}%</option>)}</select></div>
       <div class="fld"><label>{t("Commands next to the selection")}</label><input type="checkbox" checked={S.opts.value.ctxbar} onChange={e => { const on = e.currentTarget.checked; localStorage.setItem("ctxbar", on ? "on" : "off"); S.opts.value = { ...S.opts.value, ctxbar: on }; }} /></div>
       <div class="fld"><label>{t("Theme")}</label><select value={S.opts.value.theme} onChange={e => { localStorage.setItem("theme", e.currentTarget.value); S.opts.value = { ...S.opts.value, theme: e.currentTarget.value }; }}>{[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => <option value={v}>{t(l)}</option>)}</select></div>
       <p>Tenon {S.app.value.version}</p>
@@ -842,6 +843,13 @@ function Bom() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
   return <Win title={t("Parts List")} wide>{m.value && <table><thead><tr><th>{t("Part")}</th><th style={{ textAlign: "right" }}>{t("Quantity")}</th><th>{t("Material")}</th><th style={{ textAlign: "right" }}>{t("Volume")}, cm³</th><th style={{ textAlign: "right" }}>{t("Mass")}, g</th></tr></thead><tbody>{m.value.parts.map((p: any) => <tr><td>{p.name}</td><td class="n">{p.quantity}</td><td>{p.material}</td><td class="n">{num(p.volume_cm3, 2)}</td><td class="n">{p.mass_g != null ? num(p.mass_g, 1) : "—"}</td></tr>)}<tr><td colspan={4} /><td class="n"><b>{num(m.value.total_mass_g, 1)}</b></td></tr></tbody></table>}</Win>;
+}
+/** Larger text and controls for those who need them: the whole window scales. */
+export function applyScale() {
+  let k = 1;
+  try { k = +(localStorage.getItem("uiScale") ?? "1") || 1; } catch {}
+  // panels and bars grow; the 3D view and what is placed at the pointer keep their coordinates
+  document.documentElement.style.setProperty("--ui-zoom", String(k));
 }
 export function Dialogs() {
   const d = S.dialog.value;
