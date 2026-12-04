@@ -40,6 +40,9 @@ function Canvas() {
       }),
       effect(marks),
       effect(() => { const h = S.hover.value; v.mark(v.hov, h ? [h] : [], "#57a0f0", 0.22, 3); }),
+      // a command or a sketch works on the whole history: the marker goes back to the end
+      effect(() => { if ((S.cmd.value || S.sketching.value) && S.rollAt.peek()) S.rollAt.value = null; }),
+      effect(() => { S.docId.value; S.active.value; if (S.rollAt.peek()) { S.rollAt.value = null; S.override.value = null; } }),
     ];
     function marks() {
       const c = S.cmd.value;

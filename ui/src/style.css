@@ -97,3 +97,7 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 /* placed at the pointer in screen coordinates: not scaled */
 .pane.ctxbar, .pane.hint { zoom: 1; }
 .dimval { position: absolute; padding: 1px 6px; border-radius: 5px; background: var(--pane-solid); border: 1px solid var(--accent); color: var(--text); font: 12px ui-monospace, monospace; cursor: text; pointer-events: auto; white-space: nowrap; }
+.time .fi { position: relative; }
+.time .mk { width: 5px; align-self: stretch; min-height: 24px; margin: 0 3px; border-radius: 3px; background: var(--accent); cursor: grab; flex: none; }
+.time .fi .mk { position: absolute; right: -6px; top: 0; bottom: 0; margin: 0; }
+.time .mk.on { opacity: .4; }

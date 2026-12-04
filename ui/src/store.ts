@@ -65,6 +65,8 @@ export const cmd = signal<any>(null);
 export const sketching = signal<{ id: string; tool: string; construction: boolean } | null>(null);
 /** replaces the computed state of one component while something is edited */
 export const override = signal<{ comp: string; state: any; hot?: string } | null>(null);
+/** the history marker: the model is shown as it was right after this feature; null shows all */
+export const rollAt = signal<string | null>(null);
 export const hiddenItems = signal<Record<string, boolean>>({});
 export const opts = signal({ edges: true, wire: false, persp: false, grid: true, theme: localStorage.getItem("theme") || "system", ctxbar: localStorage.getItem("ctxbar") !== "off" });
 export const section = signal<any>(null);
