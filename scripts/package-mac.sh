@@ -29,11 +29,18 @@ scripts/build-occt.sh
 # when the system still runs out of memory it kills a compiler (SIGKILL); what is done stays, so go on with fewer at once
 if ! cargo build --release -p tenon -j "$jobs" 2>&1 | tee -a "$LOG"; then
   grep -q "SIGKILL" "$LOG" || exit 1
-  echo "The system ran out of memory and stopped a compiler. Going on with 2 at a time…" | tee -a "$LOG"
+  echo "A compiler was killed (SIGKILL), maybe for lack of memory. Going on with 2 at a time…" | tee -a "$LOG"
   if ! cargo build --release -p tenon -j 2 2>&1 | tee -a "$LOG"; then
     [ "$(grep -c SIGKILL "$LOG")" -ge 2 ] || exit 1
     echo "Again. Going on with one at a time; close other programs if you can…" | tee -a "$LOG"
-    cargo build --release -p tenon -j 1 2>&1 | tee -a "$LOG"
+    if ! cargo build --release -p tenon -j 1 2>&1 | tee -a "$LOG"; then
+      # one compiler of a few hundred MB does not run out of memory: something else kills it. Management agents on
+      # school or company Macs kill every process whose command line contains a forbidden word, e.g. "Opera", which
+      # is in the features of objc2-app-kit (NSPrintOperation) and objc2-foundation (NSOperation).
+      echo "A compiler was killed again with one at a time, so it is probably not memory: another program on this Mac" | tee -a "$LOG"
+      echo "kills it. If the Mac is managed by a school or company, ask its administrator, or use the GitHub Actions build." | tee -a "$LOG"
+      exit 1
+    fi
   fi
 fi
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
