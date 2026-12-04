@@ -235,7 +235,7 @@ impl State {
         let root = want.split(['.', '(', '|', '&']).next().unwrap_or("");
         let mut sug: Vec<String> = all.iter().filter(|(_, n, _)| n.contains(root) && !root.is_empty()).map(|x| x.1.clone()).collect();
         if sug.is_empty() {
-            sug = all.into_iter().map(|x| x.1).collect();
+            sug = all.iter().map(|x| x.1.clone()).collect();
         }
         if r.contains('{') {
             return Err(format!("'{r}': names in braces are filled in only inside a batch. Put the id itself here"));
@@ -244,6 +244,11 @@ impl State {
         if r.contains('.') && !self.names.contains_key(self.fid(head)) {
             let l: Vec<String> = self.names.iter().map(|(i, n)| format!("{i} ({n})")).collect();
             return Err(format!("no {kind} '{r}', because this component has no feature '{head}'. Its features: {}. Names given by 'as' in a batch are gone when the batch ends", short(l, 16)));
+        }
+        // where it used to be tells which one most likely took its place
+        let nearest = at.and_then(|p| all.iter().min_by(|a, b| a.2.distance(p).total_cmp(&b.2.distance(p))).map(|x| (x.1.clone(), x.2.distance(p))));
+        if let Some((n, d)) = nearest {
+            return Err(format!("no {kind} '{r}': it is gone after a change before this feature. The nearest one to where it was is '{n}', {} mm away: put that in its place if it is the right one. Candidates: {}", (d * 100.0).round() / 100.0, short(sug, 12)));
         }
         Err(format!("no {kind} '{r}'. Candidates: {}. Use find_geometry to list them", short(sug, 12)))
     }
