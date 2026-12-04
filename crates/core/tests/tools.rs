@@ -652,3 +652,20 @@ fn sketch_mirror_and_offset() {
     a.ok("params_set", json!({"set": {"gap": 3}}));
     near(&a.ok("measure", json!({}))["size"][0], 46.0);
 }
+
+#[test]
+fn a_sketch_drawn_by_hand_gets_defined() {
+    let a = A::new("define");
+    a.ok("doc_new", json!({"name": "Free"}));
+    // drawn without dimensions, as a person clicks it
+    let r = a.ok("sketch", json!({"plane": "XY", "name": "S", "shapes": [{"type": "polyline", "pts": [[0, 0], [30, 0], [30, 20], [0, 20]], "closed": true, "dims": false}, {"type": "circle", "center": [15, 10], "d": 6, "dims": false}]}));
+    assert!(r["dof"].as_u64().unwrap_or(0) > 0 || r["fully_defined"] == false, "{r}");
+    let before = a.ok("sketch_get", json!({"sketch": "S"}));
+    let d = a.ok("sketch_edit", json!({"sketch": "S", "define": true}));
+    assert_eq!(d["fully_defined"], true, "{d}");
+    // nothing moved
+    let after = a.ok("sketch_get", json!({"sketch": "S"}));
+    let pts = |v: &Value| v["entities"].as_object().unwrap().values().map(|e| { let mut e = e.clone(); e.as_object_mut().unwrap().retain(|k, _| ["a", "b", "c", "p", "r"].contains(&k.as_str())); e.to_string() }).collect::<Vec<_>>();
+    assert_eq!(pts(&before), pts(&after));
+    assert!(d["constraints"].as_array().unwrap().len() >= 9, "{d}");
+}
