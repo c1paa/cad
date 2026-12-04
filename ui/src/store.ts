@@ -115,7 +115,8 @@ export function refresh(): Promise<void> {
 export async function loadState() {
   const s = await api.get("/api/state");
   api.setMe(s.me);
-  if (s.crashed && !app.value) toast(lang.value === "ru" ? "В прошлый раз Tenon закрылся с ошибкой. Журнал: меню Help → Show Logs" : "Tenon did not close normally last time. The log: Help → Show Logs", "error");
+  // a crash last time: show what happened and let the person decide whether to report it
+  if (s.crashed && !app.value) setTimeout(() => { if (!dialog.value) dialog.value = { kind: "crash", log: s.crashed, version: s.version }; }, 600);
   app.value = s;
   docs.value = s.docs;
   const last = localStorage.getItem("doc");

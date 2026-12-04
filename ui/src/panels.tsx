@@ -827,6 +827,17 @@ function Ask() {
     {d.note && <p style={{ color: "var(--dim)" }}>{d.note}</p>}
   </Win>;
 }
+/** After a crash: the end of the log as it is, and a report that leaves only when the person sends it. */
+function Crash() {
+  const d = S.dialog.value, ru = lang.value === "ru";
+  const body = `Tenon ${d.version}, ${navigator.userAgent}\n\nWhat I was doing:\n\n\nThe end of the log:\n\`\`\`\n${d.log}\n\`\`\``;
+  // the native window hands this one address to the browser; a browser tab opens a new one
+  const send = () => { S.dialog.value = null; const u = "https://github.com/c1paa/cad/issues/new?" + new URLSearchParams({ title: "Tenon closed with an error", body: body.slice(0, 6000) }); if (api.isNative) location.href = u; else window.open(u, "_blank", "noopener"); };
+  return <Win title={ru ? "Tenon закрылся с ошибкой" : "Tenon closed with an error"} wide foot={<><button class="btn" onClick={() => api.post("/api/show_logs", {})}>{ru ? "Показать журнал" : "Show the log"}</button><button class="btn" onClick={() => { navigator.clipboard?.writeText(body); S.toast(t("Copied")); }}>{t("Copy text")}</button><button class="btn pri" onClick={send}>{ru ? "Сообщить на GitHub" : "Report on GitHub"}</button></>}>
+    <p>{ru ? "В прошлый раз Tenon закрылся не сам. Вот конец журнала. Ничего не отправляется без вас: кнопка ниже откроет в браузере страницу отчёта с этим текстом, и вы сможете поправить его перед отправкой." : "Last time Tenon did not close by itself. Here is the end of its log. Nothing is sent without you: the button opens a report page in your browser with this text, and you can edit it before sending."}</p>
+    <textarea readOnly style={{ width: "100%", height: "220px", font: "11px ui-monospace, monospace" }} value={d.log} />
+  </Win>;
+}
 function Bom() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
@@ -837,7 +848,7 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.kind) {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
-    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
     case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }

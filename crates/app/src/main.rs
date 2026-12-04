@@ -1,4 +1,7 @@
 //! Tenon: one program that is the window, the server for agents, the command line and the sync relay.
+/// Where people report problems; the window lets only this page out to the browser.
+#[allow(dead_code)]
+pub const ISSUES: &str = "https://github.com/c1paa/cad/issues/new";
 mod client;
 #[cfg(feature = "gui")]
 mod gui;

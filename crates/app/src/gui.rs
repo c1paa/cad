@@ -107,8 +107,15 @@ pub fn run(file: Option<String>) -> Result<(), String> {
                 let _ = px.send_event(Msg::Ipc(v));
             }
         })
-        // the window shows the interface and nothing else
-        .with_navigation_handler(move |u| u.starts_with(&home) || u == "about:blank");
+        // the window shows the interface and nothing else; a report of a problem goes to the browser
+        .with_navigation_handler(move |u| {
+            if u.starts_with(crate::ISSUES) {
+                let open = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+                let _ = std::process::Command::new(open).arg(&u).spawn();
+                return false;
+            }
+            u.starts_with(&home) || u == "about:blank"
+        });
     #[cfg(not(target_os = "linux"))]
     let view = view.build(&win).map_err(|e| e.to_string())?;
     #[cfg(target_os = "linux")]
