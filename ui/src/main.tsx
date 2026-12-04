@@ -1,5 +1,5 @@
 import "./style.css";
-import { effect, signal } from "@preact/signals";
+import { effect, signal, useSignal } from "@preact/signals";
 import { render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
@@ -163,7 +163,7 @@ function Canvas() {
 /** Arrow that pulls the main distance of the running feature. */
 function Handle() {
   camTick.value;
-  const h = C.handle(), v = C.vp.value, st = useRef<any>(null);
+  const h = C.handle(), v = C.vp.value, st = useRef<any>(null), typing = useSignal<string | null>(null);
   if (!h || !v) return null;
   const xf = v.xfOf(S.active.value.path), o = vec(h.o).applyMatrix4(xf), d = vec(h.d).transformDirection(xf);
   const len = h.value * h.sign, tip = o.clone().addScaledVector(d, len), a = v.project(o), b = v.project(tip), q = v.project(tip.clone().addScaledVector(d, v.scale * 34 * Math.sign(len || 1)));
@@ -176,7 +176,15 @@ function Handle() {
     const step = e.altKey ? 0.1 : v.half > 400 ? 5 : v.half > 40 ? 1 : 0.5, k = Math.round(((s - st.current.off) * h.sign) / step) * step;
     if (Math.abs(k) > 1e-6) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
   };
+  // the value next to the arrow: double-click to type it, expressions and parameters work
+  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? cur : +(+h.value).toFixed(2);
+  const put = (x: string) => { typing.value = null; const n = Number(x); if (x.trim()) C.change({ [h.param]: isNaN(n) ? x : n }); };
+  const at = [(b[0] + q[0]) / 2 + 14, (b[1] + q[1]) / 2 - 10];
   return (
+    <>
+    {typing.value == null
+      ? <div class="dimval handle" style={{ left: at[0] + "px", top: at[1] + "px" }} title={t("Double-click to edit")} onPointerDown={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); typing.value = String(shown); }}>{shown}</div>
+      : <input class="dimin" list="params" style={{ left: at[0] + "px", top: at[1] + "px" }} value={typing.value} ref={x => { if (x && document.activeElement !== x) { x.focus(); x.select(); } }} onInput={e => (typing.value = e.currentTarget.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") put(typing.value ?? ""); if (e.key === "Escape") typing.value = null; }} onBlur={() => (typing.value = null)} />}
     <svg class="ov">
       <path d={`M${a}L${b}`} stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3" />
       <g class="handle" transform={`translate(${b[0]} ${b[1]}) rotate(${ang})`} style={{ pointerEvents: "auto", cursor: "grab" }}
@@ -185,6 +193,7 @@ function Handle() {
         <rect x="-6" y="-14" width="52" height="28" fill="transparent" /><path d="M4 0H24" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" /><path d="M22 -9L40 0L22 9z" fill="var(--accent)" />
       </g>
     </svg>
+    </>
   );
 }
 
