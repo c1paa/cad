@@ -243,7 +243,15 @@ export function Timeline() {
   const n = c?.features.length ?? 0;
   useEffect(() => { list.current?.scrollTo({ left: 1e6 }); }, [n, c?.id]);
   if (!c) return null;
-  const ed = S.cmd.value?.editing ?? S.sketching.value?.id, at = ed ? c.features.findIndex(f => f.id === ed) : -1;
+  const ed = S.cmd.value?.editing ?? S.sketching.value?.id ?? S.rollAt.value, at = ed ? c.features.findIndex(f => f.id === ed) : -1;
+  // the marker: dropped on a feature, the model shows how it was right after it
+  const roll = async (id: string | null) => {
+    S.rollAt.value = id;
+    if (!id || id === c.features[n - 1]?.id) { S.rollAt.value = null; S.override.value = null; return; }
+    const r = await api.post("/api/state_at", { doc: S.docId.value, component: c.id, feature: id, before: false }).catch(() => null);
+    if (r && S.rollAt.value === id) S.override.value = { comp: c.id, state: r };
+  };
+  const marker = <div class={"mk" + (drag.value?.id === "@" ? " on" : "")} draggable title={t("Drag to see the model at an earlier step")} onDragStart={e => { e.dataTransfer?.setData("text/plain", "@"); drag.value = { id: "@", over: null }; }} onDragEnd={() => (drag.value = null)} onDblClick={() => roll(null)} />;
   return (
     <div class="pane time">
       {S.active.value.path && <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => C.activate("root", "")}><Icon n="home" size={17} /></button>}
@@ -257,11 +265,13 @@ export function Timeline() {
               onDblClick={() => (f.type === "sketch" ? C.editSketch(f.id) : C.startFeature(f.type, f))}
               onContextMenu={e => { e.preventDefault(); S.menu.value = { x: e.clientX, y: e.clientY - 150, items: featureMenu(f) }; }}
               onDragStart={() => (drag.value = { id: f.id, over: null })} onDragOver={e => { e.preventDefault(); if (drag.value) drag.value = { ...drag.value, over: f.id }; }}
-              onDrop={() => { const q = drag.value; drag.value = null; if (q && q.id !== f.id) S.run("feature_edit", { feature: q.id, move_after: i ? c.features[i - 1].id : "start" }); }} onDragEnd={() => (drag.value = null)}>
+              onDrop={() => { const q = drag.value; drag.value = null; if (q?.id === "@") { roll(f.id); return; } if (q && q.id !== f.id) S.run("feature_edit", { feature: q.id, move_after: i ? c.features[i - 1].id : "start" }); }} onDragEnd={() => (drag.value = null)}>
               <Icon n={f.type} size={21} />
+              {S.rollAt.value === f.id && !S.cmd.value && !S.sketching.value && marker}
             </div>
           );
         })}
+        {!S.rollAt.value && n > 0 && !S.cmd.value && !S.sketching.value && marker}
         {!n && <span style={{ color: "var(--faint)", paddingLeft: "8px" }}>{c.id === "root" ? "" : c.name}</span>}
       </div>
       <Stat />
