@@ -32,3 +32,18 @@ jobs:
       - run: python3 scripts/check-i18n.py
       - run: cargo test --workspace
       - run: cargo build -p tenon && python3 scripts/test-sync.py
+      - name: The window in a browser
+        run: |
+          (cd ui && npx playwright install --with-deps chromium)
+          export TENON_HOME=$(mktemp -d)
+          target/debug/tenon serve --port 7790 > serve.log 2>&1 &
+          for i in $(seq 90); do grep -q "interface" serve.log && break; sleep 1; done
+          cat serve.log
+          url=$(grep -o 'http://127.0.0.1:[0-9]*/?t=[A-Za-z0-9_-]*' serve.log | head -1)
+          cd ui && node tests/smoke.mjs "$url"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-failure
+          path: ui/tests/failure.png
+          if-no-files-found: ignore

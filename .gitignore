@@ -6,3 +6,4 @@
 /ui/dist
 /ui/dist-web
 node_modules
+ui/tests/failure.png
