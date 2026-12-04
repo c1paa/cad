@@ -716,3 +716,12 @@ fn sketch_chamfer_and_extend() {
     assert_eq!(g["entities"][&id]["b"], json!([30.0, 0.0]), "{g} {e}");
     assert!(a.err("sketch_edit", json!({"sketch": "T", "extend": {"entity": id, "at": [31, 0]}})).contains("nothing lies ahead"));
 }
+
+#[test]
+fn a_lost_face_points_to_the_one_that_took_its_place() {
+    let a = A::new("lost");
+    a.ok("doc_new", json!({"name": "Lost"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [20, 20, 10]}}))["id"].as_str().unwrap().to_string();
+    let e = a.err("feature_add", json!({"type": "fillet", "params": {"edges": {"ref": format!("{id}.gone"), "at": [0, 0, 13]}, "r": 1}}));
+    assert!(e.contains(&format!("'{id}.top'")) && e.contains("3 mm away"), "{e}");
+}
