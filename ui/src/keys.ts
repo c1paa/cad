@@ -46,5 +46,5 @@ export const show = (k?: string) => (k ? k.split("+").map(x => (x === "shift" ? 
 /** Keys that are not tied to toolbar actions. */
 export const FIXED: [string, string][] = [
   ["⌘K / S", "Search commands"], ["⇧/", "Keyboard shortcuts"], ["⌘Z", "Undo"], ["⇧⌘Z", "Redo"], ["⌘S", "Save"], ["⇧⌘S", "Save as"], ["⌘O", "Open"], ["⌘N", "New"], ["F6", "Fit view"],
-  ["Enter", "OK"], ["Esc", "Cancel"], ["Delete", "Delete"],
+  ["Enter", "OK"], ["Esc", "Cancel"], ["Delete", "Delete"], ["⌥ click", "Choose what lies under the pointer"],
 ];
