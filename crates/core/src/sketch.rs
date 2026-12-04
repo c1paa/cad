@@ -1298,6 +1298,240 @@ impl<'a> Maker<'a> {
         self.cons.retain(|(_, c)| c["of"].as_array().is_none_or(|o| !o.iter().any(|r| r.as_str().is_some_and(|r| r.split('.').next() == Some(id)))));
     }
 
+    fn ent_of(&self, id: &str) -> Result<Value, String> {
+        self.ents.iter().find(|e| e.0 == id).map(|e| e.1.clone()).ok_or_else(|| format!("no sketch entity '{id}'"))
+    }
+    /// Two points of a line, or of the x and y axes.
+    fn axis_pts(&self, axis: &str) -> Result<([f64; 2], [f64; 2]), String> {
+        match axis {
+            "x" | "X" => Ok(([0.0, 0.0], [1.0, 0.0])),
+            "y" | "Y" => Ok(([0.0, 0.0], [0.0, 1.0])),
+            _ => {
+                let v = self.ent_of(axis)?;
+                if v["type"] != "line" {
+                    return Err(format!("the mirror line '{axis}' must be a line, or x or y"));
+                }
+                Ok((self.xy(&v["a"], "a")?, self.xy(&v["b"], "b")?))
+            }
+        }
+    }
+
+    /// Mirror images of entities about a line; each copy is tied to its original by symmetry,
+    /// so it follows every change. Returns the new ids.
+    pub fn mirror(&mut self, ids: &[String], axis: &str) -> Result<Vec<String>, String> {
+        let (a, b) = self.axis_pts(axis)?;
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dy * dy;
+        if l2 < 1e-18 {
+            return Err("the mirror line has no length".into());
+        }
+        let m = |p: [f64; 2]| {
+            let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2;
+            let f = [a[0] + t * dx, a[1] + t * dy];
+            json!([2.0 * f[0] - p[0], 2.0 * f[1] - p[1]])
+        };
+        let mut out = vec![];
+        for id in ids {
+            if id == axis {
+                continue;
+            }
+            let v = self.ent_of(id)?;
+            let keep = |mut n: Value| {
+                if v["construction"] == true {
+                    n["construction"] = json!(true);
+                }
+                n
+            };
+            let n = match v["type"].as_str().unwrap_or("") {
+                "line" => {
+                    let n = self.ent(keep(json!({"type": "line", "a": m(self.xy(&v["a"], "a")?), "b": m(self.xy(&v["b"], "b")?)})));
+                    self.con("symmetric", &[&format!("{id}.a"), &format!("{n}.a"), axis], None);
+                    self.con("symmetric", &[&format!("{id}.b"), &format!("{n}.b"), axis], None);
+                    n
+                }
+                "circle" => {
+                    let n = self.ent(keep(json!({"type": "circle", "c": m(self.xy(&v["c"], "c")?), "r": v["r"]})));
+                    self.con("symmetric", &[id, &n, axis], None);
+                    n
+                }
+                // a mirror image runs the other way round: its start is the image of the end
+                "arc" => {
+                    let n = self.ent(keep(json!({"type": "arc", "c": m(self.xy(&v["c"], "c")?), "a": m(self.xy(&v["b"], "b")?), "b": m(self.xy(&v["a"], "a")?)})));
+                    self.con("symmetric", &[&format!("{id}.c"), &format!("{n}.c"), axis], None);
+                    self.con("symmetric", &[&format!("{id}.a"), &format!("{n}.b"), axis], None);
+                    self.con("symmetric", &[&format!("{id}.b"), &format!("{n}.a"), axis], None);
+                    n
+                }
+                "point" => {
+                    let n = self.ent(keep(json!({"type": "point", "p": m(self.xy(&v["p"], "p")?)})));
+                    self.con("symmetric", &[id, &n, axis], None);
+                    n
+                }
+                t => return Err(format!("'{id}' is a {t}: mirror takes lines, arcs, circles and points")),
+            };
+            out.push(n);
+        }
+        if out.is_empty() {
+            return Err("nothing to mirror".into());
+        }
+        Ok(out)
+    }
+
+    /// Copies of lines, arcs and circles at a distance. Lines and arcs that are joined end to end stay joined,
+    /// corners meet again; a closed outline grows for a positive distance and shrinks for a negative one,
+    /// an open one moves to its left. The distance becomes a dimension.
+    pub fn offset(&mut self, ids: &[String], d: &Value) -> Result<Vec<String>, String> {
+        let dist = self.num(d, "distance")?;
+        if dist == 0.0 {
+            return Err("the distance must not be 0".into());
+        }
+        let dim = match d {
+            Value::Number(n) => json!(n.as_f64().unwrap_or(0.0).abs()),
+            Value::String(x) if dist < 0.0 => json!(format!("abs({x})")),
+            x => x.clone(),
+        };
+        #[derive(Clone)]
+        struct Seg {
+            id: String,
+            line: bool,
+            a: [f64; 2],
+            b: [f64; 2],
+            c: [f64; 2],
+        }
+        let mut segs = vec![];
+        let mut out = vec![];
+        for id in ids {
+            let v = self.ent_of(id)?;
+            match v["type"].as_str().unwrap_or("") {
+                "line" => segs.push(Seg { id: id.clone(), line: true, a: self.xy(&v["a"], "a")?, b: self.xy(&v["b"], "b")?, c: [0.0; 2] }),
+                "arc" => segs.push(Seg { id: id.clone(), line: false, a: self.xy(&v["a"], "a")?, b: self.xy(&v["b"], "b")?, c: self.xy(&v["c"], "c")? }),
+                "circle" => {
+                    let r = self.num(&v["r"], "r")? + dist;
+                    if r <= 0.0 {
+                        return Err(format!("the circle '{id}' is too small to shrink by {}", -dist));
+                    }
+                    let n = self.ent(json!({"type": "circle", "c": v["c"], "r": r}));
+                    self.con("concentric", &[id, &n], None);
+                    // the size follows the original's dimension when it has one
+                    let size = self.cons.iter().find(|(_, c)| (c["type"] == "diameter" || c["type"] == "radius") && c["of"].as_array().is_some_and(|o| o.len() == 1 && o[0] == id.as_str())).map(|(_, c)| (c["type"] == "diameter", c["value"].clone()));
+                    if let Some((dia, v)) = size {
+                        let e = |v: &Value| match v { Value::String(x) => format!("({x})"), v => v.to_string() };
+                        let x = if dia { format!("{} + 2 * ({})", e(&v), e(d)) } else { format!("{} + ({})", e(&v), e(d)) };
+                        self.con(if dia { "diameter" } else { "radius" }, &[&n], Some(&json!(x)));
+                    }
+                    out.push(n);
+                }
+                t => return Err(format!("'{id}' is a {t}: offset takes lines, arcs and circles")),
+            }
+        }
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+        // order the pieces into chains, each piece pointing along the chain
+        let mut chains: Vec<(Vec<(Seg, bool)>, bool)> = vec![];
+        let mut left: Vec<Seg> = segs;
+        while let Some(s0) = left.pop() {
+            let mut ch = vec![(s0, false)];
+            loop {
+                let end = { let (s, r) = ch.last().unwrap(); if *r { s.a } else { s.b } };
+                let Some(i) = left.iter().position(|s| near(s.a, end) || near(s.b, end)) else { break };
+                let s = left.remove(i);
+                let r = !near(s.a, end);
+                ch.push((s, r));
+            }
+            loop {
+                let start = { let (s, r) = &ch[0]; if *r { s.b } else { s.a } };
+                let Some(i) = left.iter().position(|s| near(s.a, start) || near(s.b, start)) else { break };
+                let s = left.remove(i);
+                let r = near(s.a, start);
+                ch.insert(0, (s, r));
+            }
+            let (s, e) = { let (s0, r0) = &ch[0]; let (s1, r1) = ch.last().unwrap(); (if *r0 { s0.b } else { s0.a }, if *r1 { s1.a } else { s1.b }) };
+            let closed = ch.len() > 1 && near(s, e);
+            chains.push((ch, closed));
+        }
+        for (ch, closed) in chains {
+            let ends = |x: &(Seg, bool)| if x.1 { (x.0.b, x.0.a) } else { (x.0.a, x.0.b) };
+            // which way is out: for a closed outline from its signed area, along its direction of travel
+            let mut area = 0.0;
+            for x in &ch {
+                let (p, q) = ends(x);
+                area += p[0] * q[1] - q[0] * p[1];
+                if !x.0.line {
+                    // the bulge of an arc counts too
+                    let m = arc_mid(x.0.c, x.0.a, x.0.b);
+                    area += (p[0] * m[1] - m[0] * p[1]) + (m[0] * q[1] - q[0] * m[1]) - (p[0] * q[1] - q[0] * p[1]);
+                }
+            }
+            // right of travel is outside of a counter-clockwise outline; an open chain goes to its left
+            let k = if closed { if area >= 0.0 { dist } else { -dist } } else { -dist };
+            let mut made: Vec<(String, bool, [f64; 2], [f64; 2])> = vec![];
+            for x in &ch {
+                let (p, q) = ends(x);
+                if x.0.line {
+                    let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                    let l = dx.hypot(dy).max(1e-12);
+                    let n = [dy / l * k, -dx / l * k];
+                    made.push((String::new(), true, [p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]]));
+                } else {
+                    let c = x.0.c;
+                    let r = (p[0] - c[0]).hypot(p[1] - c[1]);
+                    // travelling counter-clockwise round the centre, the right side is outside the arc
+                    let ccw = !x.1;
+                    let r2 = if ccw { r + k } else { r - k };
+                    if r2 <= 1e-9 {
+                        return Err(format!("the arc '{}' is too small for an offset of {}", x.0.id, dist.abs()));
+                    }
+                    let f = |p: [f64; 2]| [c[0] + (p[0] - c[0]) * r2 / r, c[1] + (p[1] - c[1]) * r2 / r];
+                    made.push((String::new(), false, f(p), f(q)));
+                }
+            }
+            // corners meet again: sharp ones where the shifted lines cross
+            let n = made.len();
+            let joins = if closed { n } else { n.saturating_sub(1) };
+            for i in 0..joins {
+                let j = (i + 1) % n;
+                let (e, s) = (made[i].3, made[j].2);
+                if near(e, s) {
+                    continue;
+                }
+                let m = if made[i].1 && made[j].1 { meet(made[i].2, made[i].3, made[j].2, made[j].3).unwrap_or([(e[0] + s[0]) / 2.0, (e[1] + s[1]) / 2.0]) } else { [(e[0] + s[0]) / 2.0, (e[1] + s[1]) / 2.0] };
+                made[i].3 = m;
+                made[j].2 = m;
+            }
+            let mut ids = vec![];
+            for (x, m) in ch.iter().zip(&made) {
+                // keep the direction of the original, so that its ends pair up
+                let (a, b) = if x.1 { (m.3, m.2) } else { (m.2, m.3) };
+                let id = if x.0.line {
+                    self.ent(json!({"type": "line", "a": a, "b": b}))
+                } else {
+                    let c = x.0.c;
+                    self.ent(json!({"type": "arc", "c": c, "a": a, "b": b}))
+                };
+                if x.0.line {
+                    self.con("parallel", &[&x.0.id, &id], None);
+                    self.con("distance", &[&x.0.id, &id], Some(&dim));
+                } else {
+                    self.con("concentric", &[&x.0.id, &id], None);
+                }
+                ids.push(id);
+            }
+            let end = |i: usize, start: bool| -> String { let r = ch[i].1; format!("{}.{}", ids[i], if start != r { "a" } else { "b" }) };
+            for i in 0..joins {
+                let j = (i + 1) % n;
+                self.con("coincident", &[&end(i, false), &end(j, true)], None);
+                let tang = self.cons.iter().any(|(_, c)| c["type"] == "tangent" && c["of"].as_array().is_some_and(|o| o.iter().any(|x| *x == ch[i].0.id.as_str()) && o.iter().any(|x| *x == ch[j].0.id.as_str())));
+                if tang {
+                    self.con("tangent", &[&ids[i], &ids[j]], None);
+                }
+            }
+            out.extend(ids);
+        }
+        if out.is_empty() {
+            return Err("nothing to offset".into());
+        }
+        Ok(out)
+    }
+
     /// Rounds the corner between two lines that share an end. Returns the arc.
     pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
         let rad = self.num(r, "radius")?;
@@ -1514,4 +1748,25 @@ mod tests {
         assert!(r.solved, "{:?}", r.errors);
         assert_eq!(r.ents[2].points["a"], [30.0, 15.0]);
     }
+}
+
+/// Where two infinite lines through p1 p2 and q1 q2 meet.
+fn meet(p1: [f64; 2], p2: [f64; 2], q1: [f64; 2], q2: [f64; 2]) -> Option<[f64; 2]> {
+    let (r, s) = ([p2[0] - p1[0], p2[1] - p1[1]], [q2[0] - q1[0], q2[1] - q1[1]]);
+    let den = r[0] * s[1] - r[1] * s[0];
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let t = ((q1[0] - p1[0]) * s[1] - (q1[1] - p1[1]) * s[0]) / den;
+    Some([p1[0] + t * r[0], p1[1] + t * r[1]])
+}
+
+fn arc_mid(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    let r = (a[0] - c[0]).hypot(a[1] - c[1]);
+    let (t0, mut t1) = ((a[1] - c[1]).atan2(a[0] - c[0]), (b[1] - c[1]).atan2(b[0] - c[0]));
+    if t1 <= t0 {
+        t1 += std::f64::consts::TAU;
+    }
+    let t = (t0 + t1) / 2.0;
+    [c[0] + r * t.cos(), c[1] + r * t.sin()]
 }

@@ -408,6 +408,22 @@ function DimInput() {
   return <input ref={r} class="dimin" style={{ left: e.x + "px", top: e.y + "px" }} defaultValue={e.value} onKeyDown={x => { x.stopPropagation(); if (x.key === "Enter") ok(); if (x.key === "Escape") editing.value = null; }} />;
 }
 
+const entsOf = (s: string[]) => { const v = view(); return s.filter(x => !x.includes(".") && v?.entities.some((e: any) => e.id === x)); };
+/** Mirrors what is selected about the line selected last (or the x or y axis). */
+export async function mirrorSel() {
+  const v = view(), s = skSel.value, last = s[s.length - 1];
+  const isAxis = last === "x" || last === "y" || v?.entities.find((e: any) => e.id === last)?.type === "line";
+  const l = entsOf(s.slice(0, -1));
+  if (!isAxis || !l.length) { S.toast(t("Select what to mirror, then the mirror line")); return; }
+  if (await edit({ mirror: { entities: l, about: last } }, t("Mirror"))) skSel.value = [];
+}
+/** Copies of the selected curves at a distance that becomes a dimension. */
+export function offsetSel() {
+  const l = entsOf(skSel.value);
+  if (!l.length) { S.toast(t("Select lines, arcs or circles")); return; }
+  S.dialog.value = { kind: "ask", title: t("Offset curves"), label: t("Distance"), value: "2", note: t("Positive grows a closed outline, negative shrinks it"), ok: async (d: string) => { if (await edit({ offset_curves: { entities: l, distance: isNaN(+d) ? d : +d } }, t("Offset curves"))) skSel.value = []; } };
+}
+
 export function toggleConstruction() {
   const k = S.sketching.value!, v = view(), s = skSel.value.filter(x => v?.entities.some((e: any) => e.id === x));
   if (s.length) edit({ set: Object.fromEntries(s.map(x => [x, { construction: !v.entities.find((e: any) => e.id === x).construction }])) }, t("Construction"));

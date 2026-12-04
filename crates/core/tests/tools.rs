@@ -626,3 +626,29 @@ fn versions_compare_by_geometry() {
     // the old version did not disturb the document
     near(&a.ok("measure", json!({}))["size"][2], 15.0);
 }
+
+#[test]
+fn sketch_mirror_and_offset() {
+    let a = A::new("skmo");
+    a.ok("doc_new", json!({"name": "Plate"}));
+    a.ok("params_set", json!({"set": {"gap": 2}}));
+    let r = a.ok("sketch", json!({"plane": "XY", "name": "S", "shapes": [{"type": "rect", "center": [0, 0], "w": 40, "h": 20}, {"type": "circle", "center": [10, 0], "d": 4}]}));
+    let ids: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).filter(|x| x.starts_with('e')).collect();
+    let circle = r["entities"][1]["ids"][0].as_str().unwrap().to_string();
+    let lines: Vec<String> = ids.iter().take(4).cloned().collect();
+    // a closed outline grows outwards
+    let o = a.ok("sketch_edit", json!({"sketch": "S", "offset_curves": {"entities": lines, "distance": "gap"}}));
+    assert_eq!(o["fully_defined"], true, "{o}");
+    let m = a.ok("sketch_edit", json!({"sketch": "S", "mirror": {"entities": [circle], "about": "y"}}));
+    assert_eq!(m["fully_defined"], true, "{m}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    let s = g.to_string();
+    assert!(s.contains("-10") || s.contains("-10.0"), "{s}");
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "S", "distance": 5}}));
+    let mm = a.ok("measure", json!({}));
+    near(&mm["size"][0], 44.0);
+    near(&mm["size"][1], 24.0);
+    // the offset follows its parameter
+    a.ok("params_set", json!({"set": {"gap": 3}}));
+    near(&a.ok("measure", json!({}))["size"][0], 46.0);
+}
