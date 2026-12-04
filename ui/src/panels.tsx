@@ -881,12 +881,56 @@ export function Palette() {
 }
 export const Toasts = () => <div class="toasts">{S.toasts.value.map(x => <div key={x.id} class={"toast " + x.kind}>{x.text}</div>)}</div>;
 
+/** Starting points that show how a part is built: each is a short list of the same tool calls agents make. */
+const TEMPLATES: { name: string; ru: string; note: string; noteRu: string; steps: [string, any][] }[] = [
+  { name: "Plate", ru: "Пластина", note: "sketch, holes, extrude", noteRu: "эскиз, отверстия, выдавливание", steps: [
+    ["params_set", { set: { width: 80, depth: 50, thick: 5 } }],
+    ["sketch", { plane: "XY", name: "Outline", shapes: [{ type: "rect", center: [0, 0], w: "width", h: "depth", r: 4 }, ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => ({ type: "circle", center: [`${x} * (width/2 - 10)`, `${y} * (depth/2 - 10)`], d: 6.6 }))] }],
+    ["feature_add", { type: "extrude", name: "Plate", params: { profile: "Outline", distance: "thick" } }],
+    ["require", { expr: "holes(6.6) == 4", text: "four holes for M6" }],
+  ] },
+  { name: "Enclosure", ru: "Корпус", note: "box, shell, fillets", noteRu: "блок, оболочка, скругления", steps: [
+    ["params_set", { set: { w: 90, d: 60, h: 35, t_wall: 2 } }],
+    ["feature_add", { type: "box", name: "Block", params: { size: ["w", "d", "h"] } }],
+    ["feature_add", { type: "fillet", params: { edges: { parallel: "Z" }, r: 6 } }],
+    ["feature_add", { type: "shell", params: { open: { faces: { normal: "Z", max: "Z" } }, t: "t_wall" } }],
+    ["require", { expr: "wall >= 1.5", text: "walls thick enough to print" }],
+  ] },
+  { name: "Flange", ru: "Фланец", note: "revolved disc, bolt circle pattern", noteRu: "диск, отверстия по окружности", steps: [
+    ["sketch", { plane: "XY", name: "Disc", shapes: [{ type: "circle", center: [0, 0], d: 60 }, { type: "circle", center: [0, 0], d: 20 }] }],
+    ["feature_add", { type: "extrude", name: "Body", params: { profile: "Disc", distance: 8 } }],
+    ["sketch", { plane: "XY", name: "Bolt", shapes: [{ type: "circle", center: [22.5, 0], d: 5.5 }] }],
+    ["feature_add", { type: "extrude", name: "BoltHole", params: { profile: "Bolt", distance: 8, op: "cut" } }],
+    ["feature_add", { type: "pattern_circular", params: { features: ["{BoltHole}"], axis: "Z", count: 6 } }],
+  ] },
+  { name: "Sheet bracket", ru: "Гнутый кронштейн", note: "sheet metal and its flat pattern", noteRu: "листовой металл и развёртка", steps: [
+    ["sketch", { plane: "XZ", name: "Path", shapes: [{ type: "polyline", pts: [[0, 30], [0, 0], [40, 0]] }] }],
+    ["feature_add", { type: "sheet_metal", name: "Sheet", params: { profile: "Path", t: 2, r: 2, width: 25 } }],
+    ["component_edit", { material: "steel" }],
+  ] },
+];
+async function fromTemplate(tp: (typeof TEMPLATES)[number]) {
+  const r = await S.run("doc_new", { name: lang.value === "ru" ? tp.ru : tp.name, doc: undefined });
+  if (!r) return;
+  const ids: Record<string, string> = {};
+  for (const [tool, args] of tp.steps) {
+    const a = JSON.parse(JSON.stringify(args).replace(/\{(\w+)\}/g, (m, n) => ids[n] ?? m));
+    const x = await S.run(tool, { ...a, doc: r.doc });
+    if (!x) break;
+    if (a.name && x.id) ids[a.name] = x.id;
+  }
+  await S.loadState();
+  S.show(r.doc);
+}
+
 export function Welcome() {
   const drafts = useSignal<string[]>([]);
   useEffect(() => { api.tool("doc_list").then(r => (drafts.value = r.unsaved_drafts)).catch(() => {}); }, []);
   const ru = lang.value === "ru";
   return <div class="empty"><div class="in"><h1>Tenon</h1><p>{ru ? "Лёгкий CAD, в котором люди и ИИ работают над одной моделью." : "A light CAD where people and AI work on one model."}</p>
     <div class="cards"><button class="card" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New")}</b><small>{t("Start something new")}</small></button><button class="card" onClick={S.openDoc}><Icon n="folder" size={22} /><b>{t("Open")}</b><small>.tenon, STEP, FreeCAD, Fusion, Onshape, STL…</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={22} /><b>{t("Agents")}</b><small>{t("Connect an AI agent")}</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={22} /><b>{t("Share")}</b><small>{t("Join a document")}</small></button></div>
+    <p style={{ marginTop: "18px" }}>{ru ? "Начать с примера:" : "Start from an example:"}</p>
+    <div class="cards">{TEMPLATES.map(tp => <button class="card" onClick={() => fromTemplate(tp)}><b>{ru ? tp.ru : tp.name}</b><small>{ru ? tp.noteRu : tp.note}</small></button>)}</div>
     {drafts.value.length > 0 && <p>{t("Recent drafts")}: {drafts.value.slice(0, 5).map(d => <button class="btn" style={{ marginRight: "6px" }} onClick={() => S.openPath(d)}>{d.split("/").pop()!.replace(".tenon", "").slice(0, 8)}</button>)}</p>}
   </div></div>;
 }
