@@ -11,8 +11,8 @@ want=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 if command -v rustup >/dev/null; then
   rustup toolchain install "$want" --profile minimal >/dev/null 2>&1 || rustup show >/dev/null
 elif ! rustc --version | grep -q " $want "; then
-  echo "Note: Tenon is built with Rust $want, this computer has $(rustc --version | cut -d' ' -f2). Rust 1.99 runs out of memory"
-  echo "on it. Install Rust from https://rustup.rs to get the right version by itself."
+  echo "Note: Tenon is built with Rust $want, this computer has $(rustc --version | cut -d' ' -f2). Other versions"
+  echo "are not tried. Install Rust from https://rustup.rs to get the right version by itself."
 fi
 [ "$(uname -m)" = arm64 ] || echo "Note: only tried on Macs with Apple silicon."
 free=$(df -g . | awk 'NR==2 {print $4}')

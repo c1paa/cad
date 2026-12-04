@@ -30,7 +30,7 @@ git clone https://github.com/c1paa/cad.git && cd cad
 scripts/package-mac.sh
 ```
 
-Версию Rust задаёт `rust-toolchain.toml`, rustup поставит её сам (на Rust 1.99 сборке не хватает памяти). В первый раз собирается геометрическое ядро, это 30–60 минут. Потом сборка занимает несколько минут. Получатся `dist/Tenon.app`, его нужно
+Версию Rust задаёт `rust-toolchain.toml`, rustup поставит её сам. На Mac, где программа управления убивает процессы со словом «Opera» в командной строке (так бывает на школьных устройствах), привязки к AppKit не собрать: соберите на другом Mac или возьмите сборку из GitHub Actions. В первый раз собирается геометрическое ядро, это 30–60 минут. Потом сборка занимает несколько минут. Получатся `dist/Tenon.app`, его нужно
 перенести в «Программы», и образ диска, который можно передать другим. Если сборка остановилась, причина в конце `dist/build.log`.
 На Linux: `scripts/package-linux.sh` (нужны `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev`), на Windows: `scripts/package-windows.ps1`
 (нужна Visual Studio 2022 с C++).

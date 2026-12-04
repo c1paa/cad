@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+# a newer push makes an older run pointless: it tests everything the older one would
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 env:
   OCCT_TAG: V8_0_2
 jobs:

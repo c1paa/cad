@@ -30,7 +30,7 @@ git clone https://github.com/c1paa/cad.git && cd cad
 scripts/package-mac.sh
 ```
 
-The Rust version comes from `rust-toolchain.toml` and rustup installs it by itself (Rust 1.99 runs out of memory on this project).
+The Rust version comes from `rust-toolchain.toml` and rustup installs it by itself. On a Mac whose management software kills programs with "Opera" in their command line (some school devices do), the AppKit bindings cannot be compiled: build on another Mac or take the build from GitHub Actions.
 The first run compiles the geometry kernel, which takes 30 to 60 minutes; after that a build takes a few minutes. The results are
 `dist/Tenon.app`, to be moved to Applications, and a disk image to give to others. If the build stops, the end of `dist/build.log`
 says why. On Linux run `scripts/package-linux.sh` (needs `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev`), on Windows
