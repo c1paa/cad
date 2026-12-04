@@ -396,7 +396,7 @@ export function CommandPanel() {
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
         <div class="body">
           {c.spec.params.filter(show).map((p: any) => <Field key={p.name} p={p} c={c} />)}
-          {c.error && <div class="msg">{c.error}</div>}
+          {c.error && <div class="msg">{c.error}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>}
           {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
         </div>
         <div class="foot"><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button><button class="btn pri" disabled={!C.ready(c) || !!c.error} onClick={C.accept}>{t("OK")}</button></div>
