@@ -223,6 +223,16 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             let id = m.fillet(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true)?;
             m.made.push(vec![id]);
         }
+        if let Some(x) = a["mirror"].as_object() {
+            let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            let made = m.mirror(&ids, x.get("about").and_then(|v| v.as_str()).ok_or("'mirror' needs 'about': a line id, x or y")?)?;
+            m.made.push(made);
+        }
+        if let Some(x) = a["offset_curves"].as_object() {
+            let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            let made = m.offset(&ids, x.get("distance").ok_or("'offset_curves' needs 'distance'")?)?;
+            m.made.push(made);
+        }
         for x in shapes_of(&a["trim"]) {
             let p = x["at"].as_array().filter(|p| p.len() == 2).ok_or("'trim' needs 'entity' and 'at': a point on the piece to remove")?;
             m.trim(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
@@ -482,8 +492,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "sketch_edit", group: "modelling",
-        doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round corners, or drag a point. Everything is solved together; when that fails nothing changes.",
-        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"}}"#,
+        doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round corners, mirror or offset entities, or drag a point. Everything is solved together; when that fails nothing changes.",
+        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; a closed outline grows for a positive distance"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"}}"#,
         required: &["sketch"], read: false, run: sketch_edit,
     },
     Tool { name: "sketch_get", group: "modelling", doc: "Everything in a sketch: entities, constraints, coordinate frame, regions, freedom.", props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"}}"#, required: &["sketch"], read: true, run: sketch_get },
