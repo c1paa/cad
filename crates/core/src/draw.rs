@@ -102,7 +102,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let std_scales = [10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
     let mut pick = None;
     for (n, w, h) in sizes.iter().filter(|s| want.is_empty() || s.0.eq_ignore_ascii_case(want)) {
-        let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0, h - 2.0 * m - 24.0 - 1.5 * gap);
+        let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0, h - 2.0 * m - 36.0 - 1.5 * gap);
         let s = std_scales.iter().copied().find(|s| (fw + sw) * s <= aw * 0.86 && (fh + th) * s <= ah).unwrap_or(0.001);
         pick = Some((*n, *w, *h, s));
         if s >= 0.5 || !want.is_empty() {
@@ -122,13 +122,50 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     for (i, x, y) in place {
         put(&mut sh, &views[i], x, y, scale, true);
     }
-    // isometric view in the free corner
-    let (rx, ry) = (w - m - 8.0 - x1.max(x0 + fw * scale + gap), if first_angle { h - m - 30.0 - yt } else { yf - m - 10.0 });
-    let s_iso = (rx / iw).min(ry / ih).min(scale) * 0.92;
+    // in the free corner an isometric view, or the section when one is asked for
+    let (rx, ry) = (w - m - 8.0 - x1.max(x0 + fw * scale + gap), if first_angle { h - m - 42.0 - yt } else { yf - m - 10.0 });
+    let sec = section_view(&shapes, opts, (lo + hi) / 2.0, tol)?;
+    let (cw, ch) = match &sec { Some((v, ..)) => sz(v), None => (iw, ih) };
+    let mut s_iso = (rx / cw).min((ry - if sec.is_some() { 8.0 } else { 0.0 }) / ch).min(scale) * 0.92;
+    if sec.is_some() {
+        // a section is measured from: it gets a standard scale
+        s_iso = std_scales.iter().copied().find(|x| *x <= s_iso).unwrap_or(s_iso);
+    }
     if s_iso > scale * 0.15 {
-        let ix = w - m - 8.0 - rx / 2.0 - iw * s_iso / 2.0;
-        let iy = if first_angle { yt + (ry - ih * s_iso) / 2.0 } else { m + 8.0 + (ry - ih * s_iso) / 2.0 };
-        put(&mut sh, &views[3], ix, iy, s_iso, false);
+        let ix = w - m - 8.0 - rx / 2.0 - cw * s_iso / 2.0;
+        let iy = if first_angle { yt + (ry - ch * s_iso) / 2.0 } else { m + 8.0 + (ry - ch * s_iso) / 2.0 };
+        match &sec {
+            None => put(&mut sh, &views[3], ix, iy, s_iso, false),
+            Some((v, hatch, n, d)) => {
+                put(&mut sh, v, ix, iy, s_iso, false);
+                let t = |p: [f64; 2]| [ix + (p[0] - v.lo[0]) * s_iso, iy + (v.hi[1] - p[1]) * s_iso];
+                for l in hatch {
+                    sh.items.push(Item::Path("dim", vec![t(l[0]), t(l[1])], false));
+                }
+                let label = if s_iso == scale { "A\u{2013}A".to_string() } else { format!("A\u{2013}A ({})", scale_text(s_iso)) };
+                sh.items.push(Item::Text([ix + cw * s_iso / 2.0, iy - 4.0], 4.0, label, "middle", 0.0));
+                // where the cut runs, on the view that sees the plane edge on
+                let k = if v.name == "front" { 1 } else { 0 };
+                let (vx, vy) = (place[k].1, place[k].2);
+                let f = view_frame(views[k].name);
+                let vk = &views[k];
+                let tk = |p: [f64; 2]| [vx + (p[0] - vk.lo[0]) * scale, vy + (vk.hi[1] - p[1]) * scale];
+                let (a, b) = if n.dot(f.x).abs() > 0.9 {
+                    let u = d * n.dot(f.x).signum();
+                    ([u, vk.lo[1] - 4.0 / scale], [u, vk.hi[1] + 4.0 / scale])
+                } else {
+                    let u = d * n.dot(f.y).signum();
+                    ([vk.lo[0] - 4.0 / scale, u], [vk.hi[0] + 4.0 / scale, u])
+                };
+                let (pa, pb) = (tk(a), tk(b));
+                sh.items.push(Item::Path("center", vec![pa, pb], false));
+                for (q, off) in [(pa, -1.0), (pb, 1.0)] {
+                    let dir = [(pb[0] - pa[0]) * off, (pb[1] - pa[1]) * off];
+                    let l = dir[0].hypot(dir[1]).max(1e-9);
+                    sh.items.push(Item::Text([q[0] + dir[0] / l * 3.5 - dir[1].abs() / l * 3.5, q[1] + dir[1] / l * 3.5 - dir[0].abs() / l * 2.5 + 1.4], 4.0, "A".into(), "middle", 0.0));
+                }
+            }
+        }
     }
     // overall sizes
     dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &num(fw));
@@ -139,6 +176,71 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     }
     title(&mut sh, snap, top, opts, l.len());
     Ok(sh)
+}
+
+fn scale_text(s: f64) -> String {
+    if s >= 1.0 { format!("{}:1", num(s)) } else { format!("1:{}", num(1.0 / s)) }
+}
+
+/// A section through the middle of the part, seen square on: what lies towards the viewer is cut away, the cut
+/// faces are hatched. Returns the view, hatch lines in its coordinates, the plane's normal and its distance.
+#[allow(clippy::type_complexity)]
+fn section_view(shapes: &[Shape], opts: &Value, centre: DVec3, tol: f64) -> R<Option<(View, Vec<[[f64; 2]; 2]>, DVec3, f64)>> {
+    let q = &opts["section"];
+    let (plane, off) = match q {
+        Value::Null | Value::Bool(false) => return Ok(None),
+        Value::String(p) => (p.to_ascii_uppercase(), 0.0),
+        Value::Object(o) => (o.get("plane").and_then(|v| v.as_str()).unwrap_or("XZ").to_ascii_uppercase(), o.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0)),
+        _ => return Err("'section' is a plane (XZ, YZ, XY) or {plane, offset}".into()),
+    };
+    let name: &'static str = match plane.as_str() {
+        "XZ" | "ZX" => "front",
+        "YZ" | "ZY" => "right",
+        "XY" | "YX" => "top",
+        x => return Err(format!("unknown section plane '{x}': XZ, YZ or XY")),
+    };
+    let f = view_frame(name);
+    let n = f.z;
+    let d = centre.dot(n) + off;
+    let cut = Frame { o: n * d, ..f };
+    let mut kept = vec![];
+    let mut hatch_src = vec![];
+    for s in shapes {
+        let p = s.props();
+        let size = (p.max - p.min).length() + 1.0;
+        let tool = Shape::cuboid(&Frame { o: n * d + f.x * (-2.0 * size + centre.dot(f.x)) + f.y * (-2.0 * size + centre.dot(f.y)), ..f }, DVec3::new(4.0 * size, 4.0 * size, 4.0 * size), "section")?;
+        let r = Shape::boolean(tenon_kernel::BoolOp::Cut, &[s.clone()], &[tool], false)?;
+        if r.solid_count() > 0 {
+            kept.push(r);
+        }
+        hatch_src.extend(s.section(&cut, tol).unwrap_or_default());
+    }
+    if kept.is_empty() || hatch_src.is_empty() {
+        return Err("the section plane misses the part: give an offset that crosses it".into());
+    }
+    let prims = Shape::hlr(&kept, &f, tol)?;
+    let (lo, hi) = bounds(&prims);
+    // 45 degree lines, even-odd inside the outlines of the cut
+    let segs: Vec<([f64; 2], [f64; 2])> = hatch_src.iter().flat_map(|d| { let p = poly(d); p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>() }).collect();
+    let mut hatch = vec![];
+    let step = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 40.0).max(0.5);
+    let rot = |p: [f64; 2]| [(p[0] + p[1]) / std::f64::consts::SQRT_2, (p[1] - p[0]) / std::f64::consts::SQRT_2];
+    let back = |p: [f64; 2]| [(p[0] - p[1]) / std::f64::consts::SQRT_2, (p[0] + p[1]) / std::f64::consts::SQRT_2];
+    let r: Vec<([f64; 2], [f64; 2])> = segs.iter().map(|(a, b)| (rot(*a), rot(*b))).collect();
+    let (y0, y1) = r.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, (a, b)| (m.0.min(a[1]).min(b[1]), m.1.max(a[1]).max(b[1])));
+    let mut y = (y0 / step).floor() * step + step / 2.0;
+    while y < y1 {
+        let mut xs: Vec<f64> = r.iter().filter(|(a, b)| (a[1] <= y) != (b[1] <= y)).map(|(a, b)| a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])).collect();
+        xs.sort_by(f64::total_cmp);
+        for p in xs.chunks_exact(2) {
+            hatch.push([back([p[0], y]), back([p[1], y])]);
+        }
+        y += step;
+    }
+    // the outline of the cut, drawn as visible lines
+    let mut prims = prims;
+    prims.extend(hatch_src.into_iter().map(|mut x| { x.k = "visible".into(); x }));
+    Ok(Some((View { prims, lo, hi, name }, hatch, n, d)))
 }
 
 fn put(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, hidden: bool) {
@@ -214,10 +316,11 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
 fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     let c = &snap.view.comps[top];
     let (w, h) = (sh.w - 7.2, sh.h - 7.2);
-    let (bw, bh) = (120.0, 24.0);
+    let (bw, bh) = (120.0, 36.0);
     let (x, y) = (w - bw, h - bh);
     sh.items.push(Item::Path("frame", vec![[x, y], [w, y], [w, h], [x, h]], true));
     sh.items.push(Item::Path("dim", vec![[x, y + 12.0], [w, y + 12.0]], false));
+    sh.items.push(Item::Path("dim", vec![[x, y + 24.0], [w, y + 24.0]], false));
     for k in [40.0, 70.0, 95.0] {
         sh.items.push(Item::Path("dim", vec![[x + k, y + 12.0], [x + k, h]], false));
     }
@@ -225,14 +328,46 @@ fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     sh.items.push(Item::Text([w - 3.0, y + 8.0], 3.0, snap.view.name.clone(), "end", 0.0));
     let mat = if c.material.is_empty() { if bodies > 1 { format!("{bodies} bodies") } else { "-".into() } } else { c.material.clone() };
     let note = opts["note"].as_str().unwrap_or("").to_string();
-    let cells = [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", "mm".into(), 70.0), ("sheet", sh.size_name.to_string(), 95.0)];
-    for (l, v, dx) in cells {
-        sh.items.push(Item::Text([x + dx + 2.0, y + 15.6], 2.1, l.into(), "start", 0.0));
-        sh.items.push(Item::Text([x + dx + 2.0, y + 21.6], 3.4, v, "start", 0.0));
+    // the mass when every part has a material
+    let l: Vec<_> = visible(snap, top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
+    let mass = l.iter().try_fold(0.0, |m, v| {
+        let k = &snap.view.comps[&v.comp];
+        let dn = crate::export::material_density(&k.material).filter(|_| !k.material.is_empty())?;
+        Some(m + v.body.shape.props().volume / 1000.0 * dn)
+    });
+    let mass = mass.map_or("-".to_string(), |g| if g >= 1000.0 { format!("{} kg", num(g / 1000.0)) } else { format!("{} g", num(g)) });
+    let by = opts["author"].as_str().unwrap_or("").to_string();
+    let tol = opts["tolerance"].as_str().unwrap_or("ISO 2768-m").to_string();
+    let rows = [
+        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", "mm".into(), 70.0), ("sheet", sh.size_name.to_string(), 95.0)],
+        [("mass", mass, 0.0), ("drawn by", if by.is_empty() { "-".into() } else { by }, 40.0), ("date", today(), 70.0), ("tolerances", tol, 95.0)],
+    ];
+    for (i, row) in rows.into_iter().enumerate() {
+        let dy = 12.0 * i as f64;
+        for (l, v, dx) in row {
+            sh.items.push(Item::Text([x + dx + 2.0, y + dy + 15.6], 2.1, l.into(), "start", 0.0));
+            sh.items.push(Item::Text([x + dx + 2.0, y + dy + 21.6], if v.len() > 12 { 2.4 } else { 3.4 }, v, "start", 0.0));
+        }
     }
     if !note.is_empty() {
         sh.items.push(Item::Text([12.0, h - 3.0], 3.2, note, "start", 0.0));
     }
+}
+
+/// Today as 2026-12-04, from the system clock (UTC).
+fn today() -> String {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400) as i64;
+    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + (m <= 2) as i64;
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn style(k: &str) -> (&'static str, f64, &'static str) {
