@@ -424,6 +424,9 @@ export function offsetSel() {
   S.dialog.value = { kind: "ask", title: t("Offset curves"), label: t("Distance"), value: "2", note: t("Positive grows a closed outline, negative shrinks it"), ok: async (d: string) => { if (await edit({ offset_curves: { entities: l, distance: isNaN(+d) ? d : +d } }, t("Offset curves"))) skSel.value = []; } };
 }
 
+/** Adds what is missing so that the sketch is fully defined, without moving anything. */
+export async function defineSketch() { await edit({ define: true }, t("Define fully")); }
+
 export function toggleConstruction() {
   const k = S.sketching.value!, v = view(), s = skSel.value.filter(x => v?.entities.some((e: any) => e.id === x));
   if (s.length) edit({ set: Object.fromEntries(s.map(x => [x, { construction: !v.entities.find((e: any) => e.id === x).construction }])) }, t("Construction"));

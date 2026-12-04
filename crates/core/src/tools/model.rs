@@ -13,6 +13,94 @@ pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope,
     Ok(solve(ents, cons, scope, &|v| external(st, &fr, v), pull))
 }
 
+/// Constraints and dimensions that fix what is still free in a sketch, chosen so that nothing moves:
+/// first relations that already hold (coincident ends, horizontal and vertical lines), then sizes, then
+/// positions from the origin. Each one is kept only when it takes freedom away and the sketch still solves.
+pub fn define(st: &State, p: &Map<String, Value>, sc: &crate::expr::Scope, ents: &Items, cons: &Items, next: &mut dyn FnMut() -> String) -> R<(Items, usize)> {
+    let mut cur = solve_for(st, p, sc, ents, cons, None)?;
+    if !cur.solved {
+        return Err(format!("the sketch does not solve now: {}", cur.errors.join("; ")));
+    }
+    let mut cons = cons.clone();
+    let mut added: Items = vec![];
+    let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
+    let has = |cons: &Items, ty: &str, of: &[&str]| cons.iter().any(|(_, c)| c["type"] == ty && c["of"].as_array().is_some_and(|o| o.len() == of.len() && of.iter().all(|r| o.iter().any(|x| x == r))));
+    let mut round = 0;
+    while cur.dof > 0 && round < 2 {
+        round += 1;
+        let free: Vec<&crate::sketch::SolvedEnt> = cur.ents.iter().filter(|e| !e.fixed && !e.external).collect();
+        let pts = |e: &crate::sketch::SolvedEnt| -> Vec<(String, [f64; 2])> { e.points.iter().filter(|(k, _)| k.as_str() != "at").map(|(k, v)| (if e.ty == "point" { e.id.clone() } else { format!("{}.{k}", e.id) }, *v)).collect() };
+        let all_pts: Vec<(String, [f64; 2])> = cur.ents.iter().flat_map(pts).collect();
+        let mut cand: Vec<Value> = vec![];
+        for e in &free {
+            for (r, q) in pts(e) {
+                for (r2, q2) in &all_pts {
+                    if r2.split('.').next() != r.split('.').next() && (q[0] - q2[0]).hypot(q[1] - q2[1]) < 1e-6 {
+                        cand.push(json!({"type": "coincident", "of": [r, r2]}));
+                    }
+                }
+                if q[0].hypot(q[1]) < 1e-6 {
+                    cand.push(json!({"type": "coincident", "of": [r, "o"]}));
+                }
+            }
+            if e.ty == "line" {
+                let (a, b) = (e.points.get("a").copied().unwrap_or_default(), e.points.get("b").copied().unwrap_or_default());
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                if dy.abs() < 1e-6 {
+                    cand.push(json!({"type": "horizontal", "of": [e.id]}));
+                } else if dx.abs() < 1e-6 {
+                    cand.push(json!({"type": "vertical", "of": [e.id]}));
+                }
+            }
+        }
+        for e in &free {
+            match e.ty.as_str() {
+                "line" => {
+                    let (a, b) = (e.points.get("a").copied().unwrap_or_default(), e.points.get("b").copied().unwrap_or_default());
+                    cand.push(json!({"type": "distance", "of": [e.id], "value": r3((b[0] - a[0]).hypot(b[1] - a[1]))}));
+                }
+                "circle" | "arc" => {
+                    let (c, a) = (e.points.get("c").copied().unwrap_or_default(), e.points.get("a").copied());
+                    let raw = |id: &str| ents.iter().find(|x| x.0 == id).and_then(|x| sc.num(&x.1["r"]).ok());
+                    let r = match a { Some(a) => (a[0] - c[0]).hypot(a[1] - c[1]), None => raw(&e.id).unwrap_or(0.0) };
+                    if r > 0.0 {
+                        cand.push(if e.ty == "circle" { json!({"type": "diameter", "of": [e.id], "value": r3(2.0 * r)}) } else { json!({"type": "radius", "of": [e.id], "value": r3(r)}) });
+                    }
+                }
+                _ => {}
+            }
+        }
+        for e in &free {
+            for (r, q) in pts(e) {
+                for (k, ty) in [(0, "distance_x"), (1, "distance_y")] {
+                    cand.push(if q[k].abs() < 1e-6 { json!({"type": if k == 0 { "vertical" } else { "horizontal" }, "of": ["o", r]}) } else { json!({"type": ty, "of": ["o", r], "value": r3(q[k].abs())}) });
+                }
+            }
+        }
+        for c in cand {
+            if cur.dof == 0 {
+                break;
+            }
+            let of: Vec<&str> = c["of"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+            if has(&cons, c["type"].as_str().unwrap_or(""), &of) {
+                continue;
+            }
+            let id = next();
+            cons.push((id.clone(), c.clone()));
+            match solve_for(st, p, sc, ents, &cons, None) {
+                Ok(r) if r.solved && r.dof < cur.dof && r.cons.iter().all(|x| x.problem.is_none()) => {
+                    cur = r;
+                    added.push((id, c));
+                }
+                _ => {
+                    cons.pop();
+                }
+            }
+        }
+    }
+    Ok((added, cur.dof))
+}
+
 /// State of a sketch for agents: freedom, problems, regions.
 pub fn sketch_info(st: &State, id: &str) -> Value {
     let Ok(k) = st.sketch(id) else { return Value::Null };
@@ -237,7 +325,14 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             let p = x["at"].as_array().filter(|p| p.len() == 2).ok_or("'trim' needs 'entity' and 'at': a point on the piece to remove")?;
             m.trim(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
         }
-        let cids = add_constraints(&mut m, &a["constrain"])?;
+        let mut cids = add_constraints(&mut m, &a["constrain"])?;
+        if a["define"] == true {
+            let (ents, cons) = (m.ents.clone(), m.cons.clone());
+            let (added, _) = define(&st, &p, &sc, &ents, &cons, &mut || m.con("_", &[], None))?;
+            m.cons.retain(|c| c.1["type"] != "_");
+            cids.extend(added.iter().map(|x| x.0.clone()));
+            m.cons.extend(added);
+        }
         let pull = match a["drag"].as_object() {
             Some(q) => Some((q.get("point").and_then(|x| x.as_str()).ok_or("'drag' needs 'point'")?.to_string(), {
                 let t = q.get("to").and_then(|x| x.as_array()).filter(|t| t.len() == 2).ok_or("'drag' needs 'to': [x, y]")?;
@@ -493,7 +588,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "sketch_edit", group: "modelling",
         doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round corners, mirror or offset entities, or drag a point. Everything is solved together; when that fails nothing changes.",
-        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; a closed outline grows for a positive distance"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"}}"#,
+        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}"},"define":{"type":"boolean","description":"add the constraints and dimensions that fix what is still free, without moving anything: coincident ends, horizontal and vertical lines, sizes, positions from the origin"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; a closed outline grows for a positive distance"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"}}"#,
         required: &["sketch"], read: false, run: sketch_edit,
     },
     Tool { name: "sketch_get", group: "modelling", doc: "Everything in a sketch: entities, constraints, coordinate frame, regions, freedom.", props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"}}"#, required: &["sketch"], read: true, run: sketch_get },
