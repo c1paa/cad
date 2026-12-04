@@ -23,6 +23,7 @@ pub mod import_freecad;
 pub mod import_fusion;
 pub mod import_onshape;
 pub mod recognize;
+pub mod req;
 pub mod tools;
 pub use tenon_doc::{doc, expr};
 pub use tenon_fem::{fem, tri};

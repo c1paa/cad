@@ -785,16 +785,31 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     let r2 = p.opt("r2")?.unwrap_or(r);
                     s.fillet(&es.iter().map(|e| (*e, r, r2)).collect::<Vec<_>>(), id).map_err(|e| {
                         // find out which edge is to blame, agents need more than "failed"
+                        let mut m = e;
                         if es.len() > 1 && es.len() <= 24 {
                             let bad: Vec<String> = es.iter().filter(|x| s.fillet(&[(**x, r, r2)], id).is_err()).map(|x| t.edges[*x].name.clone()).collect();
                             if !bad.is_empty() {
-                                return format!("{e}. Edges that fail on their own: {}", bad.join(", "));
+                                m = format!("{m}. Edges that fail on their own: {}", bad.join(", "));
+                            }
+                        }
+                        // and the size that would work, so that the fix is one call
+                        if r2 == r {
+                            if let Some(x) = largest_that_works(r, |x| s.fillet(&es.iter().map(|e| (*e, x, x)).collect::<Vec<_>>(), id).is_ok_and(|q| q.check().is_none())) {
+                                m = format!("{m}. A radius of {r} mm does not fit here; the largest that works is about {} mm: try r = {}", fmt_mm(x), fmt_mm(x));
+                            }
+                        }
+                        m
+                    })?
+                } else {
+                    let (d, d2, ang) = (p.pos("d")?, p.opt("d2")?.unwrap_or(0.0), p.opt("angle")?.unwrap_or(0.0));
+                    s.chamfer(&es, d, d2, ang, id).map_err(|e| {
+                        if d2 == 0.0 && ang == 0.0 {
+                            if let Some(x) = largest_that_works(d, |x| s.chamfer(&es, x, 0.0, 0.0, id).is_ok_and(|q| q.check().is_none())) {
+                                return format!("{e}. A chamfer of {d} mm does not fit here; the largest that works is about {} mm: try d = {}", fmt_mm(x), fmt_mm(x));
                             }
                         }
                         e
                     })?
-                } else {
-                    s.chamfer(&es, p.pos("d")?, p.opt("d2")?.unwrap_or(0.0), p.opt("angle")?.unwrap_or(0.0), id)?
                 };
                 if let Some(e) = r.check() {
                     let h = r.heal()?;
@@ -815,9 +830,15 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             }
             for (b, fs) in g {
                 need_solid(st, b)?;
-                let r = st.bodies[b].shape.shell(&fs, t, id)?;
+                let sh = &st.bodies[b].shape;
+                let works = |x: f64| sh.shell(&fs, x * t.signum(), id).is_ok_and(|q| q.check().is_none());
+                let hint = |m: String| match largest_that_works(t.abs(), works) {
+                    Some(x) => format!("{m}. A wall of {} mm does not fit; the thickest that works is about {} mm: try t = {}", t.abs(), fmt_mm(x), fmt_mm(x)),
+                    None => m,
+                };
+                let r = sh.shell(&fs, t, id).map_err(hint)?;
                 if let Some(e) = r.check() {
-                    return Err(format!("the shell is not a valid solid ({e}): try another thickness"));
+                    return Err(hint(format!("the shell is not a valid solid ({e})")));
                 }
                 replace_body(st, b, &r, id)?;
             }
@@ -1160,4 +1181,34 @@ fn path_of(st: &State, v: &Value) -> R<Shape> {
     }
     let l = st.edges(v).map_err(|e| format!("path: {e}"))?;
     Shape::wire_from_edges(&l.iter().map(|a| (st.bodies[a.body].shape.clone(), a.idx)).collect::<Vec<_>>())
+}
+
+/// The largest size below `want` for which `ok` holds, by halving; None when even a tiny one fails.
+/// Used to turn "the fillet failed" into "try r = 2.9".
+pub fn largest_that_works(want: f64, ok: impl Fn(f64) -> bool) -> Option<f64> {
+    let tiny = want * 0.02;
+    if !ok(tiny) {
+        return None;
+    }
+    let (mut lo, mut hi) = (tiny, want);
+    for _ in 0..9 {
+        let mid = (lo + hi) / 2.0;
+        if ok(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if hi - lo < want * 0.01 {
+            break;
+        }
+    }
+    // a little below the edge, rounded to a number people type
+    let step = if lo >= 10.0 { 0.5 } else if lo >= 1.0 { 0.1 } else { 0.01 };
+    let x = ((lo * 0.98) / step).floor() * step;
+    (x > 0.0).then_some(x)
+}
+
+pub fn fmt_mm(x: f64) -> String {
+    let s = format!("{x:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }

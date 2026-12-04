@@ -16,9 +16,10 @@ export interface Comp {
   /** the geometry comes from another document */
   link?: { file: string; doc: string; comp: string; config?: string | null };
 }
+export interface Req { id: string; expr: string; text?: string; component?: string; study?: string; by?: string; state: "pass" | "fail" | "unknown"; values: Record<string, number>; error?: string }
 export interface Doc {
   id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[];
-  configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[];
+  configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[]; requirements?: Req[];
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 
