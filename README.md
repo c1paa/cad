@@ -9,7 +9,7 @@ A light, open CAD for the Mac that people and AI agents use together. [По-ру
 
 - **Parametric solids.** Sketches with constraints and dimensions, a history of features, parameters and expressions, configurations, parts, assemblies with joints, gears and belts between joints, motion studies with collision checks, drawings, parts lists.
 - **Strength.** Supports and loads on faces, stresses in colour and a safety factor, checked against textbook cases to within a few per cent.
-- **Made for agents.** 51 tools over MCP, HTTP and the command line. An agent reads the model in words (`describe`) or looks at pictures when looks matter, refers to faces by names that survive changes, and gets errors that say what to do instead. Answers are short text, so a session costs few tokens.
+- **Made for agents.** 53 tools over MCP, HTTP and the command line. An agent reads the model in words (`describe`) or looks at pictures when looks matter, refers to faces by names that survive changes, and gets errors that say what to do instead. Answers are short text, so a session costs few tokens.
 - **Many at once.** Several agents and you work in one document, each on their own part, each with their own undo. Everybody sees every change immediately.
 - **Live collaboration.** Share a document in the local network without any account, or through a small server that you run yourself, with accounts and links that can only view, comment or edit. A `look` link shows the model in any web browser, without Tenon. Offline work is merged later.
 - **Versions and branches.** Branch from any version, merge back three ways with conflicts listed, history drawn as a graph. A part can be taken out of an assembly into a document of its own and linked back.
