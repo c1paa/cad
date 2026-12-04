@@ -90,3 +90,5 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .keys .row { min-height: 26px; }
 .kb { min-width: 44px; height: 22px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); font: 12px ui-monospace, monospace; color: var(--text); cursor: pointer; }
 .kb.own { border-color: var(--accent); } .kb.on { background: var(--accent); color: #fff; }
+.ctxbar { display: flex; gap: 2px; padding: 4px; z-index: 6; }
+.ctxbar .ib { width: 32px; height: 32px; }

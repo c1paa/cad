@@ -754,6 +754,7 @@ function Settings() {
       <div class="fld"><label>{t("Your name")}</label><input defaultValue={api.getMe()} onChange={e => save({ name: e.currentTarget.value })} /></div>
       <div class="fld"><label>{t("Colour")}</label><input type="color" defaultValue={s.color ?? "#e8590c"} onChange={e => save({ color: e.currentTarget.value })} /></div>
       <div class="fld"><label>{t("Language")}</label><select value={lang.value} onChange={e => setLang(e.currentTarget.value as any)}><option value="en">English</option><option value="ru">Русский</option></select></div>
+      <div class="fld"><label>{t("Commands next to the selection")}</label><input type="checkbox" checked={S.opts.value.ctxbar} onChange={e => { const on = e.currentTarget.checked; localStorage.setItem("ctxbar", on ? "on" : "off"); S.opts.value = { ...S.opts.value, ctxbar: on }; }} /></div>
       <div class="fld"><label>{t("Theme")}</label><select value={S.opts.value.theme} onChange={e => { localStorage.setItem("theme", e.currentTarget.value); S.opts.value = { ...S.opts.value, theme: e.currentTarget.value }; }}>{[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) => <option value={v}>{t(l)}</option>)}</select></div>
       <p>Tenon {S.app.value.version}</p>
     </Win>

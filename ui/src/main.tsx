@@ -1,5 +1,5 @@
 import "./style.css";
-import { effect } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import { render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
@@ -95,6 +95,7 @@ function Canvas() {
       // outside of the active component a click selects the part, a second one goes into it
       const q: Sel = s.path !== a.path && s.path ? partOf(s) : s;
       const on = S.sel.value.some(z => S.same(z, q));
+      clickAt.value = [x, y];
       S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(z => !S.same(z, q)) : [...S.sel.value, q]) : [q];
     };
     const partOf = (s: Sel): Sel => { const i = C.direct(s.path), base = S.active.value.path, path = (base && s.path.startsWith(base) ? base + "/" : "") + i, inst = Object.values(S.doc.value!.components).flatMap(c => c.instances).find(z => z.id === i); return { kind: "instance", ref: i, comp: inst?.component ?? s.comp, path }; };
@@ -111,13 +112,10 @@ function Canvas() {
       if (S.cmd.value) items.push({ label: t("OK"), icon: "finish", run: C.accept }, { label: t("Cancel"), icon: "close", run: C.endCommand });
       else {
         if (s && !S.sel.value.some(z => S.same(z, s)) && s.path === S.active.value.path) S.sel.value = [s];
-        const go = (f: string) => ({ label: t(S.app.value.feature_types.find((q: any) => q.type === f).label), icon: f, run: () => C.startFeature(f) });
         const q = S.sel.value[0];
-        if (q?.kind === "face") items.push({ label: t("Sketch"), icon: "sketch", run: C.startSketch }, go("extrude"), go("offset_face"), go("hole"), go("shell"), go("delete_face"), { hr: true });
-        if (q?.kind === "edge") items.push(go("fillet"), go("chamfer"), { hr: true });
-        if (q?.kind === "sketch" || q?.kind === "sketch_ent") items.push({ label: t("Edit Sketch"), icon: "sketch", run: () => C.editSketch(q.ref.split(".")[0]) }, { label: t("Extrude"), icon: "extrude", run: () => { S.sel.value = [{ ...q, kind: "sketch", ref: q.ref.split(".")[0] }]; C.startFeature("extrude"); } }, { hr: true });
-        if (q?.kind === "instance") { items.push({ label: t("Activate"), icon: "sketch", run: () => C.activate(q.comp, q.path) }, { label: t("Move"), icon: "move", run: C.startMove }, { label: t("Joint"), icon: "joint", run: () => C.startJoint() }, { label: t("Hide"), icon: "eyeoff", run: () => S.run("instance_edit", { instance: q.ref, hidden: true }) }, { label: t("Delete"), icon: "close", run: S.removeSelected }, { hr: true }); }
-        items.push({ label: t("Measure"), icon: "measure", run: C.startMeasure }, { label: t("Fit"), icon: "fit", run: () => v.fit() }, { label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) });
+        items.push(...selActions(q));
+        if (items.length) items.push({ hr: true });
+        items.push({ label: t("Measure"), icon: "measure", run: C.startMeasure }, { label: t("Fit view"), icon: "fit", run: () => v.fit() }, { label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) });
       }
       S.menu.value = { x: e.clientX, y: e.clientY, items };
     };
@@ -145,7 +143,7 @@ function Canvas() {
       {S.doc.value ? <>
         {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
         <Handle /><MoveTool />
-        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><P.SectionPanel /><P.Timeline />
+        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
         {h && <div class="pane hint">{h}</div>}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
       <P.Toasts /><P.Knocks />
@@ -220,6 +218,29 @@ function MoveTool() {
       {ax.map(([d, col], k) => { const u = vec(ax[(k + 1) % 3][0]).transformDirection(xf), w = vec(ax[(k + 2) % 3][0]).transformDirection(xf); const pts = Array.from({ length: 13 }, (_, n) => v.project(o.clone().addScaledVector(u, L * 0.62 * Math.cos((n / 24) * Math.PI)).addScaledVector(w, L * 0.62 * Math.sin((n / 24) * Math.PI)))); void d; return <g class="handle" style={{ pointerEvents: "auto", cursor: "grab" }} onPointerDown={e => start(e, k, true)} onPointerMove={move} onPointerUp={end}><path d={"M" + pts.join("L")} stroke="transparent" stroke-width="14" fill="none" /><path d={"M" + pts.join("L")} stroke={col} stroke-opacity=".65" stroke-width="3" fill="none" /></g>; })}
     </svg>
   );
+}
+
+/** What can be done with a selection: the context menu and the bar next to the selection show the same. */
+function selActions(q: Sel | undefined): any[] {
+  if (!q) return [];
+  const go = (f: string) => ({ label: t(S.app.value.feature_types.find((x: any) => x.type === f)?.label ?? f), icon: f, run: () => C.startFeature(f) });
+  if (q.kind === "face") return [{ label: t("Sketch"), icon: "sketch", run: C.startSketch }, go("extrude"), go("offset_face"), go("hole"), go("shell"), go("delete_face")];
+  if (q.kind === "edge") return [go("fillet"), go("chamfer")];
+  if (q.kind === "body") return [go("move"), go("mirror"), go("pattern_linear"), go("combine")];
+  if (q.kind === "sketch" || q.kind === "sketch_ent") { const sk = () => { S.sel.value = [{ ...q, kind: "sketch", ref: q.ref.split(".")[0] }]; }; return [{ label: t("Edit Sketch"), icon: "sketch", run: () => C.editSketch(q.ref.split(".")[0]) }, { label: t("Extrude"), icon: "extrude", run: () => { sk(); C.startFeature("extrude"); } }, { label: t("Revolve"), icon: "revolve", run: () => { sk(); C.startFeature("revolve"); } }]; }
+  if (q.kind === "instance") return [{ label: t("Activate"), icon: "sketch", run: () => C.activate(q.comp, q.path) }, { label: t("Move"), icon: "move", run: C.startMove }, { label: t("Joint"), icon: "joint", run: () => C.startJoint() }, { label: t("Hide"), icon: "eyeoff", run: () => S.run("instance_edit", { instance: q.ref, hidden: true }) }, { label: t("Delete"), icon: "close", run: S.removeSelected }];
+  return [];
+}
+const clickAt = signal<[number, number]>([0, 0]);
+/** Next to what was clicked: the few commands that fit it, so that the toolbar is rarely needed. */
+function CtxBar() {
+  const s = S.sel.value, el = useRef<HTMLDivElement>(null);
+  if (!s.length || S.cmd.value || S.sketching.value || S.dialog.value || S.menu.value || !S.opts.value.ctxbar) return null;
+  const kinds = new Set(s.map(x => x.kind)), l = kinds.size === 1 ? selActions(s[0]) : [];
+  if (!l.length) return null;
+  const [x, y] = clickAt.value, w = l.length * 34 + 8;
+  const left = Math.max(8, Math.min(x + 14, (el.current?.parentElement?.clientWidth ?? 9999) - w - 8)), top = Math.max(8, y + 18);
+  return <div class="pane ctxbar" ref={el} style={{ left: left + "px", top: top + "px" }}>{l.map(a => <button class="ib" title={a.label} aria-label={a.label} onClick={a.run}><Icon n={a.icon} size={19} /></button>)}</div>;
 }
 
 function App() {
