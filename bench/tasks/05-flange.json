@@ -1,0 +1,14 @@
+{
+  "id": "flange",
+  "level": 2,
+  "prompt": "Make a round flange: a disc 60 mm across and 8 mm thick, a 20 mm hole in the middle, and six 5.5 mm holes evenly spaced on a 45 mm circle.",
+  "checks": ["abs(size_x - 60) < 0.01 && abs(size_z - 8) < 0.01", "holes(5.5) == 6 && holes(20) == 1", "holes == 7"],
+  "solution": [
+    ["doc_new", {"name": "Flange"}],
+    ["sketch", {"plane": "XY", "name": "Disc", "shapes": [{"type": "circle", "center": [0, 0], "d": 60}, {"type": "circle", "center": [0, 0], "d": 20}]}],
+    ["feature_add", {"type": "extrude", "name": "Body", "params": {"profile": "Disc", "distance": 8}}],
+    ["sketch", {"plane": "XY", "name": "Bolt", "shapes": [{"type": "circle", "center": [22.5, 0], "d": 5.5}]}],
+    ["feature_add", {"type": "extrude", "name": "BoltHole", "params": {"profile": "Bolt", "distance": 8, "op": "cut"}}],
+    ["feature_add", {"type": "pattern_circular", "params": {"features": ["{BoltHole}"], "axis": "Z", "count": 6}}]
+  ]
+}

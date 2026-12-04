@@ -1,0 +1,11 @@
+{
+  "id": "plate-four-holes",
+  "level": 1,
+  "prompt": "Make a flat plate 80 x 50 mm, 5 mm thick, with four through holes for M6 screws (6.6 mm), their centres 10 mm in from both edges.",
+  "checks": ["abs(size_x - 80) < 0.01 && abs(size_y - 50) < 0.01 && abs(size_z - 5) < 0.01", "holes(6.6) == 4", "abs(volume - (80*50 - 4*pi*3.3^2) * 5) < 1"],
+  "solution": [
+    ["doc_new", {"name": "Plate"}],
+    ["sketch", {"plane": "XY", "name": "Outline", "shapes": [{"type": "rect", "center": [0, 0], "w": 80, "h": 50}, {"type": "circle", "center": [-30, -15], "d": 6.6}, {"type": "circle", "center": [30, -15], "d": 6.6}, {"type": "circle", "center": [-30, 15], "d": 6.6}, {"type": "circle", "center": [30, 15], "d": 6.6}]}],
+    ["feature_add", {"type": "extrude", "name": "Plate", "params": {"profile": "Outline", "distance": 5}}]
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "chamfered-spacer",
+  "level": 2,
+  "prompt": "Make a spacer: a cylinder 16 mm across and 10 mm tall with an 8.4 mm hole through it, and 0.5 mm chamfers on both outer circular edges.",
+  "checks": ["abs(size_x - 16) < 0.01 && abs(size_z - 10) < 0.01", "holes(8.4) == 1", "volume < pi*(8^2 - 4.2^2)*10 && volume > pi*(8^2 - 4.2^2)*10 - 30"],
+  "solution": [
+    ["doc_new", {"name": "Spacer"}],
+    ["sketch", {"plane": "XY", "name": "Ring", "shapes": [{"type": "circle", "center": [0, 0], "d": 16}, {"type": "circle", "center": [0, 0], "d": 8.4}]}],
+    ["feature_add", {"type": "extrude", "name": "Body", "params": {"profile": "Ring", "distance": 10}}],
+    ["feature_add", {"type": "chamfer", "params": {"edges": {"type": "circle", "radius": 8}, "d": 0.5}}]
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "rail",
+  "level": 2,
+  "prompt": "Make a rail 120 x 20 x 5 mm with five 4.5 mm holes along its centre line, 20 mm apart, the row centred on the rail.",
+  "checks": ["abs(size_x - 120) < 0.01 && abs(size_y - 20) < 0.01 && abs(size_z - 5) < 0.01", "holes(4.5) == 5"],
+  "solution": [
+    ["doc_new", {"name": "Rail"}],
+    ["feature_add", {"type": "box", "params": {"size": [120, 20, 5]}}],
+    ["sketch", {"plane": "XY", "name": "Hole", "shapes": [{"type": "circle", "center": [-40, 0], "d": 4.5}]}],
+    ["feature_add", {"type": "extrude", "name": "Cut", "params": {"profile": "Hole", "distance": 5, "op": "cut"}}],
+    ["feature_add", {"type": "pattern_linear", "params": {"features": ["{Cut}"], "dir": "X", "count": 5, "spacing": 20}}]
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "washer",
+  "level": 1,
+  "prompt": "Make a washer for M6: 12 mm outside, 6.4 mm hole, 1.6 mm thick, in steel.",
+  "checks": ["abs(size_x - 12) < 0.01 && abs(size_z - 1.6) < 0.01", "holes(6.4) == 1", "mass > 0.8 && mass < 1.2"],
+  "solution": [
+    ["doc_new", {"name": "Washer"}],
+    ["sketch", {"plane": "XY", "name": "Ring", "shapes": [{"type": "circle", "center": [0, 0], "d": 12}, {"type": "circle", "center": [0, 0], "d": 6.4}]}],
+    ["feature_add", {"type": "extrude", "params": {"profile": "Ring", "distance": 1.6}}],
+    ["component_edit", {"material": "steel"}]
+  ]
+}

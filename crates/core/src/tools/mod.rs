@@ -7,7 +7,7 @@ mod docs;
 mod extend;
 mod inspect;
 mod model;
-mod query;
+pub mod query;
 
 use crate::doc::{Component, View, ROOT};
 use crate::engine::{Doc, Engine, Snap};

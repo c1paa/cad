@@ -1,0 +1,11 @@
+{
+  "id": "rounded-block",
+  "level": 1,
+  "prompt": "Make a block 50 x 30 x 20 mm whose four vertical edges are rounded with a 5 mm radius.",
+  "checks": ["abs(size_x - 50) < 0.01 && abs(size_y - 30) < 0.01 && abs(size_z - 20) < 0.01", "abs(volume - (50*30 - (4 - pi)*25)*20) < 1"],
+  "solution": [
+    ["doc_new", {"name": "Block"}],
+    ["feature_add", {"type": "box", "params": {"size": [50, 30, 20]}}],
+    ["feature_add", {"type": "fillet", "params": {"edges": {"parallel": "Z"}, "r": 5}}]
+  ]
+}
