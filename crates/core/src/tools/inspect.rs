@@ -293,6 +293,50 @@ fn interferences(l: &[Vis], min: f64) -> R<(Vec<Value>, Vec<Value>)> {
     Ok((r.into_iter().map(|x| x.2).collect(), t.into_iter().map(|x| x.2).collect()))
 }
 
+fn require(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    if let Some(id) = a["remove"].as_str() {
+        c.e.edit(&d, "remove requirement", c.by(), |_, v| {
+            let r = v.reqs.iter().find(|x| x["id"] == id || x["text"] == id || x["expr"] == id).ok_or_else(|| format!("no requirement '{id}'. Requirements: {}", v.reqs.iter().map(|x| format!("{} ({})", x["expr"].as_str().unwrap_or(""), x["id"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")))?;
+            Ok((vec![set(r["id"].as_str().unwrap_or(""), "_del", json!(true))], ()))
+        })?;
+    }
+    if let Some(e) = a["expr"].as_str() {
+        let s = d.snap();
+        let comp = match a["component"].as_str().filter(|x| !x.is_empty()) {
+            Some(x) => s.view.comp(x)?.id.clone(),
+            None => String::new(),
+        };
+        // catch typing errors now, not on every change
+        let o = crate::req::evaluate(&s, if comp.is_empty() { ROOT } else { &comp }, e, a["study"].as_str(), true);
+        if let Some(err) = o.error.as_ref().filter(|x| x.contains("unknown parameter") || x.contains("unexpected") || x.contains("unknown function") || x.contains("unknown unit")) {
+            return Err(format!("{err}. A condition uses the document's parameters and {}", crate::req::MEASURES.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
+        }
+        let edit = a["id"].as_str().map(String::from);
+        c.e.edit(&d, "requirement", c.by(), |st, v| {
+            let id = match &edit {
+                Some(i) => v.reqs.iter().find(|x| x["id"] == i.as_str()).ok_or_else(|| format!("no requirement '{i}'"))?["id"].as_str().unwrap_or("").to_string(),
+                None => st.new_id("req", &[]),
+            };
+            let mut sets = vec![set(&id, "kind", json!("req")), set(&id, "expr", json!(e)), set(&id, "component", json!(comp)), set(&id, "by", json!(c.by()))];
+            if edit.is_none() {
+                sets.push(set(&id, "pos", json!(crate::doc::between(v.reqs.iter().filter_map(|x| x["pos"].as_str()).max().unwrap_or(""), None))));
+            }
+            for k in ["text", "study"] {
+                if let Some(x) = a[k].as_str() {
+                    sets.push(set(&id, k, json!(x)));
+                }
+            }
+            Ok((sets, ()))
+        })?;
+    }
+    let s = d.snap();
+    let l = crate::req::all(&s, a["quick"] == true);
+    let fail = l.iter().filter(|r| r["state"] == "fail").count();
+    let unknown = l.iter().filter(|r| r["state"] == "unknown").count();
+    Ok(json!({"requirements": l, "summary": format!("{} pass, {fail} fail, {unknown} unknown", l.len() - fail - unknown)}).into())
+}
+
 fn check(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
@@ -339,6 +383,13 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
     }
     let l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden).collect();
     let mut o = json!({"ok": problems.is_empty(), "problems": problems, "notes": notes});
+    let reqs = crate::req::all(&s, false);
+    if !reqs.is_empty() {
+        if reqs.iter().any(|r| r["state"] != "pass") {
+            o["ok"] = json!(false);
+        }
+        o["requirements"] = json!(reqs);
+    }
     if l.len() > 1 && a["interference"].as_bool() != Some(false) {
         let (i, t) = interferences(&l, a["min_volume"].as_f64().unwrap_or(0.01))?;
         o["interferences"] = json!(i);
@@ -555,7 +606,13 @@ pub static TOOLS: &[Tool] = &[
         doc: "Without a and b: size, volume, area, centre of mass and mass of a component with everything in it. With a: data of one body, face, edge or point. With a and b: distance, closest points, angle.",
         props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance that 'a' belongs to"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"reference, body id or [x,y,z]"},"b_instance":{"type":"string","description":"instance that 'b' belongs to, when it is another one"}}"#, required: &[], read: true, run: measure,
     },
-    Tool { name: "check", group: "inspect", doc: "Looks for trouble: features and parameters with errors, invalid bodies, under-defined sketches, joints that do not hold, and parts that overlap. Screws in holes drilled for their thread are listed separately. Run it before you call the work done.", props: r#"{"doc":null,"component":null,"interference":{"type":"boolean","description":"false skips the overlap test"},"min_volume":{"type":"number","description":"smallest overlap to report in mm3, default 0.01"}}"#, required: &[], read: true, run: check },
+    Tool {
+        name: "require", group: "inspect",
+        doc: "Keeps checkable requirements in the document, like tests in code: 'size_max <= 80', 'mass < 120', 'holes(6.6) >= 4', 'safety >= 2', 'width >= 2 * wall'. They are re-evaluated after every change, shown in the window, and check fails while one fails. Without arguments lists them with pass or fail and the measured values.",
+        props: r#"{"doc":null,"expr":{"type":"string","description":"condition using parameters and size_x, size_y, size_z, size_max, size_mid, size_min (mm), volume (mm3), area (mm2), mass (g), bodies, holes or holes(d) or holes(dmin, dmax), errors, dof, safety; join parts with && or and"},"text":{"type":"string","description":"what it means in words, for people"},"component":{"type":"string","description":"component it applies to; default: the whole document"},"study":{"type":"string","description":"strength study that 'safety' uses"},"id":{"type":"string","description":"requirement to change instead of adding one"},"remove":{"type":"string","description":"id, text or condition of a requirement to remove"},"quick":{"type":"boolean","description":"skip slow measures such as safety"}}"#,
+        required: &[], read: false, run: require,
+    },
+    Tool { name: "check", group: "inspect", doc: "Looks for trouble: features and parameters with errors, invalid bodies, under-defined sketches, joints that do not hold, parts that overlap, and requirements that fail. Screws in holes drilled for their thread are listed separately. Run it before you call the work done.", props: r#"{"doc":null,"component":null,"interference":{"type":"boolean","description":"false skips the overlap test"},"min_volume":{"type":"number","description":"smallest overlap to report in mm3, default 0.01"}}"#, required: &[], read: true, run: check },
     Tool {
         name: "render", group: "inspect",
         doc: "Draws pictures of a component, so that you see what you built. Up to six views in one image. Labels put numbers on faces, edges or bodies and return their references: the easiest way to find out what to fillet. Section cuts the model open.",

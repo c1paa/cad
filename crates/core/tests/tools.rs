@@ -531,3 +531,52 @@ fn catalogue_in_a_folder() {
     assert!(e.contains("does not match its checksum"), "{e}");
     assert!(!a.dir.join("home/plugins/hex_standoff.js").exists());
 }
+
+#[test]
+fn requirements_follow_the_model() {
+    let a = A::new("reqs");
+    a.ok("doc_new", json!({"name": "Plate"}));
+    a.ok("params_set", json!({"set": {"width": 80, "wall": 2}}));
+    let holes: Vec<Value> = [[-30, -12], [30, -12], [-30, 12], [30, 12]].iter().map(|c| json!({"type": "circle", "center": c, "d": 6.6})).collect();
+    let mut shapes = vec![json!({"type": "rect", "center": [0, 0], "w": "width", "h": 40})];
+    shapes.extend(holes);
+    a.ok("sketch", json!({"plane": "XY", "name": "Base", "shapes": shapes}));
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Base", "distance": 10}}));
+    let r = a.ok("require", json!({"expr": "size_max <= 80 && size_z <= 20", "text": "fits in 80 x 40 x 20"}));
+    assert_eq!(r["requirements"][0]["state"], "pass", "{r}");
+    near(&r["requirements"][0]["values"]["size_max"], 80.0);
+    let r = a.ok("require", json!({"expr": "holes(6.6) >= 4 and width >= 20 * wall"}));
+    assert_eq!(r["requirements"][1]["state"], "pass", "{r}");
+    assert_eq!(r["requirements"][1]["values"]["holes(6.6)"], 4.0, "{r}");
+    // mass needs a material
+    let r = a.ok("require", json!({"expr": "mass < 120"}));
+    assert_eq!(r["requirements"][2]["state"], "unknown", "{r}");
+    a.ok("component_edit", json!({"material": "aluminium"}));
+    let r = a.ok("require", json!({}));
+    assert_eq!(r["requirements"][2]["state"], "pass", "{r}");
+    assert!(a.ok("check", json!({}))["ok"] == true);
+    // a change that breaks one shows in check
+    a.ok("params_set", json!({"set": {"width": 90}}));
+    let c = a.ok("check", json!({}));
+    assert_eq!(c["ok"], false, "{c}");
+    assert_eq!(c["requirements"][0]["state"], "fail");
+    // typing errors are refused at once
+    let e = a.err("require", json!({"expr": "sise_x < 3"}));
+    assert!(e.contains("unknown parameter 'sise_x'") && e.contains("size_x"), "{e}");
+    let id = c["requirements"][0]["id"].as_str().unwrap().to_string();
+    let r = a.ok("require", json!({"remove": id}));
+    assert_eq!(r["requirements"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn failed_sizes_come_with_one_that_works() {
+    let a = A::new("fixes");
+    a.ok("doc_new", json!({"name": "Block"}));
+    let r = a.ok("feature_add", json!({"type": "box", "params": {"size": [40, 30, 6]}}));
+    let id = r["id"].as_str().unwrap().to_string();
+    let e = a.err("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{id}.top")}, "r": 8}}));
+    assert!(e.contains("try r = "), "{e}");
+    let x: f64 = e.rsplit("try r = ").next().unwrap().trim().parse().unwrap();
+    assert!(x > 1.0 && x < 6.0, "{e}");
+    a.ok("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{id}.top")}, "r": x}}));
+}

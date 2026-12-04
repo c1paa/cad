@@ -474,6 +474,8 @@ pub struct View {
     pub config: String,
     /// documents whose parameters this one uses
     pub param_links: Vec<Value>,
+    /// requirements: {id, text, expr, component, study, by}, checked after every change
+    pub reqs: Vec<Value>,
 }
 
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
@@ -542,6 +544,7 @@ impl Store {
                 }
                 "comment" => v.comments.push(json!({"id": o, "text": s("text"), "by": s("by"), "time": self.get(o, "time"), "on": self.get(o, "on"), "resolved": b("resolved")})),
                 "config" => v.configs.push(json!({"id": o, "name": s("name"), "params": self.get(o, "params").cloned().unwrap_or(json!({})), "suppress": self.get(o, "suppress").cloned().unwrap_or(json!([])), "pos": s("pos")})),
+                "req" => v.reqs.push(json!({"id": o, "text": s("text"), "expr": s("expr"), "component": s("component"), "study": s("study"), "by": s("by"), "pos": s("pos")})),
                 "paramlink" => v.param_links.push(json!({"id": o, "file": s("file"), "doc": s("doc")})),
                 "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
                 "motion" => v.motions.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
@@ -574,6 +577,7 @@ impl Store {
             }
         }
         v.configs.sort_by(|a, b| a["pos"].as_str().cmp(&b["pos"].as_str()));
+        v.reqs.sort_by(|a, b| a["pos"].as_str().cmp(&b["pos"].as_str()).then_with(|| natural(a["id"].as_str().unwrap_or(""), b["id"].as_str().unwrap_or(""))));
         let cfg = self.str(META, "config");
         v.use_config(&cfg);
         v

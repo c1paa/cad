@@ -98,6 +98,8 @@ struct P<'a> {
     t: &'a [Tok],
     i: usize,
     vars: &'a dyn Fn(&str) -> Result<f64, String>,
+    /// functions of the caller, tried before the built-in ones
+    funcs: Option<&'a dyn Fn(&str, &[f64]) -> Option<Result<f64, String>>>,
     /// scale of the document unit, applied to bare numbers in an expression of one term
     used_unit: bool,
 }
@@ -211,7 +213,10 @@ impl P<'_> {
                         }
                         self.expect(')')?;
                     }
-                    call(&n, &a)?
+                    match self.funcs.and_then(|f| f(&n, &a)) {
+                        Some(r) => r?,
+                        None => call(&n, &a)?,
+                    }
                 } else if n == "pi" || n == "PI" {
                     std::f64::consts::PI
                 } else {
@@ -266,11 +271,16 @@ fn call(n: &str, a: &[f64]) -> Result<f64, String> {
 /// Evaluates an expression. `scale` converts bare numbers when the whole expression carries no unit
 /// and uses no variable (document units other than mm).
 pub fn eval(s: &str, vars: &dyn Fn(&str) -> Result<f64, String>) -> Result<f64, String> {
+    eval_with(s, vars, None)
+}
+
+/// Like `eval`, with functions of the caller such as `holes(6.6)`.
+pub fn eval_with(s: &str, vars: &dyn Fn(&str) -> Result<f64, String>, funcs: Option<&dyn Fn(&str, &[f64]) -> Option<Result<f64, String>>>) -> Result<f64, String> {
     let t = lex(s).map_err(|e| format!("{e} in '{s}'"))?;
     if t.is_empty() {
         return Err("empty expression".into());
     }
-    let mut p = P { t: &t, i: 0, vars, used_unit: false };
+    let mut p = P { t: &t, i: 0, vars, funcs, used_unit: false };
     let v = p.tern().map_err(|e| format!("{e} in '{s}'"))?;
     if p.i != t.len() {
         return Err(format!("unexpected text after the expression in '{s}'"));
