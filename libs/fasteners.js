@@ -100,3 +100,55 @@ feature({
     c.body(`${p.size}x${p.length} standoff`);
   },
 });
+
+// ISO 7040 nylon insert lock nut: height
+const LOCK = { M2: 3, "M2.5": 3.5, M3: 4, M4: 5, M5: 5, M6: 6, M8: 8, M10: 10, M12: 12, M16: 16, M20: 20 };
+feature({
+  name: "lock_nut",
+  label: "Lock nut",
+  group: "fasteners",
+  doc: "ISO 7040 hex nut with a nylon insert, standing on the XY plane; the insert is the rounded top.",
+  params: { size: SIZE },
+  example: { size: "M5" },
+  build(c, p) {
+    const [d, pitch, , , , af, , h] = M[p.size], H = LOCK[p.size], minor = d - 1.0825 * pitch;
+    c.extrude({ profile: c.sketch("XY", [{ type: "polygon", center: [0, 0], n: 6, af }]), distance: h });
+    // the collar that holds the insert
+    c.cylinder({ d: af * 0.95, h: H - h, at: [0, 0, h] });
+    c.cylinder({ d: minor, h: H * 3, at: [0, 0, -H], op: "cut" });
+    c.body(`${p.size} lock nut`);
+  },
+});
+
+// ISO 2338 m6 dowel pins: diameters and the chamfer at the ends
+const PINS = { 2: 0.3, 2.5: 0.4, 3: 0.5, 4: 0.6, 5: 0.8, 6: 1.2, 8: 1.6, 10: 2, 12: 2.5 };
+feature({
+  name: "dowel_pin",
+  label: "Dowel pin",
+  group: "fasteners",
+  doc: "ISO 2338 cylindrical pin along Z from the XY plane, chamfered at both ends. Holes: the nominal diameter, reamed H7.",
+  params: { d: { type: "enum", options: Object.keys(PINS), default: "4", doc: "diameter" }, length: { type: "length", default: 16, min: 2, doc: "length" } },
+  example: { d: "4", length: 16 },
+  build(c, p) {
+    const r = +p.d / 2, L = p.length, e = Math.min(PINS[p.d], L / 4);
+    c.revolve({ profile: c.sketch("XZ", [{ type: "polyline", closed: true, pts: [[0, 0], [r - e, 0], [r, e], [r, L - e], [r - e, L], [0, L]] }]), axis: "Z" });
+    c.body(`Pin ${p.d}x${L}`);
+  },
+});
+
+// threaded inserts melted into 3D prints: outer d, length, hole to print
+const INSERTS = { M2: [3.6, 3, 3.2], "M2.5": [4.0, 4, 3.6], M3: [4.6, 5.7, 4.0], M4: [5.6, 8.1, 5.6], M5: [6.4, 9.5, 6.4] };
+feature({
+  name: "heat_insert",
+  label: "Threaded insert",
+  group: "fasteners",
+  doc: "Brass insert pressed hot into a printed part, top flush with the XY plane, along -Z. Print the hole at hole_d (listed in the body name).",
+  params: { size: { type: "enum", options: Object.keys(INSERTS), default: "M3", doc: "thread" } },
+  example: { size: "M3" },
+  build(c, p) {
+    const [D, L, hole] = INSERTS[p.size], d = M[p.size][0], g = L / 5;
+    // two knurled bands as plain rings, a waist between them
+    c.revolve({ profile: c.sketch("XZ", [{ type: "polyline", closed: true, pts: [[d / 2, 0], [D / 2, 0], [D / 2, -2 * g], [D / 2 - 0.3, -2 * g], [D / 2 - 0.3, -3 * g], [D / 2, -3 * g], [D / 2, -L], [d / 2, -L]] }]), axis: "Z" });
+    c.body(`${p.size} insert (hole ${hole})`);
+  },
+});

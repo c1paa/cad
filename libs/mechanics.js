@@ -137,3 +137,35 @@ feature({
     c.body("Knob");
   },
 });
+
+// linear ball bearings: shaft d, outer D, length
+const LM = { LM6UU: [6, 12, 19], LM8UU: [8, 15, 24], LM10UU: [10, 19, 29], LM12UU: [12, 21, 30], LM16UU: [16, 28, 37], LM20UU: [20, 32, 42] };
+feature({
+  name: "linear_bearing",
+  label: "Linear bearing",
+  group: "mechanics",
+  doc: "LM..UU linear ball bearing along Z, standing on the XY plane, with the two grooves for retaining rings.",
+  params: { code: { type: "enum", options: Object.keys(LM), default: "LM8UU", doc: "bearing code" } },
+  example: { code: "LM8UU" },
+  build(c, p) {
+    const [d, D, L] = LM[p.code], gw = 1.1, gd = Math.max(0.4, D * 0.04), g = L * 0.13;
+    const pts = [[d / 2, 0], [D / 2, 0], [D / 2, g], [D / 2 - gd, g], [D / 2 - gd, g + gw], [D / 2, g + gw], [D / 2, L - g - gw], [D / 2 - gd, L - g - gw], [D / 2 - gd, L - g], [D / 2, L - g], [D / 2, L], [d / 2, L]];
+    c.revolve({ profile: c.sketch("XZ", [{ type: "polyline", closed: true, pts }]), axis: "Z" });
+    c.body(p.code);
+  },
+});
+
+feature({
+  name: "shaft_collar",
+  label: "Shaft collar",
+  group: "mechanics",
+  doc: "Set screw collar for a round shaft, standing on the XY plane, with a tapped hole across it.",
+  params: { bore: { type: "length", default: 8, min: 2, doc: "shaft diameter" }, width: { type: "length", doc: "default half the bore plus 4" } },
+  example: { bore: 8 },
+  build(c, p) {
+    const d = p.bore, D = Math.max(d * 2, d + 8), w = p.width || d / 2 + 4, screw = d <= 6 ? 3 : d <= 12 ? 4 : 5;
+    c.extrude({ profile: c.sketch("XY", [{ type: "circle", center: [0, 0], d: D }, { type: "circle", center: [0, 0], d }]), distance: w });
+    c.extrude({ profile: c.sketch("YZ", [{ type: "circle", center: [0, w / 2], d: screw * 0.8 }]), distance: D, op: "cut" });
+    c.body(`Collar ${d}`);
+  },
+});
