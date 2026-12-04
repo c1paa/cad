@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-14, name: mac }
+          - { os: macos-15, name: mac }
           - { os: ubuntu-22.04, name: linux }
           - { os: windows-2022, name: windows }
     runs-on: ${{ matrix.os }}
