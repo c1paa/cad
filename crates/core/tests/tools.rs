@@ -580,3 +580,26 @@ fn failed_sizes_come_with_one_that_works() {
     assert!(x > 1.0 && x < 6.0, "{e}");
     a.ok("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{id}.top")}, "r": x}}));
 }
+
+#[test]
+fn walls_gaps_and_overhangs_in_numbers() {
+    let a = A::new("query");
+    a.ok("doc_new", json!({"name": "Cup"}));
+    let r = a.ok("feature_add", json!({"type": "box", "params": {"size": [40, 30, 20], "centered": true}}));
+    let id = r["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "shell", "params": {"open": format!("{id}.top"), "t": 1.5}}));
+    let w = a.ok("query", json!({"what": "wall"}));
+    near(&w["min"], 1.5);
+    let w = a.ok("query", json!({"what": "wall", "below": 2}));
+    assert_eq!(w["ok"], false, "{w}");
+    let p = a.ok("query", json!({"what": "wall", "at": [20, 0, 10]}));
+    near(&p["thickness"], 1.5);
+    // a box hanging in the air over the cup: its bottom needs support, the cup's floor does not
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 4], "at": [0, 0, 30]}}));
+    let o = a.ok("query", json!({"what": "overhang"}));
+    near(&o["area_needing_support"], 100.0);
+    let c = a.ok("query", json!({"what": "clearance", "below": 20}));
+    // from a corner of the box down to the rim of the cup
+    near(&c["min_gap"], (8.5f64 * 8.5 + 100.0).sqrt());
+    assert!(a.ok("query", json!({"what": "clearance"}))["close"].as_array().unwrap().is_empty());
+}
