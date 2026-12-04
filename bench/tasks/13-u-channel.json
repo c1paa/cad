@@ -1,0 +1,12 @@
+{
+  "id": "u-channel",
+  "level": 2,
+  "prompt": "Bend a U channel from 2 mm steel sheet: 40 mm wide inside, sides 30 mm tall measured outside, 100 mm long, inner bend radius 2 mm. Set the material.",
+  "checks": ["abs(size_max - 100) < 0.01 && abs(size_mid - 44) < 0.01 && abs(size_min - 30) < 0.01", "bodies == 1", "wall >= 1.95 && wall <= 2.05", "mass > 0"],
+  "solution": [
+    ["doc_new", {"name": "Channel"}],
+    ["sketch", {"plane": "XZ", "name": "Path", "shapes": [{"type": "polyline", "pts": [[0, 30], [0, 2], [40, 2], [40, 30]]}]}],
+    ["feature_add", {"type": "sheet_metal", "params": {"profile": "Path", "t": 2, "r": 2, "width": 100}}],
+    ["component_edit", {"material": "steel"}]
+  ]
+}

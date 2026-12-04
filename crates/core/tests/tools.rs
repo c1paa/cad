@@ -743,3 +743,30 @@ fn drawings_with_a_section_and_a_full_title_block() {
     }
     assert!(a.err("drawing", json!({"section": {"plane": "XZ", "offset": 100}})).contains("misses the part"));
 }
+
+#[test]
+fn sheet_metal_bends_and_unfolds() {
+    let a = A::new("sheet");
+    a.ok("doc_new", json!({"name": "Bracket"}));
+    a.ok("params_set", json!({"set": {"leg": 30}}));
+    a.ok("sketch", json!({"plane": "XZ", "name": "Path", "shapes": [{"type": "polyline", "pts": [[0, "leg"], [0, 0], [40, 0]]}]}));
+    let r = a.ok("feature_add", json!({"type": "sheet_metal", "name": "Sheet", "params": {"profile": "Path", "t": 2, "r": 2, "width": 20}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    let pi = std::f64::consts::PI;
+    // two straight plates and a quarter ring between radii 2 and 4, all 20 wide
+    near(&m["volume_mm3"], (28.0 * 2.0 + 38.0 * 2.0 + pi / 4.0 * (16.0 - 4.0)) * 20.0);
+    let f = a.ok("flat_pattern", json!({"path": a.dir.join("flat.dxf")}));
+    near(&f["flat_size"][0], 28.0 + 38.0 + pi / 2.0 * (2.0 + 0.44 * 2.0));
+    near(&f["flat_size"][1], 20.0);
+    assert_eq!(f["bends"].as_array().unwrap().len(), 1, "{f}");
+    let dxf = std::fs::read_to_string(a.dir.join("flat.dxf")).unwrap();
+    assert!(dxf.contains("BEND_"), "{dxf}");
+    // the blank follows a parameter
+    a.ok("params_set", json!({"set": {"leg": 50}}));
+    near(&a.ok("flat_pattern", json!({}))["flat_size"][0], 48.0 + 38.0 + pi / 2.0 * (2.0 + 0.44 * 2.0));
+    // a bend that does not fit is explained
+    assert!(a.ok("find_geometry", json!({"query": {"faces": {"type": "cylinder"}}})).to_string().contains(".bend1_in"));
+    let e = a.err("feature_edit", json!({"feature": "Sheet", "params": {"r": 60}}));
+    assert!(e.contains("too short for the bends"), "{e}");
+}

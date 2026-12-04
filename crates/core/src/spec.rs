@@ -206,6 +206,17 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"faces":"f2.end","t":2,"op":"new"}"#,
     },
     Spec {
+        ty: "sheet_metal", label: "Sheet Metal", group: "create",
+        doc: "A part bent from flat sheet: the lines of an open chain in a sketch are one face of the sheet, every corner becomes a bend with the inner radius. flat_pattern unfolds it.",
+        params: &[
+            req("profile", Ty::Profile, "Profile", "sketch with an open chain of lines"), req("t", Ty::Length, "Thickness", "sheet thickness"),
+            p("r", Ty::Length, "Bend radius", "", "inner radius of the bends; default the thickness"), req("width", Ty::Length, "Width", "how far the sheet runs along the sketch normal"),
+            p("flip", Ty::Bool, "Flip", "false", "put the material on the other side of the lines"), p("k", Ty::Number, "K-factor", "0.44", "where the neutral layer lies, as a share of the thickness from the inside"),
+            p("symmetric", Ty::Bool, "Symmetric", "false", "centre the width on the sketch plane"), OP, TARGETS,
+        ],
+        example: r#"{"profile":"f1","t":2,"r":2,"width":30}"#,
+    },
+    Spec {
         ty: "offset_face", label: "Press Pull", group: "modify", doc: "Moves flat or cylindrical faces along their normal. Works on imported geometry without any history.",
         params: &[req("faces", Ty::Faces, "Faces", "flat faces, or complete cylinders (a positive distance makes a hole smaller and a boss larger)"), req("d", Ty::Length, "Distance", "outwards is positive")],
         example: r#"{"faces":"f2.end","d":5}"#,

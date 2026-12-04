@@ -200,7 +200,54 @@ fn query(c: &Cx, a: &Value) -> R<Reply> {
     .into())
 }
 
+/// The blank a sheet metal feature is bent from.
+fn flat_pattern(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let of = if a["component"].is_null() { None } else { Some(comp_id(&s.view, a)?) };
+    let f = match a["feature"].as_str() {
+        Some(x) => s.view.feature(x, of.as_deref())?.clone(),
+        None => {
+            let l: Vec<_> = s.view.comps.values().filter(|c| of.as_ref().is_none_or(|o| *o == c.id)).flat_map(|c| c.features.iter().filter(|f| f.ty == "sheet_metal")).cloned().collect();
+            match l.len() {
+                1 => l[0].clone(),
+                0 => return Err("there is no sheet metal feature".into()),
+                _ => return Err(format!("several sheet metal features, say which in 'feature': {}", l.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", "))),
+            }
+        }
+    };
+    if f.ty != "sheet_metal" {
+        return Err(format!("'{}' is a {}, not sheet metal", f.name, f.ty));
+    }
+    let st = &s.result(&f.comp)?.state;
+    let num = |k: &str| -> R<Option<f64>> { f.p.get(k).filter(|v| !v.is_null()).map(|v| s.scope.num(v)).transpose() };
+    let t = num("t")?.ok_or("the feature has no thickness")?;
+    let w = num("width")?.ok_or("the feature has no width")?;
+    let k = st.sketch(f.p.get("profile").and_then(|v| v.as_str()).unwrap_or(""))?;
+    let kf = num("k")?.unwrap_or(0.44);
+    let plan = crate::sheet::from_sketch(k, t, num("r")?.unwrap_or(t), kf, f.p.get("flip").and_then(|v| v.as_bool()).unwrap_or(false))?;
+    let mut o = json!({
+        "feature": f.name, "thickness": r4(t), "k_factor": kf,
+        "flat_size": [r4(plan.flat), r4(w)],
+        "bends": plan.bends.iter().map(|b| json!({"angle": r4(b.angle), "direction": if b.angle > 0.0 { "up" } else { "down" }, "at": r4(b.at), "allowance": r4(b.allowance)})).collect::<Vec<_>>(),
+    });
+    if let Some(p) = a["path"].as_str() {
+        let p = super::docs::expand(p);
+        if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case("dxf")) {
+            return Err("the flat pattern is written as .dxf".into());
+        }
+        std::fs::write(&p, crate::sheet::flat_dxf(&plan, w)).map_err(|e| format!("{}: {e}", p.display()))?;
+        o["file"] = json!(p);
+    }
+    Ok(o.into())
+}
+
 pub static TOOLS: &[Tool] = &[Tool {
+    name: "flat_pattern", group: "inspect",
+    doc: "Unfolds a sheet metal feature: size of the blank, and each bend with its angle, direction and position along the blank (K-factor of the feature). 'path' writes the blank with its bend lines as DXF for cutting.",
+    props: r#"{"doc":null,"component":null,"feature":{"type":"string","description":"sheet metal feature; default the only one"},"path":{"type":"string","description":"write the flat pattern to this .dxf"}}"#,
+    required: &[], read: true, run: flat_pattern,
+}, Tool {
     name: "query", group: "inspect",
     doc: "Answers geometric questions with numbers. wall: thinnest wall of the solids, or the thickness at one point 'at'; with 'below' lists the faces thinner than that. clearance: smallest gaps between parts of an assembly, up to 'below' mm (default 1). overhang: faces that need support in 3D printing, looking down more than 'angle' (default 45) from the 'up' direction.",
     props: r#"{"doc":null,"component":null,"what":{"type":"string","enum":["wall","clearance","overhang"],"description":"the question"},"at":{"type":"array","items":{"type":"number"},"description":"wall: point on the surface, [x,y,z]"},"below":{"type":"number","description":"wall: report faces thinner than this; clearance: largest gap to report, mm"},"angle":{"type":"number","description":"overhang: degrees from the vertical, default 45"},"up":{"type":"array","items":{"type":"number"},"description":"overhang: build direction, default [0,0,1]"},"only":{"type":"array","items":{"type":"string"},"description":"only these bodies or parts"},"samples":{"type":"integer","description":"wall: points to probe, default 1500"}}"#,
