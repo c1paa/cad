@@ -725,3 +725,21 @@ fn a_lost_face_points_to_the_one_that_took_its_place() {
     let e = a.err("feature_add", json!({"type": "fillet", "params": {"edges": {"ref": format!("{id}.gone"), "at": [0, 0, 13]}, "r": 1}}));
     assert!(e.contains(&format!("'{id}.top'")) && e.contains("3 mm away"), "{e}");
 }
+
+#[test]
+fn drawings_with_a_section_and_a_full_title_block() {
+    let a = A::new("drawsec");
+    a.ok("doc_new", json!({"name": "Housing"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [60, 40, 30]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "shell", "params": {"open": format!("{id}.top"), "t": 2}}));
+    a.ok("component_edit", json!({"material": "aluminium"}));
+    let r = a.ok("drawing", json!({"section": "XZ", "author": "Tester"}));
+    let svg = r["svg"].as_str().unwrap();
+    for t in ["A\u{2013}A", "Tester", "ISO 2768-m", "aluminium", " g<"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+    if let Ok(p) = std::env::var("TENON_DRAWING_OUT") {
+        std::fs::write(p, svg).unwrap();
+    }
+    assert!(a.err("drawing", json!({"section": {"plane": "XZ", "offset": 100}})).contains("misses the part"));
+}
