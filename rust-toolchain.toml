@@ -1,5 +1,7 @@
-# The compiler every build uses: rustup installs it by itself. 1.99 runs out of memory on the AppKit
-# bindings (objc2-app-kit) and macOS kills it; change this only after a full build with the new version.
+# The compiler every build uses: rustup installs it by itself. Change it only after a full build with the
+# new version on every system. Compilers killed on the AppKit bindings (objc2-app-kit, objc2-foundation)
+# were not out of memory: a school device-management agent kills every process whose command line contains
+# "Opera", and rustc's --check-cfg list for these crates names the features NSOperation and NSPrintOperation.
 [toolchain]
 channel = "1.98.1"
 profile = "minimal"
