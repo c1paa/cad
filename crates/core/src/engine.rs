@@ -505,6 +505,24 @@ impl Engine {
     }
 
     /// Takes back a transaction that turned out bad, as if it had never been made.
+    /// How many changes of this author can be undone in a document: a mark to go back to.
+    pub fn undo_depth(&self, d: &Doc, by: &str) -> usize {
+        d.undo.lock().get(by).map_or(0, |e| e.0.len())
+    }
+    /// Takes back this author's changes made after a mark, newest first, as if they never happened. Returns how many.
+    pub fn back_to(&self, d: &Arc<Doc>, by: &str, depth: usize) -> usize {
+        let mut n = 0;
+        loop {
+            let tx = { d.undo.lock().get(by).filter(|e| e.0.len() > depth).and_then(|e| e.0.last().cloned()) };
+            let Some(tx) = tx else { break };
+            self.rollback(d, by, &tx);
+            n += 1;
+            if self.undo_depth(d, by) > depth + 10_000 {
+                break;
+            }
+        }
+        n
+    }
     pub fn rollback(&self, d: &Arc<Doc>, by: &str, tx: &Tx) -> Arc<Snap> {
         let back = d.store.lock().revert(tx, "rollback", by);
         if let Some(e) = d.undo.lock().get_mut(by) {

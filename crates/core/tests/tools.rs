@@ -770,3 +770,24 @@ fn sheet_metal_bends_and_unfolds() {
     let e = a.err("feature_edit", json!({"feature": "Sheet", "params": {"r": 60}}));
     assert!(e.contains("too short for the bends"), "{e}");
 }
+
+#[test]
+fn an_atomic_batch_is_all_or_nothing() {
+    let a = A::new("atomic");
+    a.ok("doc_new", json!({"name": "Atomic"}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 10]}}));
+    let r = a.ok("batch", json!({"atomic": true, "steps": [
+        {"tool": "params_set", "args": {"set": {"w": 5}}},
+        {"tool": "feature_add", "as": "c", "args": {"type": "cylinder", "params": {"d": "w", "h": 20}}},
+        {"tool": "feature_add", "args": {"type": "fillet", "params": {"edges": "nothing.here", "r": 1}}}
+    ]}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().last().unwrap()["rolled_back"], 2, "{r}");
+    let o = a.ok("doc_overview", json!({}));
+    assert_eq!(o["components"][0]["features"], 1, "{o}");
+    assert!(!o.to_string().contains("\"w\""), "{o}");
+    // without atomic the first steps stay
+    let r = a.ok("batch", json!({"steps": [{"tool": "params_set", "args": {"set": {"w": 5}}}, {"tool": "feature_add", "args": {"type": "fillet", "params": {"edges": "nothing.here", "r": 1}}}]}));
+    assert_eq!(r["ok"], false);
+    assert!(a.ok("doc_overview", json!({})).to_string().contains("\"w\""));
+}
