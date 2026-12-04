@@ -20,7 +20,8 @@ Names you can use, besides the document's parameters:
 - `errors` (features with errors), `dof` (freedom left in sketches);
 - `safety`: safety factor of a saved strength study (`study` names it when there are several).
 
-Join conditions with `&&` or `and`. Every answer gives the values that were measured, so a failing requirement says
+Join conditions with `&&` or `and`. A parameter of the document with the same name as a measure (say `wall`) wins
+over the measure, and `require` says so. Every answer gives the values that were measured, so a failing requirement says
 how far off the model is. `require` without arguments lists them; `remove` takes an id; `check` fails while one fails.
 
 ## Numbers instead of pictures

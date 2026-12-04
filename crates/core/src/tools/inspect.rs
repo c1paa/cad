@@ -334,7 +334,13 @@ fn require(c: &Cx, a: &Value) -> R<Reply> {
     let l = crate::req::all(&s, a["quick"] == true);
     let fail = l.iter().filter(|r| r["state"] == "fail").count();
     let unknown = l.iter().filter(|r| r["state"] == "unknown").count();
-    Ok(json!({"requirements": l, "summary": format!("{} pass, {fail} fail, {unknown} unknown", l.len() - fail - unknown)}).into())
+    let mut o = json!({"requirements": l, "summary": format!("{} pass, {fail} fail, {unknown} unknown", l.len() - fail - unknown)});
+    // a parameter called like a measure hides the measure: say so, it is easy to miss
+    let hidden: std::collections::BTreeSet<String> = s.view.reqs.iter().flat_map(|r| crate::expr::idents(r["expr"].as_str().unwrap_or(""))).filter(|n| crate::req::MEASURES.iter().any(|m| m.0 == n) && s.scope.vals.contains_key(n)).collect();
+    if !hidden.is_empty() {
+        o["note"] = json!(format!("{} {} a parameter of this document, so requirements use the parameter, not the measure of that name. Rename the parameter to check the model itself", hidden.into_iter().collect::<Vec<_>>().join(", "), "is"));
+    }
+    Ok(o.into())
 }
 
 fn check(c: &Cx, a: &Value) -> R<Reply> {
