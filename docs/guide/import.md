@@ -12,6 +12,7 @@ source has a reference, says whether the result matches it.
 | Tenon | `.tenon` | All components of another document |
 | STEP, IGES, BREP | | Solids with names, colours and assembly structure |
 | STL, OBJ, 3MF | | Closed meshes become solids with merged flat faces (up to 40 000 triangles); others stay meshes |
+| DXF | | A 2D drawing becomes a sketch on `plane` (XY): lines, arcs, circles, polylines with bulges, splines, points, fixed where they were drawn; units from $INSUNITS. Text, dimensions, hatches and blocks are left out and listed |
 
 ## Fusion
 
