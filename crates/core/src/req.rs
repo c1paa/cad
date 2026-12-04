@@ -23,6 +23,7 @@ pub const MEASURES: &[(&str, &str)] = &[
     ("holes", "number of round holes; holes(d) counts those of diameter d"),
     ("errors", "number of features with errors"),
     ("dof", "degrees of freedom left in all sketches"),
+    ("wall", "thinnest wall of the visible solids, mm"),
     ("safety", "safety factor of the strength study; needs a saved study"),
 ];
 
@@ -150,11 +151,21 @@ impl Measured<'_> {
         self.snap.results.get(&self.comp).map_or(0, |r| r.state.sketches.values().map(|k| k.solved.dof).sum::<usize>()) as f64
     }
     fn var(&self, n: &str) -> Result<f64, String> {
+        // a parameter of the document wins over a measure of the same name
+        if self.snap.scope.vals.contains_key(n) {
+            return self.snap.scope.get(n);
+        }
         match n {
             "holes" => Ok(self.holes().len() as f64),
             "errors" => Ok(self.errors()),
             "dof" => Ok(self.dof()),
             "safety" => self.safety(),
+            "wall" => {
+                // fewer probes after every change, more when asked
+                let n = if self.cheap { 400 } else { 1500 };
+                let l: Vec<Vis> = self.vis().iter().filter(|v| !v.body.mesh).cloned().collect();
+                crate::tools::query::min_wall(&l, n)?.ok_or_else(|| "no wall could be measured".into())
+            }
             "mass" => self.props()?.get("mass").copied().ok_or_else(|| "'mass' needs a material on every part: set one with component_edit".into()),
             _ if MEASURES.iter().any(|m| m.0 == n) => self.props()?.get(n).copied().ok_or_else(|| format!("'{n}' is not known")),
             _ => self.snap.scope.get(n),

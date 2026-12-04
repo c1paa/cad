@@ -1,0 +1,11 @@
+{
+  "id": "l-bracket",
+  "level": 1,
+  "prompt": "Make an L-shaped bracket from 4 mm sheet: one leg 40 mm long, the other 30 mm (outside dimensions), 20 mm wide.",
+  "checks": ["abs(size_max - 40) < 0.01 && abs(size_mid - 30) < 0.01 && abs(size_min - 20) < 0.01", "abs(volume - (40*4 + 26*4) * 20) < 0.5", "bodies == 1"],
+  "solution": [
+    ["doc_new", {"name": "Bracket"}],
+    ["sketch", {"plane": "XZ", "name": "Profile", "shapes": [{"type": "polyline", "closed": true, "pts": [[0, 0], [40, 0], [40, 4], [4, 4], [4, 30], [0, 30]]}]}],
+    ["feature_add", {"type": "extrude", "params": {"profile": "Profile", "distance": 20}}]
+  ]
+}

@@ -52,6 +52,20 @@ fn triangles(s: &Shape, most: usize) -> R<Vec<(DVec3, DVec3, f64, usize)>> {
     Ok(out)
 }
 
+/// Thinnest wall of placed solids, probed from `samples` points of their surface.
+pub fn min_wall(l: &[Vis], samples: usize) -> R<Option<f64>> {
+    let mut best: Option<f64> = None;
+    for s in placed_shapes(l)? {
+        let eps = (4.0 * mesh_tol(&s).0).max(1e-3);
+        for (p, n, _, _) in triangles(&s, samples)? {
+            if let Some((d, _, _)) = s.ray(p - n * eps, -n) {
+                best = Some(best.map_or(d + eps, |b: f64| b.min(d + eps)));
+            }
+        }
+    }
+    Ok(best)
+}
+
 fn wall(c: &Cx, a: &Value) -> R<Value> {
     let (_, l) = parts(c, a)?;
     let below = a["below"].as_f64();

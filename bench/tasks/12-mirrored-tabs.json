@@ -1,0 +1,12 @@
+{
+  "id": "mirrored-tabs",
+  "level": 2,
+  "prompt": "Make a base 60 x 20 x 4 mm centred on the origin with a tab 10 x 20 x 15 mm standing on its right end, and the same tab mirrored onto the left end.",
+  "checks": ["abs(size_x - 60) < 0.01 && abs(size_y - 20) < 0.01 && abs(size_z - 19) < 0.01", "abs(volume - (60*20*4 + 2*10*20*15)) < 0.5", "bodies == 1"],
+  "solution": [
+    ["doc_new", {"name": "Tabs"}],
+    ["feature_add", {"type": "box", "params": {"size": [60, 20, 4]}}],
+    ["feature_add", {"type": "box", "name": "Tab", "params": {"size": [10, 20, 15], "at": [25, 0, 4]}}],
+    ["feature_add", {"type": "mirror", "params": {"features": ["{Tab}"], "plane": "YZ"}}]
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "tube",
+  "level": 1,
+  "prompt": "Make a tube 50 mm long with an outside diameter of 20 mm and an inside diameter of 16 mm.",
+  "checks": ["abs(size_x - 20) < 0.01 && abs(size_y - 20) < 0.01 && abs(size_z - 50) < 0.01", "holes(16) == 1", "abs(volume - pi*(10^2 - 8^2)*50) < 1"],
+  "solution": [
+    ["doc_new", {"name": "Tube"}],
+    ["sketch", {"plane": "XY", "name": "Ring", "shapes": [{"type": "circle", "center": [0, 0], "d": 20}, {"type": "circle", "center": [0, 0], "d": 16}]}],
+    ["feature_add", {"type": "extrude", "params": {"profile": "Ring", "distance": 50}}]
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "stepped-shaft",
+  "level": 2,
+  "prompt": "Make a stepped shaft along the Z axis: 30 mm long at 20 mm diameter, then 20 mm long at 12 mm diameter.",
+  "checks": ["abs(size_z - 50) < 0.01 && abs(size_x - 20) < 0.01 && abs(size_y - 20) < 0.01", "abs(volume - pi*(10^2*30 + 6^2*20)) < 1", "bodies == 1"],
+  "solution": [
+    ["doc_new", {"name": "Shaft"}],
+    ["sketch", {"plane": "XZ", "name": "Half", "shapes": [{"type": "polyline", "closed": true, "pts": [[0, 0], [10, 0], [10, 30], [6, 30], [6, 50], [0, 50]]}]}],
+    ["feature_add", {"type": "revolve", "params": {"profile": "Half", "axis": "Z"}}]
+  ]
+}

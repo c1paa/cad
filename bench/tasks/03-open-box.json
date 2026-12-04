@@ -1,0 +1,11 @@
+{
+  "id": "open-box",
+  "level": 1,
+  "prompt": "Make an open box (no lid) with outside size 60 x 40 x 30 mm and walls and floor 2 mm thick.",
+  "checks": ["abs(size_x - 60) < 0.01 && abs(size_y - 40) < 0.01 && abs(size_z - 30) < 0.01", "wall >= 1.95 && wall <= 2.05", "abs(volume - (60*40*30 - 56*36*28)) < 1"],
+  "solution": [
+    ["doc_new", {"name": "Box"}],
+    ["feature_add", {"type": "box", "name": "Block", "params": {"size": [60, 40, 30]}}],
+    ["feature_add", {"type": "shell", "params": {"open": "{Block}.top", "t": 2}}]
+  ]
+}
