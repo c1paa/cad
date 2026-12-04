@@ -427,6 +427,31 @@ export class Viewport {
     return best?.s ?? null;
   }
 
+  /** Everything under the pointer, nearest first: edges and points close to it, then every face the ray passes,
+   *  also hidden ones, with their bodies. For choosing what lies behind what is in front (Alt+click). */
+  pickAll(x: number, y: number, allow: (k: Sel["kind"]) => boolean): Sel[] {
+    const out: Sel[] = [], key = (q: Sel) => q.kind + "|" + q.path + "|" + q.ref;
+    const add = (q: Sel) => { if (allow(q.kind) && !out.some(o => key(o) === key(q))) out.push(q); };
+    // what the picking buffer sees around the pointer: edges and points close to it
+    const near = this.pick(x, y, k => k === "edge" || k === "vertex" || k === "sketch_ent" || k === "sketch_pt");
+    if (near) add(near);
+    const rc = new THREE.Raycaster(), cam = this.camera();
+    rc.setFromCamera(new THREE.Vector2((x / this.w) * 2 - 1, -(y / this.h) * 2 + 1), cam);
+    const meshes = this.items.map(i => i.mesh);
+    for (const h of rc.intersectObjects(meshes, false)) {
+      if (this.clip && this.clip.distanceToPoint(h.point) < 0) continue;
+      const it = this.items.find(i => i.mesh === h.object);
+      if (!it || h.faceIndex == null) continue;
+      const fs = it.g.faceStart, o = h.faceIndex * 3;
+      let lo = 0, hi = fs.length - 2;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (fs[m] <= o) lo = m; else hi = m - 1; }
+      const i = it.g.names?.faces[lo], b = { comp: it.comp, path: it.path, body: it.body.id, mesh: it.body.mesh };
+      add({ kind: "face", ref: i?.n ?? "?", at: i?.c, idx: lo, info: i, ...b });
+      add({ kind: "body", ref: it.body.id, info: it.body, ...b });
+    }
+    return out;
+  }
+
   private resolve(id: number, x: number, y: number): Sel[] {
     for (const it of this.items) {
       const nf = it.g.faceStart.length - 1, ne = it.g.edgeStart.length - 1, t = it.g.names;

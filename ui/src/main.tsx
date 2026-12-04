@@ -89,6 +89,14 @@ function Canvas() {
       const [x, y] = pos(e), s = S.doc.value ? v.pick(x, y, C.allowed()) : null;
       if (d.b === 2) { context(e, s); return; }
       if (d.b !== 0) return;
+      // Alt+click: everything under the pointer, hidden faces too, to choose from
+      if (e.altKey && S.doc.value) {
+        const l = v.pickAll(x, y, C.allowed());
+        if (l.length > 1) {
+          S.menu.value = { x: e.clientX, y: e.clientY, items: l.slice(0, 14).map(q => ({ label: `${t(q.kind === "face" ? "Face" : q.kind === "edge" ? "Edge" : q.kind === "vertex" ? "Point" : q.kind === "body" ? "Body" : q.kind)} ${q.kind === "body" ? (q.info?.name ?? q.ref) : q.ref}`, icon: q.kind === "body" ? "bodies" : q.kind === "edge" ? "fillet" : "sketch", run: () => { if (!C.commandPick(q, x, y)) S.sel.value = e.shiftKey ? [...S.sel.value, q] : [q]; }, hover: q })) };
+          return;
+        }
+      }
       if (C.commandPick(s, x, y)) return;
       if (!s) { if (!e.shiftKey) S.sel.value = []; return; }
       const a = S.active.value;

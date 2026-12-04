@@ -859,7 +859,7 @@ export function Menu() {
   const m = S.menu.value, r = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!m || !r.current) return; const b = r.current.getBoundingClientRect(); if (b.right > innerWidth) r.current.style.left = innerWidth - b.width - 8 + "px"; if (b.bottom > innerHeight) r.current.style.top = innerHeight - b.height - 8 + "px"; if (b.top < 0) r.current.style.top = "8px"; }, [m]);
   if (!m) return null;
-  return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.menu.value = null)} onContextMenu={e => { e.preventDefault(); S.menu.value = null; }} /><div class="menu" ref={r} style={{ left: m.x + "px", top: m.y + "px" }}>{m.items.map(i => i.hr ? <hr /> : <button disabled={i.when ? !i.when() : false} onClick={() => { S.menu.value = null; i.run(); }}><span class="ic"><Icon n={i.icon ?? "custom"} size={17} /></span>{i.label}{i.key && <kbd>{i.key.toUpperCase()}</kbd>}</button>)}</div></>;
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.menu.value = null)} onContextMenu={e => { e.preventDefault(); S.menu.value = null; }} /><div class="menu" ref={r} style={{ left: m.x + "px", top: m.y + "px" }}>{m.items.map(i => i.hr ? <hr /> : <button disabled={i.when ? !i.when() : false} onMouseEnter={() => { if (i.hover) S.hover.value = i.hover; }} onMouseLeave={() => { if (i.hover) S.hover.value = null; }} onClick={() => { S.menu.value = null; if (i.hover) S.hover.value = null; i.run(); }}><span class="ic"><Icon n={i.icon ?? "custom"} size={17} /></span>{i.label}{i.key && <kbd>{i.key.toUpperCase()}</kbd>}</button>)}</div></>;
 }
 export const palette = S.panel;
 export function Palette() {
