@@ -801,3 +801,41 @@ fn a_parameter_that_hides_a_measure_is_named() {
     let r = a.ok("require", json!({"expr": "wall >= 1.5"}));
     assert!(r["note"].as_str().is_some_and(|n| n.contains("wall")), "{r}");
 }
+
+/// Timings of a large assembly: `cargo test --release -p tenon-core --test tools large_assembly -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn large_assembly_timings() {
+    let a = A::new("large");
+    let t = std::time::Instant::now();
+    a.ok("doc_new", json!({"name": "Large"}));
+    let n = 20;
+    // a plate with holes and a screw from the library, each placed n x n times
+    let r = a.ok("component_add", json!({"name": "Plate", "place": false}));
+    let plate = r["component"].as_str().unwrap().to_string();
+    a.ok("sketch", json!({"component": plate, "plane": "XY", "name": "S", "shapes": [{"type": "rect", "center": [0, 0], "w": 40, "h": 40, "r": 3}, {"type": "circle", "center": [-12, -12], "d": 5.5}, {"type": "circle", "center": [12, 12], "d": 5.5}]}));
+    a.ok("feature_add", json!({"component": plate, "type": "extrude", "params": {"profile": "S", "distance": 4}}));
+    let screw = a.ok("component_add", json!({"plugin": "screw", "args": {"size": "M5", "length": 12}, "place": false}))["component"].as_str().unwrap().to_string();
+    let built = t.elapsed();
+    let places = |dz: f64| (0..n * n).map(|i| json!({"at": [(i % n) as f64 * 50.0, (i / n) as f64 * 50.0, dz]})).collect::<Vec<_>>();
+    let t = std::time::Instant::now();
+    a.ok("instance_add", json!({"component": plate, "places": places(0.0)}));
+    a.ok("instance_add", json!({"component": screw, "places": places(4.0)}));
+    let placed = t.elapsed();
+    let t = std::time::Instant::now();
+    let m = a.ok("measure", json!({}));
+    let measured = t.elapsed();
+    let t = std::time::Instant::now();
+    a.ok("params_set", json!({"set": {"x": 1}}));
+    let touched = t.elapsed();
+    let t = std::time::Instant::now();
+    let c = a.ok("check", json!({"interference": false}));
+    let checked = t.elapsed();
+    let t = std::time::Instant::now();
+    let q = a.ok("query", json!({"what": "clearance", "below": 2}));
+    let gaps = t.elapsed();
+    println!("{} parts: parts built {built:?}, placed {placed:?}, measure {measured:?}, a parameter change {touched:?}, check {checked:?}, clearance {gaps:?}", 2 * n * n);
+    assert_eq!(m["bodies"], 2 * n * n);
+    assert_eq!(c["ok"], true, "{c}");
+    let _ = q;
+}
