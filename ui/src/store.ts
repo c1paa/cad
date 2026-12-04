@@ -62,7 +62,7 @@ export const sketching = signal<{ id: string; tool: string; construction: boolea
 /** replaces the computed state of one component while something is edited */
 export const override = signal<{ comp: string; state: any; hot?: string } | null>(null);
 export const hiddenItems = signal<Record<string, boolean>>({});
-export const opts = signal({ edges: true, wire: false, persp: false, grid: true, theme: localStorage.getItem("theme") || "system" });
+export const opts = signal({ edges: true, wire: false, persp: false, grid: true, theme: localStorage.getItem("theme") || "system", ctxbar: localStorage.getItem("ctxbar") !== "off" });
 export const section = signal<any>(null);
 export const tab = signal("Solid");
 export const measured = signal<any>(null);
