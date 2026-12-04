@@ -166,7 +166,7 @@ export async function newDoc() {
   if (r) { await loadState(); show(r.doc); }
 }
 export async function openDoc() {
-  const p = await api.pickOpen(t("Open"), ["tenon", "step", "stp", "FCStd", "json", "iges", "igs", "stl", "obj", "3mf", "brep"]);
+  const p = await api.pickOpen(t("Open"), ["tenon", "step", "stp", "FCStd", "json", "iges", "igs", "stl", "obj", "3mf", "brep", "dxf"]);
   if (p) openPath(p);
 }
 export async function openPath(p: string) {
@@ -182,7 +182,7 @@ export function importNotes(r: any) {
   if (n.length) dialog.value = { kind: "text", title: t("Import"), lines: n };
 }
 export async function importInto() {
-  const p = await api.pickOpen(t("Import"), ["step", "stp", "FCStd", "json", "iges", "igs", "stl", "obj", "3mf", "brep", "tenon"]);
+  const p = await api.pickOpen(t("Import"), ["step", "stp", "FCStd", "json", "iges", "igs", "stl", "obj", "3mf", "brep", "dxf", "tenon"]);
   if (p) { const r = await run("import_file", { path: p, into: active.value.comp === "root" ? undefined : active.value.comp }); if (r) importNotes(r); }
 }
 export async function saveAs() {

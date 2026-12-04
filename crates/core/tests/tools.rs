@@ -669,3 +669,31 @@ fn a_sketch_drawn_by_hand_gets_defined() {
     assert_eq!(pts(&before), pts(&after));
     assert!(d["constraints"].as_array().unwrap().len() >= 9, "{d}");
 }
+
+#[test]
+fn dxf_drawings_come_in_as_sketches() {
+    let a = A::new("dxf");
+    a.ok("doc_new", json!({"name": "Cut"}));
+    a.ok("sketch", json!({"plane": "XY", "name": "S", "shapes": [{"type": "rect", "center": [0, 0], "w": 50, "h": 30, "r": 5}, {"type": "circle", "center": [10, 0], "d": 8}]}));
+    let p = a.dir.join("s.dxf");
+    a.ok("export_file", json!({"path": p, "sketch": "S"}));
+    let r = a.ok("import_file", json!({"path": p}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": r["id"], "distance": 3}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["size"][0], 50.0);
+    near(&m["size"][1], 30.0);
+    near(&m["volume_mm3"], (50.0 * 30.0 - (4.0 - std::f64::consts::PI) * 25.0 - std::f64::consts::PI * 16.0) * 3.0);
+    // a polyline with a half circle bulge, in inches
+    let t = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0\n20\n0\n10\n2\n20\n0\n42\n1\n10\n2\n20\n2\n10\n0\n20\n2\n0\nTEXT\n8\n0\n0\nENDSEC\n0\nEOF\n";
+    let q = a.dir.join("d.dxf");
+    std::fs::write(&q, t).unwrap();
+    a.ok("doc_new", json!({"name": "Inch"}));
+    let r = a.ok("import_file", json!({"path": q}));
+    assert!(r["notes"].to_string().contains("TEXT"), "{r}");
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": r["id"], "distance": 1}}));
+    let m = a.ok("measure", json!({}));
+    // 2 x 2 in square with a half disc of 1 in radius on its right side
+    near(&m["size"][0], 3.0 * 25.4);
+    near(&m["volume_mm3"], (4.0 + std::f64::consts::PI / 2.0) * 25.4 * 25.4);
+}

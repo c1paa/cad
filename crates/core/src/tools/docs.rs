@@ -443,8 +443,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "import_file", group: "documents",
-        doc: "Imports a model. With history: FreeCAD .FCStd, Fusion timeline .json (from the Tenon add-in for Fusion, or the Fusion 360 Gallery format), Onshape feature list .json. Geometry: STEP, IGES, BREP, STL, OBJ, 3MF. Other .tenon documents bring their components. For STEP parts, recognize_features can rebuild editable features.",
-        props: r#"{"doc":null,"path":{"type":"string","description":"file path"},"into":{"type":"string","description":"component that receives the import; default: the root"},"new_doc":{"type":"boolean","description":"always start a new document"},"recognize":{"type":"boolean","description":"run feature recognition on imported STEP solids"}}"#,
+        doc: "Imports a model. With history: FreeCAD .FCStd, Fusion timeline .json (from the Tenon add-in for Fusion, or the Fusion 360 Gallery format), Onshape feature list .json. Geometry: STEP, IGES, BREP, STL, OBJ, 3MF. A 2D DXF drawing becomes a sketch ('plane' says where). Other .tenon documents bring their components. For STEP parts, recognize_features can rebuild editable features.",
+        props: r#"{"doc":null,"path":{"type":"string","description":"file path"},"into":{"type":"string","description":"component that receives the import; default: the root"},"new_doc":{"type":"boolean","description":"always start a new document"},"recognize":{"type":"boolean","description":"run feature recognition on imported STEP solids"},"plane":{"type":"string","description":"DXF: plane of the sketch, default XY"}}"#,
         required: &["path"], read: false, run: import_file,
     },
     Tool {

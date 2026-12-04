@@ -17,6 +17,7 @@ pub mod engine;
 pub mod render;
 pub mod replay;
 pub mod draw;
+pub mod dxf;
 pub mod export;
 pub mod import;
 pub mod import_freecad;

@@ -169,6 +169,23 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, a: &Value, by: &str) -
             r
         }
         "tenon" => other_doc(e, d, path, by, into)?,
+        "dxf" => {
+            // a 2D drawing becomes a sketch, its geometry fixed where it was drawn
+            let t = String::from_utf8_lossy(&std::fs::read(path).map_err(|e| e.to_string())?).into_owned();
+            let (shapes, notes) = crate::dxf::read(&t)?;
+            let s = crate::tools::Session::new(by);
+            *s.doc.lock() = Some(d.id.clone());
+            let mut q = json!({"doc": d.id, "name": stem, "plane": a["plane"].as_str().unwrap_or("XY"), "shapes": shapes});
+            if let Some(c) = &into {
+                q["component"] = json!(c);
+            }
+            let mut r = crate::tools::call(e, &s, "sketch", &q)?.value;
+            r.as_object_mut().map(|m| m.shift_remove("entities"));
+            if !notes.is_empty() {
+                r["notes"] = json!(notes);
+            }
+            r
+        }
         "fcstd" => crate::import_freecad::import(e, d, path, by, into, &stem)?,
         "json" => {
             let t = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -177,7 +194,7 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, a: &Value, by: &str) -
         }
         "f3d" | "f3z" => return Err("Fusion .f3d files have no public format, and only Fusion itself can read their history. Install the Tenon add-in for Fusion (addons/fusion), press 'Export to Tenon', and import the .json it writes: sketches, parameters and features stay editable. Or export STEP from Fusion and use recognize_features".into()),
         "sldprt" | "sldasm" | "ipt" | "iam" | "prt" | "x_t" | "x_b" | "sat" | "catpart" => return Err(format!(".{ext} is a closed format. Export STEP from that program; recognize_features can then rebuild holes, fillets and the base shape as editable features")),
-        _ => return Err(format!("cannot import '.{ext}'. Formats: tenon, fcstd, json (Fusion, Onshape), step, iges, brep, stl, obj, 3mf")),
+        _ => return Err(format!("cannot import '.{ext}'. Formats: tenon, fcstd, json (Fusion, Onshape), step, iges, brep, stl, obj, 3mf, dxf")),
     };
     if a["recognize"].as_bool() == Some(true) && matches!(ext.as_str(), "step" | "stp" | "iges" | "igs" | "brep" | "brp") {
         let mut l = vec![];
