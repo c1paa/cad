@@ -852,6 +852,17 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 replace_body(st, b, &r, id)?;
             }
         }
+        "sheet_metal" => {
+            let (k, plan) = sheet_plan(st, &p)?;
+            let (sh, regs) = Shape::regions(&k.frame, &plan.curves)?;
+            // the section is the one region that is not inside another
+            let i = (0..regs.len()).filter(|i| regs[*i].depth == 0).max_by(|a, b| regs[*a].area.total_cmp(&regs[*b].area)).ok_or("the section of the sheet did not close")?;
+            let w = p.num("width")?;
+            let face = sh.face(i)?;
+            let base = if p.flag("symmetric") { face.transform(&Xf::translate(k.frame.z * (-w / 2.0)))? } else { face };
+            let body = base.prism(k.frame.z * w, 0.0, id)?;
+            apply(st, id, vec![body], p.op(st), &targets, &mut warn)?;
+        }
         "thicken" => {
             let mut tools = vec![];
             for (b, fs) in State::group(&st.faces(&p.raw("faces"))?) {
@@ -1211,4 +1222,12 @@ pub fn largest_that_works(want: f64, ok: impl Fn(f64) -> bool) -> Option<f64> {
 pub fn fmt_mm(x: f64) -> String {
     let s = format!("{x:.2}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The sketch and the bend plan of a sheet metal feature.
+fn sheet_plan(st: &State, p: &P) -> R<(Arc<SketchOut>, crate::sheet::Plan)> {
+    let k = st.sketch(p.raw("profile").as_str().ok_or("the profile is a sketch")?)?.clone();
+    let t = p.num("t")?;
+    let plan = crate::sheet::from_sketch(&k, t, p.opt("r")?.unwrap_or(t), p.opt("k")?.unwrap_or(0.44), p.flag("flip"))?;
+    Ok((k, plan))
 }

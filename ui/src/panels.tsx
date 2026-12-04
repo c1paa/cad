@@ -32,7 +32,7 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
 function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
-      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("thicken"), F("sheet_metal"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 2],
@@ -45,7 +45,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Inspect: [
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("study", "Strength", "stress", C.startStudy), A("check", "Check", "check", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 4],
-      ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
+      ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("flat", "Flat Pattern", "sheet_metal", flatPattern), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
@@ -58,6 +58,15 @@ function bar(): Record<string, [string, Act[], number][]> {
 async function newComponent() {
   const r = await S.run("component_add", { name: t("Part"), parent: S.active.value.comp });
   if (r) { await S.refresh(); C.activate(r.component, S.active.value.path ? S.active.value.path + "/" + r.instance : r.instance); }
+}
+/** The blank of a sheet metal part: its size and bends, and a DXF for cutting. */
+async function flatPattern() {
+  const ru = lang.value === "ru", r = await S.run("flat_pattern", { component: S.active.value.comp });
+  if (!r) return;
+  const lines = [`${ru ? "Заготовка" : "Blank"}: ${r.flat_size.map((x: number) => +x.toFixed(2)).join(" × ")} mm, ${ru ? "толщина" : "thickness"} ${r.thickness} mm, K = ${r.k_factor}`, ...r.bends.map((b: any, i: number) => `${ru ? "Гиб" : "Bend"} ${i + 1}: ${+b.angle.toFixed(1)}° ${b.direction === "up" ? (ru ? "вверх" : "up") : ru ? "вниз" : "down"}, ${ru ? "от начала" : "from the start"} ${+b.at.toFixed(2)} mm`)];
+  const p = await api.pickSave(t("Flat Pattern"), `${r.feature}-flat.dxf`, ["dxf"]);
+  if (p) { const w = await S.run("flat_pattern", { component: S.active.value.comp, feature: r.feature, path: p }); if (w) lines.push(w.file); }
+  S.dialog.value = { kind: "text", title: t("Flat Pattern"), lines };
 }
 async function check() { const r = await S.run("check", {}); if (r) S.dialog.value = { kind: "check", r }; }
 async function recognize() {

@@ -8,6 +8,7 @@ pub mod geo;
 pub mod log;
 pub mod plugin;
 pub mod publish;
+pub mod sheet;
 pub mod sketch;
 pub mod solver;
 pub mod spec;
