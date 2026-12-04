@@ -7,6 +7,7 @@ import * as C from "./commands";
 import { Icon } from "./icons";
 import { lang, setLang, t } from "./i18n";
 import { constrain, setTool, toggleConstruction } from "./sketcher";
+import * as Keys from "./keys";
 import * as S from "./store";
 import type { Comp, Feature, Sel } from "./store";
 import { camTick, THREE, Viewport } from "./viewport";
@@ -24,6 +25,11 @@ const K = (id: string, label: string, key?: string): Act => ({ id, label, icon: 
 const Z = (id: string): Act => ({ id, label: id === "hv" ? "Horizontal / Vertical" : id, icon: id, run: () => { constrain(id); } });
 
 export function toolbar(): Record<string, [string, Act[], number][]> {
+  const tb = bar();
+  for (const groups of Object.values(tb)) for (const g of groups) g[1] = g[1].map(a => ({ ...a, key: Keys.keyOf(a.id, a.key) }));
+  return tb;
+}
+function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
@@ -38,7 +44,7 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
       ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
     ],
     Inspect: [
-      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("study", "Strength", "stress", C.startStudy), A("check", "Check", "check", () => check())], 4],
+      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("study", "Strength", "stress", C.startStudy), A("check", "Check", "check", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 4],
       ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
@@ -268,6 +274,8 @@ function Stat() {
     const l = s.filter(x => x.kind === "edge").reduce((a, x) => a + (x.info?.l ?? 0), 0);
     out.push(<span><b>{s.length}</b> {t("selected")}</span>, l > 0 && <span>Σ {num(l)}</span>);
   }
+  const rq = d.requirements ?? [];
+  if (rq.length) { const bad = rq.filter(r => r.state === "fail").length, unk = rq.filter(r => r.state === "unknown").length; out.push(<button class="chip req" style={{ color: bad ? "var(--err)" : unk ? "var(--warn)" : "var(--ok)" }} title={rq.map(r => `${r.state === "pass" ? "✓" : r.state === "fail" ? "✗" : "?"} ${r.text || r.expr}`).join("\n")} onClick={() => (S.dialog.value = { kind: "reqs" })}>{bad ? "✗" : unk ? "?" : "✓"} {rq.length - bad - unk}/{rq.length}</button>); }
   if (!out.length) { const b = C.vp.value?.box; camTick.value; if (b && !b.isEmpty()) { const z = b.getSize(new THREE.Vector3()); out.push(<span>{num(z.x, 1)} × {num(z.y, 1)} × {num(z.z, 1)} mm</span>); } }
   return <div class="stat">{out}</div>;
 }
@@ -749,6 +757,38 @@ function Props() {
   const r = m.value, f = (l: string, v: any) => v != null && <tr><td>{l}</td><td class="n"><b>{v}</b></td></tr>;
   return <Win title={t("Properties")}>{r && <table><tbody>{f(t("Size"), r.size.map((x: number) => num(x, 2)).join(" × ") + " mm")}{f(t("Volume"), num(r.volume_mm3 / 1000) + " cm³")}{f(t("Area"), num(r.area_mm2 / 100) + " cm²")}{f(t("Mass"), r.mass_g != null ? num(r.mass_g, 1) + " g" : "—")}{f(t("Centre of mass"), r.center_of_mass.map((x: number) => num(x, 2)).join(", "))}</tbody></table>}{r?.mass_hint && <p>{r.mass_hint}</p>}</Win>;
 }
+/** Requirements: conditions that the model must meet, re-checked after every change. Agents see the same ones. */
+function Reqs() {
+  const d = S.doc.value!, e = useSignal(""), tx = useSignal(""), ru = lang.value === "ru", l = d.requirements ?? [];
+  const add = () => e.value && S.run("require", { expr: e.value, text: tx.value || undefined }).then(r => { if (r) { e.value = ""; tx.value = ""; } });
+  const vals = (r: S.Req) => Object.entries(r.values).map(([k, v]) => `${k} = ${num(v, 2)}`).join(", ");
+  return (
+    <Win title={t("Requirements")} wide>
+      <table><tbody>
+        {l.map(r => <tr key={r.id}><td style={{ width: "28px", color: r.state === "pass" ? "var(--ok)" : r.state === "fail" ? "var(--err)" : "var(--warn)", fontWeight: 700 }}>{r.state === "pass" ? "✓" : r.state === "fail" ? "✗" : "?"}</td><td><b>{r.text || r.expr}</b>{r.text && <div style={{ color: "var(--dim)" }}><code>{r.expr}</code></div>}<div style={{ color: "var(--faint)" }}>{r.error ?? vals(r)}</div></td><td style={{ color: "var(--dim)", whiteSpace: "nowrap" }}>{r.by}</td><td><button class="ib" aria-label={t("Delete")} onClick={() => S.run("require", { remove: r.id })}><Icon n="close" size={13} /></button></td></tr>)}
+        <tr><td /><td><input placeholder="size_max <= 80 && mass < 120" value={e.value} onInput={x => (e.value = x.currentTarget.value)} onKeyDown={x => x.key === "Enter" && add()} /><input placeholder={ru ? "что это значит (необязательно)" : "what it means (optional)"} value={tx.value} onInput={x => (tx.value = x.currentTarget.value)} onKeyDown={x => x.key === "Enter" && add()} /></td><td /><td><button class="btn" disabled={!e.value} onClick={add}>{t("Add")}</button></td></tr>
+      </tbody></table>
+      <p>{ru ? "Условия пересчитываются после каждого изменения, их видят и агенты. Можно писать параметры документа и: size_x, size_y, size_z, size_max, size_min (мм), volume (мм³), area (мм²), mass (г), bodies, holes(6.6), errors, dof, safety (запас прочности, считается в «Проверке»)." : "Conditions are re-checked after every change, and agents see them too. Use the document's parameters and: size_x, size_y, size_z, size_max, size_min (mm), volume (mm³), area (mm²), mass (g), bodies, holes(6.6), errors, dof, safety (safety factor, computed by Check)."}</p>
+    </Win>
+  );
+}
+/** Every shortcut, ready-made layouts, and own keys: click a key, press the new one. */
+function KeysDlg() {
+  const ru = lang.value === "ru", wait = useSignal<string | null>(null), tb = toolbar();
+  const rows = (["Solid", "Assemble", "Inspect", "Sketch"] as const).map(k => [k, [...new Map(tb[k].flatMap(g => g[1]).map(a => [a.id, a])).values()]] as const);
+  const grab = (e: KeyboardEvent) => { if (!wait.value) return; e.preventDefault(); e.stopPropagation(); if (e.key === "Escape") { wait.value = null; return; } if (e.key === "Backspace" || e.key === "Delete") { Keys.setOwn(wait.value, ""); wait.value = null; return; } const p = Keys.pressed(e); if (p) { Keys.setOwn(wait.value, p); wait.value = null; } };
+  useEffect(() => { addEventListener("keydown", grab, true); return () => removeEventListener("keydown", grab, true); }, []);
+  return (
+    <Win title={t("Keyboard shortcuts")} wide foot={<><button class="btn" onClick={Keys.resetOwn}>{ru ? "Сбросить свои клавиши" : "Reset my keys"}</button></>}>
+      <div class="fld"><label>{ru ? "Раскладка" : "Layout"}</label><select value={Keys.layout.value} onChange={e => Keys.setLayout(e.currentTarget.value as Keys.Layout)}><option value="tenon">Tenon</option><option value="fusion">{ru ? "Как в Fusion" : "Like Fusion"}</option><option value="onshape">{ru ? "Как в Onshape" : "Like Onshape"}</option></select></div>
+      <p style={{ color: "var(--dim)" }}>{ru ? "Щёлкните по клавише и нажмите новую; Delete убирает клавишу, Esc — отмена." : "Click a key and press the new one; Delete removes it, Esc cancels."}</p>
+      <div class="keys">
+        {rows.map(([k, l]) => <div><div class="hd" style={{ padding: "6px 0", fontSize: "13px" }}>{t(k)}</div>{l.map(a => <div class="row"><span class="grow">{t(a.label)}</span><button class={"kb" + (wait.value === a.id ? " on" : "") + (Keys.own.value[a.id] != null ? " own" : "")} onClick={() => (wait.value = wait.value === a.id ? null : a.id)}>{wait.value === a.id ? "…" : Keys.show(a.key) || "—"}</button></div>)}</div>)}
+        <div><div class="hd" style={{ padding: "6px 0", fontSize: "13px" }}>{ru ? "Всегда" : "Always"}</div>{Keys.FIXED.map(([k, l]) => <div class="row"><span class="grow">{t(l)}</span><kbd>{k}</kbd></div>)}</div>
+      </div>
+    </Win>
+  );
+}
 function Bom() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
@@ -759,9 +799,9 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.kind) {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
-    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "coupling": return <Coupling />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
-    case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
+    case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }
   return null;
 }
@@ -777,7 +817,7 @@ export function Palette() {
   const q = useSignal(""), i = useSignal(0);
   if (S.panel.value !== "palette") return null;
   const tb = toolbar(), all = (S.sketching.value ? ["Sketch"] : ["Solid", "Assemble", "Inspect"]).flatMap(k => tb[k].flatMap(g => g[1]));
-  const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" }))];
+  const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" })), A("keys", "Keyboard shortcuts", "gear", () => (S.dialog.value = { kind: "keys" }))];
   const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s)).slice(0, 40);
   const go = (a?: Act) => { S.panel.value = null; q.value = ""; i.value = 0; a?.run(); };
   return <><div style={{ position: "fixed", inset: 0, zIndex: 54 }} onMouseDown={() => go()} /><div class="pal"><input ref={x => { x?.focus(); }} placeholder={t("Search commands")} value={q.value} onInput={e => { q.value = e.currentTarget.value; i.value = 0; }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") go(); if (e.key === "Enter") go(l[i.value]); if (e.key === "ArrowDown") { e.preventDefault(); i.value = Math.min(l.length - 1, i.value + 1); } if (e.key === "ArrowUp") { e.preventDefault(); i.value = Math.max(0, i.value - 1); } }} /><div class="l">{l.map((a, k) => <button class={k === i.value ? "on" : ""} onMouseMove={() => (i.value = k)} onClick={() => go(a)}><Icon n={a.icon} size={18} />{t(a.label)}{a.key && <kbd>{a.key.toUpperCase()}</kbd>}</button>)}</div></div></>;
