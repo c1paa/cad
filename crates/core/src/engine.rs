@@ -72,6 +72,9 @@ pub const MAY_LOOK: u8 = 0;
 pub const MAY_COMMENT: u8 = 1;
 pub const MAY_EDIT: u8 = 2;
 
+/// Id prefix of documents computed on the side.
+pub const SIDE: &str = "aside:";
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// geometry or structure is new
@@ -185,6 +188,12 @@ impl Engine {
         self.listeners.write().push(Box::new(f));
     }
     pub fn emit(&self, e: Event) {
+        // documents computed on the side, such as an old version, are nobody's business
+        if let Event::Doc(id) = &e {
+            if id.starts_with(SIDE) {
+                return;
+            }
+        }
         for l in self.listeners.read().iter() {
             l(&e);
         }
@@ -242,7 +251,20 @@ impl Engine {
     }
 
     // --- documents
+    /// Computes a store without opening it as a document: for comparing with an old version.
+    pub fn compute_aside(&self, mut store: Store) -> Arc<Snap> {
+        store.id = format!("{SIDE}{}", store.id);
+        let d = self.make_doc(store, None);
+        self.recompute(&d, None)
+    }
     pub fn insert_doc(&self, store: Store, path: Option<PathBuf>) -> Arc<Doc> {
+        let d = self.make_doc(store, path);
+        self.docs.write().insert(d.id.clone(), d.clone());
+        self.recompute(&d, None);
+        self.emit(Event::Opened(d.id.clone()));
+        d
+    }
+    fn make_doc(&self, store: Store, path: Option<PathBuf>) -> Arc<Doc> {
         let id = store.id.clone();
         let view = store.view();
         let scope = view.scope();
@@ -265,9 +287,6 @@ impl Engine {
             may: AtomicU8::new(MAY_EDIT),
             params_key: AtomicU64::new(0),
         });
-        self.docs.write().insert(id.clone(), d.clone());
-        self.recompute(&d, None);
-        self.emit(Event::Opened(id));
         d
     }
     pub fn new_doc(&self, name: &str, path: Option<PathBuf>) -> R<Arc<Doc>> {

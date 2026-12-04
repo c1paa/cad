@@ -4,7 +4,7 @@
 use super::*;
 use crate::doc::{now_ms, Store, META};
 use crate::engine::Sets;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Fields of the document object that belong to this copy, not to the model.
 const OWN: &[&str] = &["head", "branch", "family", "parent", "parent_file", "base"];
@@ -315,3 +315,114 @@ pub static TOOLS: &[Tool] = &[Tool {
     props: r#"{"doc":null,"action":{"type":"string","enum":["list","create","merge","open"],"description":"default list"},"name":{"type":"string","description":"create, open: branch name"},"from":{"type":"string","description":"create: version to start from; merge: the branch"},"prefer":{"type":"string","enum":["theirs","mine"],"description":"merge: which side wins where both changed the same thing; default theirs"}}"#,
     required: &[], read: false, run: branch,
 }];
+
+/// What changed between two states of a document, in the model and in its geometry.
+/// `a` and `b` are version names or ids; an empty one means the document as it is now.
+pub fn compare_versions(c: &Cx, d: &Arc<Doc>, a: &str, b: &str) -> R<Value> {
+    let now = d.snap();
+    let side = |r: &str| -> R<(String, Arc<Snap>)> {
+        if r.is_empty() || r == "now" || r == "current" {
+            return Ok(("now".into(), now.clone()));
+        }
+        let v = now.view.versions.iter().find(|v| v["id"] == r || v["name"] == r).ok_or_else(|| format!("no version '{r}'. Versions: {}", now.view.versions.iter().filter_map(|v| v["name"].as_str()).collect::<Vec<_>>().join(", ")))?;
+        let id = v["id"].as_str().unwrap_or("");
+        let st = version_store(&d.store.lock(), id)?;
+        Ok((v["name"].as_str().unwrap_or(id).to_string(), c.e.compute_aside(st)))
+    };
+    let ((na, sa), (nb, sb)) = (side(a)?, side(b)?);
+    let geo = |s: &Snap, comp: &str| -> Option<(tenon_kernel::Props, usize, usize, Vec<tenon_kernel::Shape>)> {
+        let l: Vec<crate::export::Vis> = crate::export::visible(s, comp).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
+        let sh = crate::export::placed_shapes(&l).ok()?;
+        if sh.is_empty() {
+            return None;
+        }
+        let faces = sh.iter().map(|x| x.topo().faces.len()).sum();
+        let one = if sh.len() == 1 { sh[0].clone() } else { tenon_kernel::Shape::boolean(tenon_kernel::BoolOp::Join, &sh[..1], &sh[1..], false).ok()? };
+        Some((one.props(), faces, l.len(), vec![one]))
+    };
+    let summary = |p: &tenon_kernel::Props, faces: usize, bodies: usize| json!({"volume": r4(p.volume), "area": r4(p.area), "size": v3(p.max - p.min), "min": v3(p.min), "faces": faces, "bodies": bodies});
+    let mut comps = vec![];
+    let ids: BTreeSet<&String> = sa.view.comps.keys().chain(sb.view.comps.keys()).collect();
+    for id in ids {
+        let (x, y) = (sa.view.comps.get(id), sb.view.comps.get(id));
+        let name = y.or(x).map_or("", |c| c.name.as_str());
+        let mut o = json!({"component": name});
+        match (x, y) {
+            (None, Some(_)) => o["change"] = json!("added"),
+            (Some(_), None) => o["change"] = json!("removed"),
+            (Some(x), Some(y)) => {
+                let fa: BTreeMap<&str, &crate::doc::Feature> = x.features.iter().map(|f| (f.id.as_str(), &**f)).collect();
+                let fb: BTreeMap<&str, &crate::doc::Feature> = y.features.iter().map(|f| (f.id.as_str(), &**f)).collect();
+                let added: Vec<&str> = fb.iter().filter(|(k, _)| !fa.contains_key(*k)).map(|(_, f)| f.name.as_str()).collect();
+                let removed: Vec<&str> = fa.iter().filter(|(k, _)| !fb.contains_key(*k)).map(|(_, f)| f.name.as_str()).collect();
+                let changed: Vec<Value> = fb
+                    .iter()
+                    .filter_map(|(k, f)| {
+                        let g = fa.get(k)?;
+                        let keys: BTreeSet<&String> = f.p.keys().chain(g.p.keys()).collect();
+                        let p: Vec<Value> = keys.into_iter().filter(|q| f.p.get(*q) != g.p.get(*q)).map(|q| json!({"param": q, "was": g.p.get(q), "now": f.p.get(q)})).collect();
+                        let other = f.ents != g.ents || f.cons != g.cons || f.suppressed != g.suppressed || f.name != g.name;
+                        (!p.is_empty() || other).then(|| {
+                            let mut v = json!({"feature": f.name});
+                            if !p.is_empty() {
+                                v["params"] = json!(p);
+                            }
+                            if f.ents != g.ents || f.cons != g.cons {
+                                v["sketch"] = json!("changed");
+                            }
+                            if f.suppressed != g.suppressed {
+                                v["suppressed"] = json!(f.suppressed);
+                            }
+                            if f.name != g.name {
+                                v["was_called"] = json!(g.name);
+                            }
+                            v
+                        })
+                    })
+                    .collect();
+                for (k, v) in [("features_added", json!(added)), ("features_removed", json!(removed)), ("features_changed", json!(changed))] {
+                    if v.as_array().is_some_and(|l| !l.is_empty()) {
+                        o[k] = v;
+                    }
+                }
+                if x.material != y.material {
+                    o["material"] = json!({"was": x.material, "now": y.material});
+                }
+            }
+            _ => {}
+        }
+        // the geometry of the component itself, with what it contains
+        let (ga, gb) = (x.and_then(|_| geo(&sa, id)), y.and_then(|_| geo(&sb, id)));
+        if let Some((p, f, n, _)) = &ga {
+            o["a"] = summary(p, *f, *n);
+        }
+        if let Some((p, f, n, _)) = &gb {
+            o["b"] = summary(p, *f, *n);
+        }
+        if let (Some((p, _, _, s1)), Some((q, _, _, s2))) = (&ga, &gb) {
+            let common = tenon_kernel::Shape::boolean(tenon_kernel::BoolOp::Intersect, s1, s2, false).map(|s| s.props().volume).unwrap_or(0.0);
+            let (only_a, only_b) = ((p.volume - common).max(0.0), (q.volume - common).max(0.0));
+            let same = only_a + only_b < 1e-4 * p.volume.max(q.volume).max(1e-9);
+            o["geometry"] = if same { json!("same") } else { json!({"removed_volume": r4(only_a), "added_volume": r4(only_b), "volume_change": r4(q.volume - p.volume), "size_change": v3((q.max - q.min) - (p.max - p.min))}) };
+            if same && o.as_object().is_some_and(|m| m.len() <= 4) {
+                continue;
+            }
+        }
+        comps.push(o);
+    }
+    let pa: BTreeMap<&str, &str> = sa.view.params.iter().map(|p| (p.name.as_str(), p.expr.as_str())).collect();
+    let pb: BTreeMap<&str, &str> = sb.view.params.iter().map(|p| (p.name.as_str(), p.expr.as_str())).collect();
+    let params: Vec<Value> = pa.keys().chain(pb.keys()).collect::<BTreeSet<_>>().into_iter().filter(|k| pa.get(*k) != pb.get(*k)).map(|k| json!({"name": k, "was": pa.get(k), "now": pb.get(k)})).collect();
+    let mut o = json!({"a": na, "b": nb, "components": comps});
+    if !params.is_empty() {
+        o["parameters"] = json!(params);
+    }
+    if comps_empty(&o) && params.is_empty() {
+        o["same"] = json!(true);
+    }
+    Ok(o)
+}
+
+fn comps_empty(o: &Value) -> bool {
+    o["components"].as_array().is_none_or(|l| l.is_empty())
+}
