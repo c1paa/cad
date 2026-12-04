@@ -83,6 +83,12 @@ Done since 0.1: strength analysis, rights by link and accounts on the server, a 
 graph with three-way merges, parts in documents of their own, configurations, shared variables, gear, belt, rack and screw couplings,
 motion studies with collision checks, a catalogue of custom features, build workflows for three systems.
 
+Done in December 2026 (see the development plan): requirements in documents and `check` against them, `query` for walls, gaps
+and overhangs, versions compared by geometry, failed sizes that name one that works, atomic batches, sketch trim / extend /
+fillet / chamfer / offset / mirror and "define fully", DXF import, sheet metal with flat patterns, sections and a full title
+block in drawings, keyboard layouts like Fusion and Onshape, commands next to the selection, a benchmark of agent tasks, and a
+browser test of the window in CI.
+
 1. Try the Fusion add-in and the Onshape import on real projects and fix what they show.
 2. Run the release workflow once on GitHub and fix what the Linux and Windows builds show; sign with a Developer ID.
 3. Surfaces and sheet metal.
