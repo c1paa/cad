@@ -697,3 +697,22 @@ fn dxf_drawings_come_in_as_sketches() {
     near(&m["size"][0], 3.0 * 25.4);
     near(&m["volume_mm3"], (4.0 + std::f64::consts::PI / 2.0) * 25.4 * 25.4);
 }
+
+#[test]
+fn sketch_chamfer_and_extend() {
+    let a = A::new("skce");
+    a.ok("doc_new", json!({"name": "Corners"}));
+    let r = a.ok("sketch", json!({"plane": "XY", "name": "S", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let l: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    let c = a.ok("sketch_edit", json!({"sketch": "S", "chamfer": [{"lines": [l[0], l[1]], "d": 5}]}));
+    assert_eq!(c["fully_defined"], true, "{c}");
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "S", "distance": 2}}));
+    near(&a.ok("measure", json!({}))["volume_mm3"], (800.0 - 12.5) * 2.0);
+    // a short line reaches over to a vertical one
+    let r = a.ok("sketch", json!({"plane": "XY", "name": "T", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0], "fixed": true}, {"type": "line", "a": [30, -5], "b": [30, 5], "fixed": true}]}));
+    let id = r["entities"][0]["ids"][0].as_str().unwrap().to_string();
+    let e = a.ok("sketch_edit", json!({"sketch": "T", "set": {id.clone(): {"fixed": null}}, "extend": {"entity": id, "at": [9, 0]}}));
+    let g = a.ok("sketch_get", json!({"sketch": "T"}));
+    assert_eq!(g["entities"][&id]["b"], json!([30.0, 0.0]), "{g} {e}");
+    assert!(a.err("sketch_edit", json!({"sketch": "T", "extend": {"entity": id, "at": [31, 0]}})).contains("nothing lies ahead"));
+}

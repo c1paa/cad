@@ -1532,6 +1532,101 @@ impl<'a> Maker<'a> {
         Ok(out)
     }
 
+    /// Cuts the corner between two lines that share an end with a straight line, `d` from the corner along each
+    /// (and `d2` along the second when given). The corner lives on as a point that the sizes measure from.
+    pub fn chamfer(&mut self, l1: &str, l2: &str, d: &Value, d2: Option<&Value>) -> Result<String, String> {
+        let (a1, a2) = (self.num(d, "d")?, match d2 { Some(x) => self.num(x, "d2")?, None => self.num(d, "d")? });
+        let ends = |m: &Self, id: &str| -> Result<[[f64; 2]; 2], String> {
+            let v = &m.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1;
+            if v["type"] != "line" {
+                return Err(format!("'{id}' is not a line"));
+            }
+            Ok([m.xy(&v["a"], "a")?, m.xy(&v["b"], "b")?])
+        };
+        let (p, q) = (ends(self, l1)?, ends(self, l2)?);
+        let mut hit = None;
+        for i in 0..2 {
+            for k in 0..2 {
+                if (p[i][0] - q[k][0]).hypot(p[i][1] - q[k][1]) < 1e-6 {
+                    hit = Some((i, k));
+                }
+            }
+        }
+        let (i, k) = hit.ok_or("the lines do not share a corner")?;
+        let c = p[i];
+        let along = |e: [f64; 2], t: f64| -> Result<[f64; 2], String> {
+            let v = [e[0] - c[0], e[1] - c[1]];
+            let l = v[0].hypot(v[1]);
+            if t >= l - 1e-9 {
+                return Err(format!("a chamfer of {t} is longer than a line it cuts ({})", (l * 1000.0).round() / 1000.0));
+            }
+            Ok([c[0] + v[0] / l * t, c[1] + v[1] / l * t])
+        };
+        let (x, y) = (along(p[1 - i], a1)?, along(q[1 - k], a2)?);
+        let end = ["a", "b"];
+        for (id, e, at) in [(l1, end[i], x), (l2, end[k], y)] {
+            self.ents.iter_mut().find(|z| z.0 == id).unwrap().1[e] = json!(at);
+        }
+        let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
+        self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        // whatever held the corner holds the point that stands for it now
+        let corner = self.ent(json!({"type": "point", "p": c, "construction": true}));
+        for (_, k) in self.cons.iter_mut() {
+            if let Some(f) = k["of"].as_array_mut() {
+                for x in f.iter_mut().filter(|x| **x == r1.as_str() || **x == r2.as_str()) {
+                    *x = json!(corner);
+                }
+            }
+        }
+        self.con("coincident", &[&corner, l1], None);
+        self.con("coincident", &[&corner, l2], None);
+        let cut = self.ent(json!({"type": "line", "a": x, "b": y}));
+        self.con("coincident", &[&format!("{cut}.a"), &r1], None);
+        self.con("coincident", &[&format!("{cut}.b"), &r2], None);
+        self.con("distance", &[&corner, &r1], Some(d));
+        self.con("distance", &[&corner, &r2], Some(d2.unwrap_or(d)));
+        Ok(cut)
+    }
+
+    /// Lengthens a line from the end nearer to `at` until it meets another line, arc or circle.
+    pub fn extend(&mut self, id: &str, at: [f64; 2]) -> Result<(), String> {
+        let v = self.ent_of(id)?;
+        if v["type"] != "line" {
+            return Err(format!("'{id}' is not a line: only lines can be extended"));
+        }
+        let (a, b) = (self.xy(&v["a"], "a")?, self.xy(&v["b"], "b")?);
+        let near_b = (at[0] - b[0]).hypot(at[1] - b[1]) <= (at[0] - a[0]).hypot(at[1] - a[1]);
+        let (from, end, keep) = if near_b { (b, "b", a) } else { (a, "a", b) };
+        let d = [from[0] - keep[0], from[1] - keep[1]];
+        let l = d[0].hypot(d[1]).max(1e-12);
+        let u = [d[0] / l, d[1] / l];
+        // the line as a long ray beyond the end
+        let ray = Curve::Line { a: from, b: [from[0] + u[0] * 1e6, from[1] + u[1] * 1e6] };
+        let mut best: Option<([f64; 2], f64, String)> = None;
+        for (o, w) in self.ents.iter().filter(|e| e.0 != id) {
+            let p = |k: &str| self.xy(&w[k], k).ok();
+            let c = match w["type"].as_str() {
+                Some("line") => p("a").zip(p("b")).map(|(a, b)| Curve::Line { a, b }),
+                Some("circle") => p("c").zip(self.num(&w["r"], "r").ok()).map(|(c, r)| Curve::Circle { c, r }),
+                Some("arc") => p("c").zip(p("a")).zip(p("b")).map(|((c, a), b)| arc_from(c, a, b)),
+                _ => None,
+            };
+            let Some(c) = c else { continue };
+            for q in crossings(&ray, &c) {
+                let t = (q[0] - from[0]) * u[0] + (q[1] - from[1]) * u[1];
+                if t > 1e-6 && best.as_ref().is_none_or(|b| t < b.1) {
+                    best = Some((q, t, o.clone()));
+                }
+            }
+        }
+        let (q, _, other) = best.ok_or("nothing lies ahead of that end of the line")?;
+        self.ents.iter_mut().find(|e| e.0 == id).unwrap().1[end] = json!(q);
+        // a length would hold the line back: what it meets decides now
+        self.cons.retain(|(_, c)| !(c["type"] == "distance" && c["of"].as_array().is_some_and(|o| o.len() == 1 && o[0] == id)));
+        self.con("coincident", &[&format!("{id}.{end}"), &other], None);
+        Ok(())
+    }
+
     /// Rounds the corner between two lines that share an end. Returns the arc.
     pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
         let rad = self.num(r, "radius")?;
