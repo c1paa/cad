@@ -47,5 +47,7 @@ the front: x right, z up, normal towards -Y), `YZ` (seen from the right).
 - Standard parts: `component_add {"plugin": "screw", "args": {"size": "M5", "length": 20}}`. See `plugin_list`.
 - For repeated or computed work use `script`: JavaScript that calls the same tools.
 - More custom features: `catalog {"query": "clip"}`, then `catalog {"action": "install", "name": ...}`.
-- Guide topics: `assemblies` (joints, gears, motion, linked parts, configurations), `strength`, `teamwork` (sharing,
-  versions, branches), `plugins`, `import`, `api`.
+- Before you build, write what was asked as requirements: `require {"expr": "holes(6.6) == 4"}`; `check` fails while one
+  fails. `query` measures walls, gaps and overhangs. See `checking`.
+- Guide topics: `checking` (requirements, measuring, comparing versions), `assemblies` (joints, gears, motion, linked
+  parts, configurations), `strength`, `teamwork` (sharing, versions, branches), `plugins`, `import`, `api`.
