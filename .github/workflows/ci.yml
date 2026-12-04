@@ -29,5 +29,6 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev pkg-config
       - run: scripts/build-occt.sh
       - run: cd ui && npm ci --no-audit --no-fund && npm run build && npx tsc --noEmit
+      - run: python3 scripts/check-i18n.py
       - run: cargo test --workspace
       - run: cargo build -p tenon && python3 scripts/test-sync.py
