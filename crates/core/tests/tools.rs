@@ -791,3 +791,13 @@ fn an_atomic_batch_is_all_or_nothing() {
     assert_eq!(r["ok"], false);
     assert!(a.ok("doc_overview", json!({})).to_string().contains("\"w\""));
 }
+
+#[test]
+fn a_parameter_that_hides_a_measure_is_named() {
+    let a = A::new("hide");
+    a.ok("doc_new", json!({"name": "Hide"}));
+    a.ok("params_set", json!({"set": {"wall": 2}}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 10]}}));
+    let r = a.ok("require", json!({"expr": "wall >= 1.5"}));
+    assert!(r["note"].as_str().is_some_and(|n| n.contains("wall")), "{r}");
+}
