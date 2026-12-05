@@ -323,4 +323,5 @@ function App() {
 }
 void Icon;
 (window as any).__tenon = { S, C, Keys };
+effect(() => { const k = S.explode.value; C.vp.value?.explode(k); });
 render(<App />, document.getElementById("app")!);

@@ -316,6 +316,7 @@ export class Viewport {
     if (this.cache.size > 400) { const live = new Set(this.items.map(i => i.body.mesh)); for (const [k, g] of this.cache) if (!live.has(k)) { g.geo.dispose(); g.edges.dispose(); this.cache.delete(k); } }
     if (first) { this.seen = !this.box.isEmpty(); if (this.seen || !this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); } }
     if (this.posed) this.pose(this.posed);
+    if (this.exploded) this.explode(this.exploded);
     this.invalidate();
     this.pending?.();
   }
@@ -326,6 +327,26 @@ export class Viewport {
     this.posed = f;
     for (const it of this.items) {
       const x = f?.[it.path], m = x ? new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1) : it.xf;
+      for (const o of [it.mesh, it.back, it.lines]) if (o) o.matrix.copy(m);
+    }
+    this.invalidate();
+  }
+  exploded = 0;
+  /** Pulls the parts of an assembly apart: each part under the top moves away from the middle by k times its distance. 0 puts them back. */
+  explode(k: number) {
+    this.exploded = k;
+    const top = (p: string) => p.split("/")[0], mid = new Map<string, THREE.Box3>(), all = new THREE.Box3();
+    for (const it of this.items) {
+      if (!it.path) continue;
+      const b = it.g.geo.boundingBox!.clone().applyMatrix4(it.xf);
+      mid.set(top(it.path), (mid.get(top(it.path)) ?? new THREE.Box3()).union(b));
+      all.union(b);
+    }
+    const c = all.getCenter(new THREE.Vector3());
+    for (const it of this.items) {
+      const b = it.path ? mid.get(top(it.path)) : null, x = this.posed?.[it.path];
+      const m = x ? new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1) : it.xf.clone();
+      if (k && b) m.premultiply(new THREE.Matrix4().makeTranslation(b.getCenter(new THREE.Vector3()).sub(c).multiplyScalar(k)));
       for (const o of [it.mesh, it.back, it.lines]) if (o) o.matrix.copy(m);
     }
     this.invalidate();

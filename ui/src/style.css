@@ -103,3 +103,4 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .time .mk.on { opacity: .4; }
 
 .selbox { position: absolute; border: 1px solid var(--sel); background: color-mix(in srgb, var(--sel) 12%, transparent); pointer-events: none; z-index: 5; }
+.nav input.explode { width: 90px; margin: 0 4px; }
