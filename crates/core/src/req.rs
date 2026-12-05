@@ -24,6 +24,8 @@ pub const MEASURES: &[(&str, &str)] = &[
     ("errors", "number of features with errors"),
     ("dof", "degrees of freedom left in all sketches"),
     ("wall", "thinnest wall of the visible solids, mm"),
+    ("gap", "smallest gap between parts that do not touch, mm (up to 50)"),
+    ("overhang", "area that needs support in 3D printing, mm2 (faces more than 45 degrees from vertical, Z up)"),
     ("safety", "safety factor of the strength study; needs a saved study"),
 ];
 
@@ -160,6 +162,14 @@ impl Measured<'_> {
             "errors" => Ok(self.errors()),
             "dof" => Ok(self.dof()),
             "safety" => self.safety(),
+            "gap" => {
+                let l: Vec<Vis> = self.vis().iter().filter(|v| !v.body.mesh).cloned().collect();
+                crate::tools::query::min_gap(&l, 50.0)?.ok_or_else(|| "no two parts are within 50 mm of each other without touching".into())
+            }
+            "overhang" => {
+                let l: Vec<Vis> = self.vis().iter().filter(|v| !v.body.mesh).cloned().collect();
+                crate::tools::query::overhang_area(&l, V3::Z, 45.0)
+            }
             "wall" => {
                 // fewer probes after every change, more when asked
                 let n = if self.cheap { 400 } else { 1500 };
