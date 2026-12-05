@@ -44,7 +44,8 @@ await step("a part built with the tools shows in the tree and the view", async (
   await run("sketch", { plane: "XY", name: "Base", shapes: [{ type: "rect", center: [0, 0], w: 60, h: 40 }, { type: "circle", center: [15, 0], d: 6.6 }] });
   await run("feature_add", { type: "extrude", name: "Plate", params: { profile: "Base", distance: 5 } });
   await page.waitForFunction(() => window.__tenon.S.doc.value.components.root.bodies.length === 1, null, { timeout: 15000 });
-  await page.getByText("Plate", { exact: true }).first().waitFor({ timeout: 5000 });
+  // the timeline shows icons, its entries carry the name in the title
+  await page.locator('.fi[title^="Plate"]').first().waitFor({ timeout: 5000 });
   const meshes = await page.evaluate(() => window.__view?.bodies?.size ?? 0);
   if (meshes < 1) throw new Error("no body in the 3D view");
 });
