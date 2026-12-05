@@ -104,3 +104,10 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 
 .selbox { position: absolute; border: 1px solid var(--sel); background: color-mix(in srgb, var(--sel) 12%, transparent); pointer-events: none; z-index: 5; }
 .nav input.explode { width: 90px; margin: 0 4px; }
+.lesson { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); width: min(440px, calc(100% - 32px)); padding: 12px 14px; z-index: 20; display: grid; gap: 8px; }
+.lesson p { margin: 0; line-height: 1.45; }
+.lesson .bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.lesson .bar i { display: block; height: 100%; background: var(--sel); transition: width .3s; }
+.tb.hl, .finish.hl { outline: 2px solid var(--sel); outline-offset: 1px; animation: hl 1.2s ease-in-out infinite; }
+@keyframes hl { 50% { outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { .tb.hl, .finish.hl { animation: none; } }

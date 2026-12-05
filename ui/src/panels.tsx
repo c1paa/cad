@@ -8,6 +8,7 @@ import { Icon } from "./icons";
 import { lang, setLang, t } from "./i18n";
 import { constrain, defineSketch, mirrorSel, offsetSel, setTool, toggleConstruction } from "./sketcher";
 import * as Keys from "./keys";
+import * as Lesson from "./lesson";
 import * as S from "./store";
 import type { Comp, Feature, Sel } from "./store";
 import { camTick, THREE, Viewport } from "./viewport";
@@ -90,13 +91,13 @@ export function Toolbar() {
       {(tb[cur] ?? []).map(([name, acts, n]) => (
         <div class="grp">
           <div class="row">
-            {acts.slice(0, n).map(a => <button class={"tb" + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value)) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
+            {acts.slice(0, n).map(a => <button data-id={a.id} class={"tb" + (Lesson.lit.value === a.id ? " hl" : "") + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value)) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
           </div>
           <button class="cap" onClick={e => { const r = (e.currentTarget as Element).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}{acts.length > n ? " ▾" : ""}</button>
         </div>
       ))}
       {sk && (
-        <button class="finish" onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}{v && v.dof > 0 ? ` · ${v.dof}` : ""}</button>
+        <button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}{v && v.dof > 0 ? ` · ${v.dof}` : ""}</button>
       )}
     </div>
   );
@@ -1002,6 +1003,7 @@ export function Welcome() {
   const ru = lang.value === "ru";
   return <div class="empty"><div class="in"><h1>Tenon</h1><p>{ru ? "Лёгкий CAD, в котором люди и ИИ работают над одной моделью." : "A light CAD where people and AI work on one model."}</p>
     <div class="cards"><button class="card" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New")}</b><small>{t("Start something new")}</small></button><button class="card" onClick={S.openDoc}><Icon n="folder" size={22} /><b>{t("Open")}</b><small>.tenon, STEP, FreeCAD, Fusion, Onshape, STL…</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={22} /><b>{t("Agents")}</b><small>{t("Connect an AI agent")}</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={22} /><b>{t("Share")}</b><small>{t("Join a document")}</small></button></div>
+    <p style={{ marginTop: "18px" }}>{ru ? "Урок на 5 минут:" : "A 5-minute lesson:"} {Lesson.LESSONS.map(l => <button class="btn" onClick={() => Lesson.start(l.id)}>{ru ? l.ru : l.en}</button>)}</p>
     <p style={{ marginTop: "18px" }}>{ru ? "Начать с примера:" : "Start from an example:"}</p>
     <div class="cards">{TEMPLATES.map(tp => <button class="card" onClick={() => fromTemplate(tp)}><b>{ru ? tp.ru : tp.name}</b><small>{ru ? tp.noteRu : tp.note}</small></button>)}</div>
     {drafts.value.length > 0 && <p>{t("Recent drafts")}: {drafts.value.slice(0, 5).map(d => <button class="btn" style={{ marginRight: "6px" }} onClick={() => S.openPath(d)}>{d.split("/").pop()!.replace(".tenon", "").slice(0, 8)}</button>)}</p>}
