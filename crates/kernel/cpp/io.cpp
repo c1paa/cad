@@ -171,6 +171,8 @@ TnShape* tn_from_mesh(const float* p, uint32_t np, const uint32_t* idx, uint32_t
 
 void tn_free_list(TnShape** l) { free(l); }
 
+// a C++ helper inside the C interface: MSVC needs it marked
+extern "C++" {
 static std::string label_name(const TDF_Label& l) {
   occ::handle<TDataStd_Name> n;
   if (l.FindAttribute(TDataStd_Name::GetID(), n)) {
@@ -183,6 +185,7 @@ static std::string label_name(const TDF_Label& l) {
     return r;
   }
   return "";
+}
 }
 
 struct Reader {
@@ -233,10 +236,13 @@ struct Reader {
   }
 };
 
+// a C++ helper inside the C interface: MSVC needs it marked
+extern "C++" {
 static occ::handle<TDocStd_Document> new_doc() {
   occ::handle<TDocStd_Document> doc;
   XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", doc);
   return doc;
+}
 }
 
 char* tn_read_cad(const char* path, int iges, TnShape*** out, int* n) {
