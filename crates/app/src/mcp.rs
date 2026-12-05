@@ -8,7 +8,10 @@ use std::sync::Arc;
 use tenon_core::engine::Engine;
 use tenon_core::tools::{self, Session};
 
-pub const INSTRUCTIONS: &str = "Tenon is a parametric CAD program running on this computer. Documents hold components; a component has a history of features (sketches, extrusions, holes, fillets...) that make bodies; assemblies place instances of components and connect them with joints. People may have the same document open and see every change at once.\n\
+pub /// Protocol versions this server speaks, newest first.
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "Tenon is a parametric CAD program running on this computer. Documents hold components; a component has a history of features (sketches, extrusions, holes, fillets...) that make bodies; assemblies place instances of components and connect them with joints. People may have the same document open and see every change at once.\n\
 Work like this: doc_list to see what is open, doc_new or doc_open. Put important sizes into parameters with params_set. Draw with `sketch`, build with `feature_add`, use `batch` to do several steps in one call. Every result returns references of the new faces (f3.end, f3.e2); use them, or selectors like {\"edges\":{\"parallel\":\"Z\"}}, in later features. Lengths are millimetres, angles degrees; strings such as \"width/2 + 3\" or \"1 in\" are expressions.\n\
 Save tokens: `describe` tells in words what a part or an assembly is, with holes, faces, positions and references, and `section` in it gives exact outlines. It costs a third of a picture. Use `render` when looks matter or a shape stays unclear.\n\
 Check what you built against what was asked, not only that it built: first write the asked sizes, holes, mass or walls as requirements with `require` (\"size_max <= 80\", \"holes(6.6) == 4\", \"wall >= 1.5\", \"mass < 120\"); they are re-checked after every change and people see them. `query` measures walls, gaps between parts and overhangs. Run `check` before you finish: it fails while a requirement fails.\n\
@@ -142,7 +145,8 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
             let want = std::env::var("TENON_AGENT").ok().or_else(|| p["_agent"].as_str().map(String::from)).unwrap_or_else(|| p["clientInfo"]["name"].as_str().unwrap_or("agent").to_string());
             let name = ss.unique(&want);
             ss.get(sid, &name);
-            let v = p["protocolVersion"].as_str().unwrap_or("2025-06-18");
+            // the client's version when we speak it, otherwise the newest we do; the client then decides
+            let v = p["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
             ok(json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}))
         }
         "ping" => ok(json!({})),
