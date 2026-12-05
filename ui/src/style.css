@@ -101,3 +101,5 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .time .mk { width: 5px; align-self: stretch; min-height: 24px; margin: 0 3px; border-radius: 3px; background: var(--accent); cursor: grab; flex: none; }
 .time .fi .mk { position: absolute; right: -6px; top: 0; bottom: 0; margin: 0; }
 .time .mk.on { opacity: .4; }
+
+.selbox { position: absolute; border: 1px solid var(--sel); background: color-mix(in srgb, var(--sel) 12%, transparent); pointer-events: none; z-index: 5; }

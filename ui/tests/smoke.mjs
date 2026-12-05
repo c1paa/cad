@@ -63,6 +63,20 @@ await step("a click on a face brings the commands next to it", async () => {
   }
   throw new Error("no bar after clicking the part");
 });
+await step("with the Onshape mouse a left drag selects in a box", async () => {
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.__tenon.Keys.setMouse("onshape"));
+  const box = await page.locator(".view").boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx - 250, cy - 200);
+  await page.mouse.down();
+  await page.mouse.move(cx, cy, { steps: 5 });
+  await page.locator(".selbox").waitFor({ timeout: 2000 });
+  await page.mouse.move(cx + 250, cy + 200, { steps: 5 });
+  await page.mouse.up();
+  const n = await page.evaluate(() => window.__tenon.S.sel.value.length);
+  await page.evaluate(() => window.__tenon.Keys.setMouse("tenon"));
+  if (n < 1) throw new Error("nothing selected");
+});
 await step("undo takes the requirement back", async () => {
   await page.keyboard.press("Escape");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");

@@ -16,6 +16,35 @@ const LAYOUTS: Record<Layout, Record<string, string>> = {
   onshape: { newsketch: "shift+s", extrude: "shift+e", revolve: "shift+w", fillet: "shift+f", chamfer: "shift+c", hole: "shift+h", offset_face: "", sfillet: "shift+f", project: "u", construction: "q", joint: "shift+j", moveinst: "shift+m", measure: "shift+i" },
 };
 
+// --- the mouse: which button turns, moves and zooms the view, as in the program people come from
+export type Mouse = "tenon" | "fusion" | "onshape" | "solidworks";
+export const mouse = signal<Mouse>(load("mouse", "tenon"));
+/** two fingers on a trackpad turn the view instead of moving it (Shift swaps) */
+export const padOrbit = signal<boolean>(load("pad.orbit", false));
+export function setMouse(m: Mouse) { mouse.value = m; localStorage.setItem("mouse", JSON.stringify(m)); }
+export function setPadOrbit(on: boolean) { padOrbit.value = on; localStorage.setItem("pad.orbit", JSON.stringify(on)); }
+export type Drag = "orbit" | "pan" | "zoom" | "box" | null;
+/** What dragging with a button does. button: 0 left, 1 middle, 2 right. */
+export function dragMode(m: Mouse, button: number, k: { shift: boolean; ctrl: boolean; inCommand: boolean }): Drag {
+  const left: Drag = k.inCommand ? null : "box";
+  switch (m) {
+    // Fusion: middle moves, Shift+middle turns, left drags a selection box
+    case "fusion": return button === 1 ? (k.shift ? "orbit" : "pan") : button === 0 ? left : null;
+    // Onshape: right turns, Ctrl+right or middle moves
+    case "onshape": return button === 2 ? (k.ctrl ? "pan" : "orbit") : button === 1 ? "pan" : button === 0 ? left : null;
+    // SolidWorks: middle turns, Ctrl+middle moves, Shift+middle zooms
+    case "solidworks": return button === 1 ? (k.ctrl ? "pan" : k.shift ? "zoom" : "orbit") : button === 0 ? left : null;
+    // Tenon: left or right turns, middle moves, Shift swaps; Shift+left drags a selection box
+    default: return button === 1 ? (k.shift ? "orbit" : "pan") : button === 2 ? (k.shift ? "pan" : "orbit") : k.shift && !k.inCommand ? "box" : "orbit";
+  }
+}
+export const MOUSE_HELP: Record<Mouse, [string, string][]> = {
+  tenon: [["Left / right drag", "Turn"], ["Middle drag, Shift+right", "Move view"], ["Wheel, pinch", "Zoom"], ["Shift+left drag", "Select in a box"]],
+  fusion: [["Shift+middle drag", "Turn"], ["Middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"]],
+  onshape: [["Right drag", "Turn"], ["Ctrl+right, middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"]],
+  solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"]],
+};
+
 export function setLayout(l: Layout) { layout.value = l; localStorage.setItem("keys.layout", JSON.stringify(l)); }
 export function setOwn(id: string, key: string | null) {
   const o = { ...own.value };
