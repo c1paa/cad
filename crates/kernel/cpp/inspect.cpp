@@ -506,12 +506,15 @@ TnMesh* tn_mesh(const TnShape* t, double lin, double ang) {
   TN_CATCH(nullptr)
 }
 
+// a C++ helper inside the C interface: MSVC needs it marked
+extern "C++" {
 static TopoDS_Shape pick(const TnShape* t, int kind, int idx) {
   if (kind <= 0) return t->s;
   ShapeMap m;
   TopExp::MapShapes(t->s, kind == 1 ? TopAbs_FACE : kind == 2 ? TopAbs_EDGE : TopAbs_VERTEX, m);
   if (idx < 0 || idx >= m.Extent()) return TopoDS_Shape();
   return m(idx + 1);
+}
 }
 
 double tn_distance(const TnShape* a, int ka, int ia, const TnShape* b, int kb, int ib, double out[6]) {
