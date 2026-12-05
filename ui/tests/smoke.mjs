@@ -96,7 +96,7 @@ await step("the first lesson starts in a new document and lights the Sketch butt
   if (!t.includes("1/7")) throw new Error("lesson says " + t);
   await page.locator('.tb.hl[data-id="newsketch"]').waitFor({ timeout: 3000 });
   await run("sketch", { plane: "XY", shapes: [{ type: "rect", center: [0, 0], w: 40, h: 30 }, { type: "circle", center: [0, 0], d: 10 }] });
-  await page.waitForFunction(() => /3\/7/.test(document.querySelector(".lesson")?.textContent ?? ""), null, { timeout: 10000 });
+  await page.waitForFunction(() => /4\/7/.test(document.querySelector(".lesson")?.textContent ?? ""), null, { timeout: 10000 });
 });
 await step("no errors in the page", async () => {
   if (errors.length) throw new Error(errors.join(" | "));
