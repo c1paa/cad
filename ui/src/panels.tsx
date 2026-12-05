@@ -33,7 +33,7 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
 function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
-      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("sheet_metal"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("sheet_metal"), F("flange"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 2],
@@ -902,6 +902,7 @@ const ALIASES: Record<string, string[]> = {
   pipe: ["Fusion: Pipe", "Onshape: Sweep along 3D path", "SolidWorks: Routing", "tube", "wire", "3D sketch"],
   thicken: ["Fusion: Thicken", "Onshape: Thicken", "SolidWorks: Thicken"],
   sheet_metal: ["Fusion: Flange", "Onshape: Sheet metal model", "SolidWorks: Base Flange/Tab"],
+  flange: ["Fusion: Flange on edge", "Onshape: Flange", "SolidWorks: Edge Flange"],
   offset_face: ["Fusion: Press Pull", "Onshape: Move face", "SolidWorks: Move Face", "push pull"],
   fillet: ["Onshape: Fillet", "SolidWorks: Fillet", "round"],
   hole: ["SolidWorks: Hole Wizard", "Onshape: Hole", "counterbore", "countersink", "tapped"],

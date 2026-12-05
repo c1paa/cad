@@ -92,7 +92,7 @@ export async function startFeature(type: string, editing?: S.Feature, preset: an
 
 function defaults(c: any) {
   const v = c.values, has = (S.doc.value?.components[c.comp]?.bodies.length ?? 0) > 0;
-  const d: any = { extrude: { distance: "10 mm" }, revolve: { angle: 360 }, fillet: { r: "2 mm" }, chamfer: { d: "1 mm" }, shell: { t: "2 mm" }, offset_face: { d: "5 mm" }, box: { size: [20, 20, 20] }, cylinder: { d: 20, h: 20 }, sphere: { d: 20 }, torus: { d: 40, d2: 8 }, coil: { diameter: 20, pitch: 5, size: 2 }, pipe: { points: [[0, 0, 0], [60, 0, 0], [60, 60, 0]], d: 10 }, draft: { angle: 3 }, thicken: { t: 2 }, scale: { factor: 2 }, pattern_linear: { count: 3, spacing: 15 }, pattern_circular: { count: 6 }, plane: { offset: 10 }, hole: { d: 5 } }[c.type as string];
+  const d: any = { extrude: { distance: "10 mm" }, revolve: { angle: 360 }, fillet: { r: "2 mm" }, chamfer: { d: "1 mm" }, shell: { t: "2 mm" }, offset_face: { d: "5 mm" }, box: { size: [20, 20, 20] }, cylinder: { d: 20, h: 20 }, sphere: { d: 20 }, torus: { d: 40, d2: 8 }, coil: { diameter: 20, pitch: 5, size: 2 }, pipe: { points: [[0, 0, 0], [60, 0, 0], [60, 60, 0]], d: 10 }, flange: { length: "15 mm" }, draft: { angle: 3 }, thicken: { t: 2 }, scale: { factor: 2 }, pattern_linear: { count: 3, spacing: 15 }, pattern_circular: { count: 6 }, plane: { offset: 10 }, hole: { d: 5 } }[c.type as string];
   for (const k in d ?? {}) v[k] ??= d[k];
   if (c.spec.params.some((p: any) => p.name === "op" && p.options?.includes("new")) && v.op == null) v.op = has ? "join" : "new";
 }
