@@ -13,6 +13,7 @@ const GUIDE: &[(&str, &str, &str)] = &[
     ("teamwork", "several agents and people, sharing, versions and branches", include_str!("../../../../docs/guide/teamwork.md")),
     ("strength", "supports, loads, safety factor", include_str!("../../../../docs/guide/strength.md")),
     ("checking", "requirements, measuring walls and gaps, comparing versions", include_str!("../../../../docs/guide/checking.md")),
+    ("coming_from", "names and habits from Fusion, Onshape and SolidWorks, and how to bring models along", include_str!("../../../../docs/guide/coming-from.md")),
     ("plugins", "writing custom features in JavaScript", include_str!("../../../../docs/guide/plugins.md")),
     ("import", "what comes in from other programs", include_str!("../../../../docs/guide/import.md")),
     ("api", "MCP, HTTP, command line, file format, sync protocol", include_str!("../../../../docs/guide/api.md")),
@@ -320,7 +321,7 @@ fn share(c: &Cx, a: &Value) -> R<Reply> {
 }
 
 pub static TOOLS: &[Tool] = &[
-    Tool { name: "guide", group: "help", doc: "Instructions for working with Tenon. Read topic 'start' first; others: references, sketches, assemblies, teamwork, strength, checking, plugins, import, api.", props: r#"{"topic":{"type":"string","description":"default start"}}"#, required: &[], read: true, run: guide },
+    Tool { name: "guide", group: "help", doc: "Instructions for working with Tenon. Read topic 'start' first; others: references, sketches, assemblies, teamwork, strength, checking, coming_from, plugins, import, api.", props: r#"{"topic":{"type":"string","description":"default start"}}"#, required: &[], read: true, run: guide },
     Tool {
         name: "batch", group: "automation",
         doc: "Runs many tool calls at once, much faster than one by one. Later steps use results of earlier ones through {name.path} in strings: {\"steps\":[{\"tool\":\"sketch\",\"as\":\"s\",\"args\":{...}},{\"tool\":\"feature_add\",\"as\":\"b\",\"args\":{\"type\":\"extrude\",\"params\":{\"profile\":\"{s.id}\",\"distance\":10}}},{\"tool\":\"feature_add\",\"args\":{\"type\":\"fillet\",\"params\":{\"edges\":\"{b.id}.end\",\"r\":2}}}]}. 'parallel' takes several step lists that run at the same time on different components or documents. After an error the steps before it stay done, unless 'atomic' takes them all back. 'doc' and 'component' apply to all steps.",

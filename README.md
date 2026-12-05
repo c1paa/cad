@@ -119,7 +119,7 @@ tenon server --listen 0.0.0.0:7719 --data /var/lib/tenon
 
 The guides are written for agents and people alike, are part of the program (tool `guide`), and their examples are tested.
 
-- [Start](docs/guide/start.md), [references](docs/guide/references.md), [sketches](docs/guide/sketches.md), [assemblies, gears, motion, linked parts, configurations](docs/guide/assemblies.md), [strength](docs/guide/strength.md)
+- [Start](docs/guide/start.md), [coming from Fusion, Onshape or SolidWorks](docs/guide/coming-from.md), [checking what you built](docs/guide/checking.md), [references](docs/guide/references.md), [sketches](docs/guide/sketches.md), [assemblies, gears, motion, linked parts, configurations](docs/guide/assemblies.md), [strength](docs/guide/strength.md)
 - [Several agents and people, sharing, versions and branches](docs/guide/teamwork.md), [custom features](docs/guide/plugins.md), [import](docs/guide/import.md), [interfaces and file format](docs/guide/api.md)
 - [How it is built, and what comes next](docs/architecture.md)
 
