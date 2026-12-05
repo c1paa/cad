@@ -20,7 +20,15 @@ export const LESSONS: Lesson[] = [
     { en: "Write down what the part must satisfy: Inspect → Requirements, add size_z <= 10. It turns green at the bottom.", ru: "Запишите, чему деталь должна соответствовать: «Проверка» → «Требования», добавьте size_z <= 10. Внизу загорится зелёным.", tab: "Inspect", button: "reqs", done: () => (S.doc.value?.requirements?.length ?? 0) > 0 },
     { en: "Done. Drag the marker on the timeline at the bottom back to see how the part was built. Cmd+K finds any command.", ru: "Готово. Перетащите маркер на шкале истории внизу назад — увидите, как строилась деталь. Cmd+K находит любую команду.", done: () => false },
   ] },
+  { id: "first_assembly", en: "First assembly", ru: "Первая сборка", steps: [
+    { en: "Open the Assemble tab, press Library and add a Screw M5.", ru: "Откройте вкладку «Сборка», нажмите «Библиотека» и добавьте винт M5.", tab: "Assemble", button: "library", done: () => root().instances.length >= 1 },
+    { en: "Add a Hex nut M5 from the Library too.", ru: "Добавьте из библиотеки и гайку M5.", tab: "Assemble", button: "library", done: () => root().instances.length >= 2 },
+    { en: "Right-click the screw in the browser and choose Ground: it will stay where it is.", ru: "Щёлкните правой кнопкой по винту в дереве и выберите «Закрепить»: он останется на месте.", done: () => root().instances.some(i => i.fixed) },
+    { en: "Joint (J): click the round edge of the screw's shank, then the round edge of the nut's hole. Choose Revolute and press Enter.", ru: "Соединение (J): щёлкните по круглому ребру стержня винта, потом по круглому ребру отверстия гайки. Выберите «Вращение» и нажмите Enter.", tab: "Assemble", button: "joint", done: () => root().joints.length >= 1 },
+    { en: "Done. Drag the nut with the mouse: it turns about the screw and nothing else. Motion Study turns it through a range and finds collisions.", ru: "Готово. Потяните гайку мышью: она вращается вокруг винта и только. «Исследование движения» прогонит её по диапазону и найдёт столкновения.", tab: "Assemble", button: "motion", done: () => false },
+  ] },
 ];
+const root = () => S.doc.value?.components.root ?? { instances: [], joints: [] } as any;
 
 export const current = signal<{ id: string } | null>(null);
 /** the step on now: the first one not done yet */
