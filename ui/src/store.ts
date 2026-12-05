@@ -70,6 +70,8 @@ export const rollAt = signal<string | null>(null);
 export const hiddenItems = signal<Record<string, boolean>>({});
 export const opts = signal({ edges: true, wire: false, persp: false, grid: true, theme: localStorage.getItem("theme") || "system", ctxbar: localStorage.getItem("ctxbar") !== "off" });
 export const section = signal<any>(null);
+/** how far the parts of the assembly are pulled apart in the view; 0 is assembled */
+export const explode = signal(0);
 export const tab = signal("Solid");
 export const measured = signal<any>(null);
 
@@ -129,7 +131,7 @@ export async function loadState() {
 }
 export function show(id: string) {
   batch(() => {
-    docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {};
+    docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0;
   });
   localStorage.setItem("doc", id);
   refresh();

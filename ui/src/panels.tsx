@@ -330,6 +330,7 @@ export function Cube() {
 // the cube is mirrored once so that css coordinates match the model
 const fix = (s: string) => s.replace(/rotateX\(([-\d]+)deg\)/, (_, a) => `rotateX(${-a}deg)`) + " scale3d(1,1,1)";
 
+function setExplode(k: number) { S.explode.value = k; }
 export function Nav() {
   const o = S.opts.value, set = (x: any) => { S.opts.value = { ...o, ...x }; };
   return (
@@ -338,6 +339,8 @@ export function Nav() {
       <button class="ib" title={t("Fit") + "  (F6)"} aria-label={t("Fit")} onClick={() => C.vp.value!.fit()}><Icon n="fit" size={17} /></button>
       <button class={"ib" + (o.wire ? " on" : "")} title={t(o.wire ? "Wireframe" : o.edges ? "Shaded" : "No edges")} aria-label={t("Shaded")} onClick={() => set(o.wire ? { wire: false, edges: true } : o.edges ? { edges: false } : { wire: true })}><Icon n="shade" size={17} /></button>
       <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} onClick={toggleSection}><Icon n="section" size={17} /></button>
+      {(S.doc.value?.components[S.active.value.comp]?.instances.length ?? 0) > 1 && <button class={"ib" + (S.explode.value ? " on" : "")} title={t("Take apart")} aria-label={t("Take apart")} onClick={() => setExplode(S.explode.value ? 0 : 0.8)}><Icon n="explode" size={17} /></button>}
+      {S.explode.value > 0 && <input class="explode" type="range" min="0.05" max="2" step="0.05" value={S.explode.value} title={t("Take apart")} onInput={e => setExplode(+e.currentTarget.value)} />}
       <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
       <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
     </div>
