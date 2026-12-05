@@ -8,10 +8,17 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
+page.on("response", r => { if (r.status() >= 400) errors.push(r.status() + " " + r.url().replace(/t=\w+/, "t=…")); });
 page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 const step = async (name, f) => {
   try { await f(); console.log("ok   " + name); }
-  catch (e) { console.log("FAIL " + name + ": " + e.message); await page.screenshot({ path: "tests/failure.png" }); await browser.close(); process.exit(1); }
+  catch (e) {
+    console.log("FAIL " + name + ": " + e.message);
+    // what the page shows, so the log alone says why
+    const st = await page.evaluate(() => { const S = window.__tenon?.S; return { docId: S?.docId?.value, docs: S?.app?.value?.docs?.map(d => d.id), doc: !!S?.doc?.value, dialog: S?.dialog?.value?.kind, toasts: S?.toasts?.value?.map(t => t.text), busy: S?.busy?.value }; }).catch(x => x.message);
+    console.log("     state " + JSON.stringify(st));
+    if (errors.length) console.log("     errors " + errors.join(" | "));
+    await page.screenshot({ path: "tests/failure.png" }); await browser.close(); process.exit(1); }
 };
 const S = () => page.evaluate(() => !!window.__tenon);
 const run = (tool, args) => page.evaluate(([n, a]) => window.__tenon.S.run(n, a), [tool, args]);
