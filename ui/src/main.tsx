@@ -10,6 +10,9 @@ import * as P from "./panels";
 import * as Keys from "./keys";
 import { SketchLayer } from "./sketcher";
 import * as S from "./store";
+
+/** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
+const selBox = signal<[number, number, number, number] | null>(null);
 import type { Sel, V3 } from "./store";
 import { camTick, THREE, vec, Viewport } from "./viewport";
 
@@ -65,7 +68,7 @@ function Canvas() {
       if ((e.target as Element).closest(".pane, .cube, .dimin, .handle")) return;
       (document.activeElement as HTMLElement)?.blur?.();
       const [x, y] = pos(e);
-      drag = { x: e.clientX, y: e.clientY, sx: x, sy: y, b: e.button, moved: false, mode: e.button === 1 ? (e.shiftKey ? "orbit" : "pan") : e.button === 2 ? (e.shiftKey ? "pan" : "orbit") : e.shiftKey && !S.cmd.value ? "box" : "orbit" };
+      drag = { x: e.clientX, y: e.clientY, sx: x, sy: y, b: e.button, moved: false, mode: Keys.dragMode(Keys.mouse.value, e.button, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, inCommand: !!S.cmd.value }) };
       dom.setPointerCapture(e.pointerId);
     };
     const move = (e: PointerEvent) => {
@@ -75,7 +78,8 @@ function Canvas() {
         if (!drag.moved && Math.hypot(dx, dy) < 4) return;
         if (!drag.moved) { drag.moved = true; S.hover.value = null; }
         if (S.sketching.value && drag.b === 0) return;
-        if (drag.mode === "orbit") v.orbit(dx, dy); else if (drag.mode === "pan") v.pan(dx, dy);
+        if (drag.mode === "box") { selBox.value = [drag.sx, drag.sy, x, y]; return; }
+        if (drag.mode === "orbit") v.orbit(dx, dy); else if (drag.mode === "pan") v.pan(dx, dy); else if (drag.mode === "zoom") v.zoom(Math.exp(dy * 0.01), drag.sx, drag.sy);
         drag.x = e.clientX; drag.y = e.clientY;
         return;
       }
@@ -89,6 +93,18 @@ function Canvas() {
     };
     const up = (e: PointerEvent) => {
       const d = drag; drag = null;
+      if (d?.mode === "box" && d.moved) {
+        const b = selBox.value; selBox.value = null;
+        if (b && S.doc.value) {
+          // what shows inside the box: picks on a grid of at most 30 x 30 points
+          const [x0, x1, y0, y1] = [Math.min(b[0], b[2]), Math.max(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[1], b[3])];
+          const step = Math.max(6, (x1 - x0) / 30, (y1 - y0) / 30), got: Sel[] = [];
+          for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) { const q = v.pick(x, y, C.allowed()); if (q && !got.some(o => S.same(o, q))) got.push(q); }
+          const keep = e.shiftKey || e.ctrlKey || e.metaKey ? S.sel.value : [];
+          S.sel.value = [...keep, ...got.filter(q => !keep.some(o => S.same(o, q)))];
+        }
+        return;
+      }
       if (!d || d.moved || S.sketching.value) return;
       const [x, y] = pos(e), s = S.doc.value ? v.pick(x, y, C.allowed()) : null;
       if (d.b === 2) { context(e, s); return; }
@@ -138,7 +154,7 @@ function Canvas() {
       // two fingers on a trackpad move, pinch and mouse wheels zoom
       const pad = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
       if (e.ctrlKey) v.zoom(Math.exp(e.deltaY * 0.011), x, y);
-      else if (pad) { if (e.shiftKey || e.altKey) v.orbit(-e.deltaX, -e.deltaY); else v.pan(-e.deltaX, -e.deltaY); }
+      else if (pad) { if ((e.shiftKey || e.altKey) !== Keys.padOrbit.value) v.orbit(-e.deltaX, -e.deltaY); else v.pan(-e.deltaX, -e.deltaY); }
       else v.zoom(Math.exp(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY) * 0.0022, 0.3)), x, y);
     };
     let g0 = 1;
@@ -157,6 +173,7 @@ function Canvas() {
         <Handle /><MoveTool />
         <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
         {h && <div class="pane hint">{h}</div>}
+        {selBox.value && <div class="selbox" style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
       <P.Toasts /><P.Knocks />
     </div>
@@ -305,5 +322,5 @@ function App() {
   );
 }
 void Icon;
-(window as any).__tenon = { S, C };
+(window as any).__tenon = { S, C, Keys };
 render(<App />, document.getElementById("app")!);
