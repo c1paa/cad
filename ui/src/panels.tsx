@@ -887,15 +887,67 @@ export function Menu() {
   if (!m) return null;
   return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.menu.value = null)} onContextMenu={e => { e.preventDefault(); S.menu.value = null; }} /><div class="menu" ref={r} style={{ left: m.x + "px", top: m.y + "px" }}>{m.items.map(i => i.hr ? <hr /> : <button disabled={i.when ? !i.when() : false} onMouseEnter={() => { if (i.hover) S.hover.value = i.hover; }} onMouseLeave={() => { if (i.hover) S.hover.value = null; }} onClick={() => { S.menu.value = null; if (i.hover) S.hover.value = null; i.run(); }}><span class="ic"><Icon n={i.icon ?? "custom"} size={17} /></span>{i.label}{i.key && <kbd>{i.key.toUpperCase()}</kbd>}</button>)}</div></>;
 }
+/** What other programs call a command, so people find it under the name they know. */
+const ALIASES: Record<string, string[]> = {
+  newsketch: ["Fusion: Create Sketch", "Onshape: Sketch", "SolidWorks: Sketch"],
+  extrude: ["Onshape: Extrude", "SolidWorks: Extruded Boss/Base", "SolidWorks: Extruded Cut", "FreeCAD: Pad", "FreeCAD: Pocket"],
+  revolve: ["SolidWorks: Revolved Boss/Base", "FreeCAD: Revolution", "FreeCAD: Groove"],
+  sweep: ["SolidWorks: Swept Boss/Base", "FreeCAD: Additive Pipe"],
+  loft: ["SolidWorks: Lofted Boss/Base", "FreeCAD: Additive Loft"],
+  coil: ["Fusion: Coil", "Onshape: Helix", "SolidWorks: Helix and Spiral", "spring", "thread"],
+  pipe: ["Fusion: Pipe", "Onshape: Sweep along 3D path", "SolidWorks: Routing", "tube", "wire", "3D sketch"],
+  thicken: ["Fusion: Thicken", "Onshape: Thicken", "SolidWorks: Thicken"],
+  sheet_metal: ["Fusion: Flange", "Onshape: Sheet metal model", "SolidWorks: Base Flange/Tab"],
+  offset_face: ["Fusion: Press Pull", "Onshape: Move face", "SolidWorks: Move Face", "push pull"],
+  fillet: ["Onshape: Fillet", "SolidWorks: Fillet", "round"],
+  hole: ["SolidWorks: Hole Wizard", "Onshape: Hole", "counterbore", "countersink", "tapped"],
+  shell: ["Fusion: Shell", "SolidWorks: Shell", "FreeCAD: Thickness", "hollow"],
+  draft: ["SolidWorks: Draft", "Onshape: Draft", "taper"],
+  combine: ["Fusion: Combine", "Onshape: Boolean", "SolidWorks: Combine", "union", "subtract", "intersect"],
+  split: ["Fusion: Split Body", "Onshape: Split", "SolidWorks: Split"],
+  move: ["Fusion: Move/Copy", "Onshape: Transform", "SolidWorks: Move/Copy Body"],
+  delete_face: ["Fusion: Delete face", "Onshape: Delete face", "SolidWorks: Delete Face", "defeature"],
+  mirror: ["SolidWorks: Mirror", "symmetry"],
+  pattern_linear: ["Fusion: Rectangular Pattern", "Onshape: Linear pattern", "SolidWorks: Linear Pattern", "array"],
+  pattern_circular: ["Fusion: Circular Pattern", "Onshape: Circular pattern", "SolidWorks: Circular Pattern", "polar array"],
+  plane: ["Fusion: Offset Plane", "Onshape: Plane", "SolidWorks: Reference Plane", "datum"],
+  axis: ["SolidWorks: Reference Axis", "datum"],
+  component: ["Fusion: New Component", "Onshape: Part Studio", "SolidWorks: New Part"],
+  instance: ["Onshape: Insert", "SolidWorks: Insert Components"],
+  joint: ["Fusion: Joint", "Fusion: As-built Joint", "Onshape: Mate", "Onshape: Fastened mate", "Onshape: Revolute mate", "SolidWorks: Mate", "constraint"],
+  coupling: ["Fusion: Motion Link", "Onshape: Gear relation", "SolidWorks: Gear Mate", "Onshape: Screw relation"],
+  motion: ["Fusion: Motion Study", "Onshape: Animate", "SolidWorks: Motion Study"],
+  interference: ["SolidWorks: Interference Detection", "Onshape: Check interference", "collision", "clash"],
+  bom: ["Fusion: Bill of Materials", "Onshape: Bill of materials", "SolidWorks: BOM", "BOM"],
+  measure: ["Fusion: Inspect", "Onshape: Measure", "SolidWorks: Measure", "distance"],
+  properties: ["SolidWorks: Mass Properties", "Onshape: Mass properties", "weight", "mass"],
+  section: ["Fusion: Section Analysis", "Onshape: Section view", "SolidWorks: Section View", "cut view"],
+  study: ["Fusion: Simulation", "SolidWorks: Simulation", "FEA", "stress"],
+  drawing: ["Fusion: Drawing", "Onshape: Drawing", "SolidWorks: Make Drawing from Part"],
+  flat: ["Fusion: Flat Pattern", "Onshape: Flat", "SolidWorks: Flatten", "unfold"],
+  params: ["Fusion: Change Parameters", "Onshape: Variable", "SolidWorks: Equations", "variables"],
+  library: ["Fusion: Insert McMaster-Carr", "Onshape: Standard content", "SolidWorks: Toolbox", "screws", "bolts", "bearings"],
+  recognize: ["SolidWorks: FeatureWorks", "dumb solid"],
+  sfillet: ["Fusion: Sketch Fillet", "SolidWorks: Sketch Fillet"],
+  project: ["Fusion: Project", "Onshape: Use", "SolidWorks: Convert Entities"],
+  construction: ["Fusion: Normal/Construction", "SolidWorks: For construction"],
+  skoffset: ["Fusion: Sketch Offset", "SolidWorks: Offset Entities"],
+  skmirror: ["SolidWorks: Mirror Entities"],
+};
+/** The name under which a command matched the search, when it is not its own. */
+export function aliasHit(id: string, s: string): string | null {
+  if (!s) return null;
+  return (ALIASES[id] ?? []).find(x => x.toLowerCase().includes(s)) ?? null;
+}
 export const palette = S.panel;
 export function Palette() {
   const q = useSignal(""), i = useSignal(0);
   if (S.panel.value !== "palette") return null;
   const tb = toolbar(), all = (S.sketching.value ? ["Sketch"] : ["Solid", "Assemble", "Inspect"]).flatMap(k => tb[k].flatMap(g => g[1]));
   const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" })), A("keys", "Keyboard shortcuts", "gear", () => (S.dialog.value = { kind: "keys" }))];
-  const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s)).slice(0, 40);
+  const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s) || aliasHit(a.id, s)).slice(0, 40);
   const go = (a?: Act) => { S.panel.value = null; q.value = ""; i.value = 0; a?.run(); };
-  return <><div style={{ position: "fixed", inset: 0, zIndex: 54 }} onMouseDown={() => go()} /><div class="pal"><input ref={x => { x?.focus(); }} placeholder={t("Search commands")} value={q.value} onInput={e => { q.value = e.currentTarget.value; i.value = 0; }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") go(); if (e.key === "Enter") go(l[i.value]); if (e.key === "ArrowDown") { e.preventDefault(); i.value = Math.min(l.length - 1, i.value + 1); } if (e.key === "ArrowUp") { e.preventDefault(); i.value = Math.max(0, i.value - 1); } }} /><div class="l">{l.map((a, k) => <button class={k === i.value ? "on" : ""} onMouseMove={() => (i.value = k)} onClick={() => go(a)}><Icon n={a.icon} size={18} />{t(a.label)}{a.key && <kbd>{a.key.toUpperCase()}</kbd>}</button>)}</div></div></>;
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 54 }} onMouseDown={() => go()} /><div class="pal"><input ref={x => { x?.focus(); }} placeholder={t("Search commands")} value={q.value} onInput={e => { q.value = e.currentTarget.value; i.value = 0; }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") go(); if (e.key === "Enter") go(l[i.value]); if (e.key === "ArrowDown") { e.preventDefault(); i.value = Math.min(l.length - 1, i.value + 1); } if (e.key === "ArrowUp") { e.preventDefault(); i.value = Math.max(0, i.value - 1); } }} /><div class="l">{l.map((a, k) => <button class={k === i.value ? "on" : ""} onMouseMove={() => (i.value = k)} onClick={() => go(a)}><Icon n={a.icon} size={18} />{t(a.label)}{(() => { const h = !t(a.label).toLowerCase().includes(s) && !a.label.toLowerCase().includes(s) && aliasHit(a.id, s); return h ? <small style={{ color: "var(--dim)", marginLeft: "8px" }}>{h}</small> : null; })()}{a.key && <kbd>{a.key.toUpperCase()}</kbd>}</button>)}</div></div></>;
 }
 export const Toasts = () => <div class="toasts">{S.toasts.value.map(x => <div key={x.id} class={"toast " + x.kind}>{x.text}</div>)}</div>;
 

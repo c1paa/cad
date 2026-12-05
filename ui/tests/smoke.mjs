@@ -77,6 +77,13 @@ await step("with the Onshape mouse a left drag selects in a box", async () => {
   await page.evaluate(() => window.__tenon.Keys.setMouse("tenon"));
   if (n < 1) throw new Error("nothing selected");
 });
+await step("command search knows names from Fusion", async () => {
+  await page.locator(".view").click({ position: { x: 5, y: 300 } });
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  await page.locator(".pal input").fill("press pull");
+  await page.locator(".pal .l button", { hasText: "Fusion: Press Pull" }).waitFor({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+});
 await step("undo takes the requirement back", async () => {
   await page.keyboard.press("Escape");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
