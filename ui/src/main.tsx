@@ -67,7 +67,8 @@ function Canvas() {
     let drag: any = null, last = 0;
     const pos = (e: MouseEvent): [number, number] => { const r = dom.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const down = (e: PointerEvent) => {
-      if ((e.target as Element).closest(".pane, .cube, .dimin, .handle")) return;
+      // buttons and fields over the view keep their clicks: capturing the pointer would send the click to the view
+      if ((e.target as Element).closest(".pane, .cube, .dimin, .handle, .empty .in, .lesson, .toasts, button, input, select, textarea, a")) return;
       (document.activeElement as HTMLElement)?.blur?.();
       const [x, y] = pos(e);
       drag = { x: e.clientX, y: e.clientY, sx: x, sy: y, b: e.button, moved: false, mode: Keys.dragMode(Keys.mouse.value, e.button, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, inCommand: !!S.cmd.value }) };
