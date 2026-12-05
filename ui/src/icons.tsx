@@ -62,6 +62,7 @@ const I: Record<string, [string?, string?, string?]> = {
   sfillet: [, "M4 20v-8M12 4h8", "M4 12a8 8 0 018-8"],
   explode: [, "M9 9h6v6H9zM4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3", ],
   pipe: [, "M3 7h9a5 5 0 015 5v9M3 11h9a1 1 0 011 1v9", ],
+  flange: ["M3 16h11a3 3 0 003-3V4h3v9a6 6 0 01-6 6H3z", "M3 16h11a3 3 0 003-3V4h3v9a6 6 0 01-6 6H3z"],
   sheet_metal: ["M4 6h3v9a2 2 0 002 2h11v3H9a5 5 0 01-5-5z", "M4 6h3v9a2 2 0 002 2h11v3H9a5 5 0 01-5-5z", "M14 4l3 3-3 3"],
   schamfer: [, "M4 20v-8M12 4h8", "M4 12l8-8"],
   extend: [, "M4 12h8M20 4v16", "M12 12h8M16 9l3 3-3 3"],

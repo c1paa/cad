@@ -772,6 +772,37 @@ fn sheet_metal_bends_and_unfolds() {
 }
 
 #[test]
+fn a_flange_bends_up_from_the_end_of_a_sheet() {
+    let a = A::new("flange");
+    a.ok("doc_new", json!({"name": "Tray"}));
+    a.ok("sketch", json!({"plane": "XZ", "name": "Path", "shapes": [{"type": "polyline", "pts": [[0, 30], [0, 0], [40, 0]]}]}));
+    let r = a.ok("feature_add", json!({"type": "sheet_metal", "name": "Sheet", "params": {"profile": "Path", "t": 2, "r": 2, "width": 20}}));
+    let end = format!("{}.edge_end", r["id"].as_str().unwrap_or_else(|| panic!("{r}")));
+    let v0 = a.ok("measure", json!({}))["volume_mm3"].as_f64().unwrap();
+    // the edges of the far end face: the two short ones run across the thickness
+    let found = a.ok("find_geometry", json!({"query": {"edges": {"of": end}}}))["found"].clone();
+    let refs: Vec<Value> = found.as_array().unwrap().iter().map(|x| x["ref"].clone()).collect();
+    assert_eq!(refs.len(), 4, "{found}");
+    let both = a.err("feature_add", json!({"type": "flange", "params": {"edges": end, "length": 15}}));
+    assert!(both.contains("across the thickness"), "{both}");
+    let long: Vec<Value> = refs.iter().filter(|r| a.t("feature_add", json!({"type": "flange", "params": {"edges": r, "length": 15}})).is_ok() && { a.ok("undo", json!({})); true }).cloned().collect();
+    assert_eq!(long.len(), 2, "{found}");
+    let names = [long[0].clone()];
+    let r = a.ok("feature_add", json!({"type": "flange", "name": "Lip", "params": {"edges": names[0], "length": 15}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    assert_eq!(m["bodies"], 1, "{m}");
+    let pi = std::f64::consts::PI;
+    // a quarter ring between radii 2 and 4 and a 15 x 2 leg, 20 wide
+    near(&m["volume_mm3"], v0 + (pi / 4.0 * (16.0 - 4.0) + 30.0) * 20.0);
+    // the blank grows by the leg and the bend
+    let f = a.ok("flat_pattern", json!({}));
+    let ba = pi / 2.0 * (2.0 + 0.44 * 2.0);
+    near(&f["flat_size"][0], 28.0 + 38.0 + ba + 15.0 + ba);
+    assert_eq!(f["bends"].as_array().unwrap().len(), 2, "{f}");
+}
+
+#[test]
 fn an_atomic_batch_is_all_or_nothing() {
     let a = A::new("atomic");
     a.ok("doc_new", json!({"name": "Atomic"}));

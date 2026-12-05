@@ -890,6 +890,31 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let body = base.prism(k.frame.z * w, 0.0, id)?;
             apply(st, id, vec![body], p.op(st), &targets, &mut warn)?;
         }
+        "flange" => {
+            let len = p.pos("length")?;
+            let ang = p.num("angle")?;
+            for (b, es) in State::group(&st.edges(&p.raw("edges"))?) {
+                need_solid(st, b)?;
+                let t = st.topo(b);
+                let mut tools = vec![];
+                let mut by_end: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+                for e in es {
+                    let ed = &t.edges[e];
+                    let fl = flange_frame(&t, e)?;
+                    by_end.entry(fl.end).or_default().push(ed.name.clone());
+                    let r = p.opt("r")?.unwrap_or(fl.t);
+                    let sec = crate::sheet::flange_section(fl.t, r, ang, len)?;
+                    let (sh, regs) = Shape::regions(&fl.frame, &sec)?;
+                    let i = (0..regs.len()).filter(|i| regs[*i].depth == 0).max_by(|a, b| regs[*a].area.total_cmp(&regs[*b].area)).ok_or("the section of the flange did not close")?;
+                    tools.push(sh.face(i)?.prism(fl.frame.z * ed.length, 0.0, id)?);
+                }
+                if let Some((_, l)) = by_end.iter().find(|x| x.1.len() > 1) {
+                    return Err(format!("two edges of the same end face were given, the flange would bend both ways; pick one: {}", l.join(", ")));
+                }
+                let r = Shape::boolean(BoolOp::Join, &[st.bodies[b].shape.clone()], &tools, true)?;
+                replace_body(st, b, &r, id)?;
+            }
+        }
         "thicken" => {
             let mut tools = vec![];
             for (b, fs) in State::group(&st.faces(&p.raw("faces"))?) {
@@ -1257,6 +1282,41 @@ fn sheet_plan(st: &State, p: &P) -> R<(Arc<SketchOut>, crate::sheet::Plan)> {
     let t = p.num("t")?;
     let plan = crate::sheet::from_sketch(&k, t, p.opt("r")?.unwrap_or(t), p.opt("k")?.unwrap_or(0.44), p.flag("flip"))?;
     Ok((k, plan))
+}
+
+pub struct FlangeAt {
+    /// x out of the end face, y along the normal of the face the flange bends to, z along the edge, o at one end
+    pub frame: Frame,
+    /// the sheet's thickness: the end face's width across the edge
+    pub t: f64,
+    /// index of the end face
+    pub end: usize,
+    /// index of the face the flange bends to
+    pub side: usize,
+}
+
+/// Where a flange on edge e stands: the edge must be straight and lie between a flat face of the sheet and its
+/// narrow flat end face, at a right angle.
+pub fn flange_frame(t: &tenon_kernel::Topology, e: usize) -> R<FlangeAt> {
+    let ed = &t.edges[e];
+    if ed.kind != "line" || ed.faces.len() != 2 {
+        return Err(format!("{}: a flange needs a straight edge between two faces", ed.name));
+    }
+    let (f0, f1) = (ed.faces[0], ed.faces[1]);
+    let w = |f: usize| t.faces[f].area / ed.length.max(1e-12);
+    let (end, side) = if w(f0) <= w(f1) { (f0, f1) } else { (f1, f0) };
+    let (fe, fs) = (&t.faces[end], &t.faces[side]);
+    if fe.kind != "plane" || fs.kind != "plane" || fe.normal.dot(fs.normal).abs() > 1e-6 {
+        return Err(format!("{}: a flange needs an edge where a flat face of the sheet meets its flat end at a right angle", ed.name));
+    }
+    let th = w(end);
+    if th >= ed.length {
+        return Err(format!("{}: this edge runs across the thickness of the sheet; pick a long edge of the end face", ed.name));
+    }
+    let (x, y) = (fe.normal, fs.normal);
+    let z = x.cross(y);
+    let o = if (ed.end - ed.start).dot(z) > 0.0 { ed.start } else { ed.end };
+    Ok(FlangeAt { frame: Frame { o, x, y, z }, t: th, end, side })
 }
 
 /// The centre line of a pipe: straight runs joined by arcs of radius r, built piece by piece in the plane of each piece.

@@ -157,6 +157,57 @@ pub fn from_sketch(k: &crate::geo::SketchOut, t: f64, r: f64, kf: f64, flip: boo
     plan(&chain(&lines)?, t, r, kf, flip)
 }
 
+/// The section of a flange in the plane across its edge. The sheet lies at x <= 0 with its faces at y = 0 and
+/// y = -t; the flange grows from the end face x = 0, bends by 'angle' degrees (positive towards +y) with the inner
+/// radius r, then runs straight for 'length'. The curves are named after the faces they become.
+pub fn flange_section(t: f64, r: f64, angle: f64, length: f64) -> Result<Vec<(String, Curve)>, String> {
+    if t <= 0.0 {
+        return Err("the sheet has no thickness here".into());
+    }
+    if r < 0.0 {
+        return Err("the bend radius cannot be negative".into());
+    }
+    if length <= 0.0 {
+        return Err("the flange length must be positive".into());
+    }
+    if angle.abs() < 1e-6 || angle.abs() >= 180.0 - 1e-3 {
+        return Err("the flange angle must be between 0 and 180 degrees, either way".into());
+    }
+    let th = angle.abs().to_radians();
+    // bent up; a flange bent down is the same mirrored about the middle of the sheet, y -> -t - y
+    let (p0, p1) = (-std::f64::consts::FRAC_PI_2, -std::f64::consts::FRAC_PI_2 + th);
+    let c = [0.0, r];
+    let at = |rad: f64, a: f64| [c[0] + rad * a.cos(), c[1] + rad * a.sin()];
+    let d = [-p1.sin(), p1.cos()];
+    let (pi, po) = (at(r, p1), at(r + t, p1));
+    let (qi, qo) = ([pi[0] + d[0] * length, pi[1] + d[1] * length], [po[0] + d[0] * length, po[1] + d[1] * length]);
+    let mut l: Vec<(String, Curve)> = vec![];
+    if r > 1e-9 {
+        l.push(("bend_in".into(), Curve::Arc { c, r, a0: p0, a1: p1 }));
+    }
+    l.push(("bend_out".into(), Curve::Arc { c, r: r + t, a0: p0, a1: p1 }));
+    l.push(("root".into(), Curve::Line { a: [0.0, 0.0], b: [0.0, -t] }));
+    l.push(("inner".into(), Curve::Line { a: pi, b: qi }));
+    l.push(("outer".into(), Curve::Line { a: po, b: qo }));
+    l.push(("end".into(), Curve::Line { a: qi, b: qo }));
+    if angle < 0.0 {
+        let m = |q: [f64; 2]| [q[0], -t - q[1]];
+        for (_, cv) in l.iter_mut() {
+            *cv = match *cv {
+                Curve::Line { a, b } => Curve::Line { a: m(a), b: m(b) },
+                Curve::Arc { c, r, a0, a1 } => Curve::Arc { c: m(c), r, a0: -a1, a1: -a0 },
+                ref x => x.clone(),
+            };
+        }
+    }
+    Ok(l)
+}
+
+/// The length a bend of 'angle' degrees takes in the flat, with inner radius r and K-factor k.
+pub fn allowance(angle: f64, r: f64, t: f64, k: f64) -> f64 {
+    angle.abs().to_radians() * (r + k * t)
+}
+
 /// The flat pattern as a DXF drawing: the outline of the blank and its bend lines on a layer of their own.
 pub fn flat_dxf(p: &Plan, width: f64) -> String {
     let mut o = String::from("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
@@ -190,5 +241,29 @@ mod tests {
         let q = plan(&[[0.0, 30.0], [0.0, 0.0], [40.0, 0.0]], 2.0, 2.0, 0.44, true).unwrap();
         assert!((q.flat - (26.0 + 36.0 + ba)).abs() < 1e-9, "{}", q.flat);
         assert!(plan(&[[0.0, 1.0], [0.0, 0.0], [40.0, 0.0]], 2.0, 2.0, 0.44, false).is_err());
+    }
+    #[test]
+    fn a_flange_section_closes_up_and_down() {
+        for ang in [90.0, -90.0, 45.0, -135.0] {
+            let l = flange_section(2.0, 1.0, ang, 20.0).unwrap();
+            // every end point meets another curve's end point
+            let mut ends = vec![];
+            for (_, c) in &l {
+                match c {
+                    Curve::Line { a, b } => ends.extend([*a, *b]),
+                    Curve::Arc { c, r, a0, a1 } => ends.extend([[c[0] + r * a0.cos(), c[1] + r * a0.sin()], [c[0] + r * a1.cos(), c[1] + r * a1.sin()]]),
+                    _ => unreachable!(),
+                }
+            }
+            for p in &ends {
+                let n = ends.iter().filter(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 1e-9).count();
+                assert_eq!(n, 2, "angle {ang}: {p:?} in {ends:?}");
+            }
+        }
+        // a 90 degree flange up ends at x = r + t, from y = r to y = r + 20
+        let l = flange_section(2.0, 1.0, 90.0, 20.0).unwrap();
+        let Some((_, Curve::Line { a, b })) = l.iter().find(|x| x.0 == "outer") else { panic!() };
+        assert!((a[0] - 3.0).abs() < 1e-9 && (a[1] - 1.0).abs() < 1e-9 && (b[1] - 21.0).abs() < 1e-9, "{a:?} {b:?}");
+        assert!(flange_section(2.0, 1.0, 180.0, 5.0).is_err());
     }
 }

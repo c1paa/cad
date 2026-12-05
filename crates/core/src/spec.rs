@@ -226,6 +226,16 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"profile":"f1","t":2,"r":2,"width":30}"#,
     },
     Spec {
+        ty: "flange", label: "Flange", group: "create",
+        doc: "Bends a flange up from straight edges of a sheet: the edge lies between a face of the sheet and its narrow end face, the flange grows from the end face, bends by 'angle' with the inner radius r and runs on straight for 'length'. The thickness is the end face's. flat_pattern counts flanges on the ends of a sheet metal part.",
+        params: &[
+            req("edges", Ty::Edges, "Edges", "straight edges along the end of the sheet, on the side the flange bends to"), req("length", Ty::Length, "Length", "straight part after the bend"),
+            p("angle", Ty::Angle, "Angle", "90", "bend angle; negative bends to the other face"), p("r", Ty::Length, "Bend radius", "", "inner radius; default the thickness"),
+            p("k", Ty::Number, "K-factor", "0.44", "where the neutral layer lies, as a share of the thickness from the inside"),
+        ],
+        example: r#"{"edges":"f2.edge_end|f2.face2","length":15}"#,
+    },
+    Spec {
         ty: "offset_face", label: "Press Pull", group: "modify", doc: "Moves flat or cylindrical faces along their normal. Works on imported geometry without any history.",
         params: &[req("faces", Ty::Faces, "Faces", "flat faces, or complete cylinders (a positive distance makes a hole smaller and a boss larger)"), req("d", Ty::Length, "Distance", "outwards is positive")],
         example: r#"{"faces":"f2.end","d":5}"#,

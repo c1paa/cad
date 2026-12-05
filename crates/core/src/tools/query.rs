@@ -262,12 +262,44 @@ fn flat_pattern(c: &Cx, a: &Value) -> R<Reply> {
     let w = num("width")?.ok_or("the feature has no width")?;
     let k = st.sketch(f.p.get("profile").and_then(|v| v.as_str()).unwrap_or(""))?;
     let kf = num("k")?.unwrap_or(0.44);
-    let plan = crate::sheet::from_sketch(k, t, num("r")?.unwrap_or(t), kf, f.p.get("flip").and_then(|v| v.as_bool()).unwrap_or(false))?;
+    let mut plan = crate::sheet::from_sketch(k, t, num("r")?.unwrap_or(t), kf, f.p.get("flip").and_then(|v| v.as_bool()).unwrap_or(false))?;
+    // flanges on the two ends of the sheet lengthen the blank; others are not unfolded yet
+    let mut elsewhere = vec![];
+    let feats = s.view.comps.get(&f.comp).map(|c| c.features.clone()).unwrap_or_default();
+    for g in feats.iter().filter(|g| g.ty == "flange" && !g.suppressed) {
+        let e = g.p.get("edges").map(|v| v.to_string()).unwrap_or_default();
+        let has = |k: &str| [&f.id, &f.name].iter().any(|n| e.contains(&format!("{n}.{k}")));
+        let (at_start, at_end) = (has("edge_start"), has("edge_end"));
+        if !at_start && !at_end {
+            if has("") {
+                elsewhere.push(g.name.clone());
+            }
+            continue;
+        }
+        let gn = |k: &str| -> R<Option<f64>> { g.p.get(k).filter(|v| !v.is_null()).map(|v| s.scope.num(v)).transpose() };
+        let (len, ang) = (gn("length")?.unwrap_or(0.0), gn("angle")?.unwrap_or(90.0));
+        let ba = crate::sheet::allowance(ang, gn("r")?.unwrap_or(t), t, gn("k")?.unwrap_or(kf));
+        if at_end {
+            plan.bends.push(crate::sheet::Bend { angle: ang, at: plan.flat + ba / 2.0, allowance: ba });
+            plan.flat += ba + len;
+        }
+        if at_start {
+            for b in plan.bends.iter_mut() {
+                b.at += ba + len;
+            }
+            plan.bends.insert(0, crate::sheet::Bend { angle: ang, at: len + ba / 2.0, allowance: ba });
+            plan.flat += ba + len;
+        }
+    }
     let mut o = json!({
         "feature": f.name, "thickness": r4(t), "k_factor": kf,
         "flat_size": [r4(plan.flat), r4(w)],
         "bends": plan.bends.iter().map(|b| json!({"angle": r4(b.angle), "direction": if b.angle > 0.0 { "up" } else { "down" }, "at": r4(b.at), "allowance": r4(b.allowance)})).collect::<Vec<_>>(),
     });
+    if !elsewhere.is_empty() {
+        o["not_unfolded"] = json!(elsewhere);
+        o["note"] = json!("flanges on the sides of the sheet are not in the blank yet; only flanges on its two ends are");
+    }
     if let Some(p) = a["path"].as_str() {
         let p = super::docs::expand(p);
         if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case("dxf")) {
