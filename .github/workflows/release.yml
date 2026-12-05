@@ -29,10 +29,24 @@ jobs:
         with: { node-version: 20 }
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
+      # restore, build and save apart, so a build that fails later still keeps the hour spent on the kernel
+      - id: occt
+        uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/../occt
           key: occt-${{ env.OCCT_TAG }}-${{ matrix.os }}-${{ hashFiles('scripts/build-occt.*') }}
+      - name: Kernel
+        if: matrix.name != 'windows'
+        run: scripts/build-occt.sh
+      - name: Kernel (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: scripts/build-occt.ps1
+      - if: steps.occt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/../occt
+          key: ${{ steps.occt.outputs.cache-primary-key }}
       - name: Linux libraries
         if: matrix.name == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev pkg-config
