@@ -89,6 +89,15 @@ await step("undo takes the requirement back", async () => {
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   await page.waitForFunction(() => (window.__tenon.S.doc.value.requirements ?? []).length === 0, null, { timeout: 10000 });
 });
+await step("the first lesson starts in a new document and lights the Sketch button", async () => {
+  await page.evaluate(() => window.__tenon.Lesson.start("first_part"));
+  await page.locator(".lesson").waitFor({ timeout: 10000 });
+  const t = await page.locator(".lesson").textContent();
+  if (!t.includes("1/7")) throw new Error("lesson says " + t);
+  await page.locator('.tb.hl[data-id="newsketch"]').waitFor({ timeout: 3000 });
+  await run("sketch", { plane: "XY", shapes: [{ type: "rect", center: [0, 0], w: 40, h: 30 }, { type: "circle", center: [0, 0], d: 10 }] });
+  await page.waitForFunction(() => /3\/7/.test(document.querySelector(".lesson")?.textContent ?? ""), null, { timeout: 10000 });
+});
 await step("no errors in the page", async () => {
   if (errors.length) throw new Error(errors.join(" | "));
 });

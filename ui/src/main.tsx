@@ -9,6 +9,8 @@ import { t } from "./i18n";
 import * as P from "./panels";
 import * as Keys from "./keys";
 import { SketchLayer } from "./sketcher";
+import * as Lesson from "./lesson";
+import { LessonPane } from "./lesson";
 import * as S from "./store";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
@@ -175,7 +177,7 @@ function Canvas() {
         {h && <div class="pane hint">{h}</div>}
         {selBox.value && <div class="selbox" style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
-      <P.Toasts /><P.Knocks />
+      <P.Toasts /><P.Knocks /><LessonPane />
     </div>
   );
 }
@@ -322,6 +324,6 @@ function App() {
   );
 }
 void Icon;
-(window as any).__tenon = { S, C, Keys };
+(window as any).__tenon = { S, C, Keys, Lesson };
 effect(() => { const k = S.explode.value; C.vp.value?.explode(k); });
 render(<App />, document.getElementById("app")!);
