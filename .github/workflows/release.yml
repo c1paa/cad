@@ -21,7 +21,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
-      TENON_OCCT_DIR: ${{ github.workspace }}/../occt
+      TENON_OCCT_DIR: ${{ github.workspace }}/.occt
       HAS_MAC_CERT: ${{ secrets.MACOS_CERT != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
       - id: occt
         uses: actions/cache/restore@v4
         with:
-          path: ${{ github.workspace }}/../occt
+          path: ${{ github.workspace }}/.occt
           key: occt-${{ env.OCCT_TAG }}-${{ matrix.os }}-${{ hashFiles('scripts/build-occt.*') }}
       - name: Kernel
         if: matrix.name != 'windows'
@@ -45,7 +45,7 @@ jobs:
       - if: steps.occt.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ github.workspace }}/../occt
+          path: ${{ github.workspace }}/.occt
           key: ${{ steps.occt.outputs.cache-primary-key }}
       - name: Linux libraries
         if: matrix.name == 'linux'

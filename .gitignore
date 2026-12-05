@@ -7,3 +7,4 @@
 /ui/dist-web
 node_modules
 ui/tests/failure.png
+.occt/
