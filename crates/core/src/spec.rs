@@ -127,6 +127,15 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"sections":["f1","f2"]}"#,
     },
     Spec {
+        ty: "pipe", label: "Pipe", group: "create",
+        doc: "Tube or rod through points in space, bent at each corner with radius r: pipes, wiring, handrails. A wall makes it hollow; the ends are named start and end, the outside outer, the inside inner.",
+        params: &[
+            req("points", Ty::Any, "Points", "[[x,y,z], ...] along the centre line, at least two; numbers or expressions"), req("d", Ty::Length, "Diameter", "outside diameter"),
+            p("wall", Ty::Length, "Wall", "0", "wall thickness; 0 makes a solid rod"), p("r", Ty::Length, "Bend radius", "0", "radius of the centre line at the corners; 0 takes 1.5 x d"), OP, TARGETS,
+        ],
+        example: r#"{"points":[[0,0,0],[100,0,0],[100,80,0],[100,80,60]],"d":12,"wall":1.5}"#,
+    },
+    Spec {
         ty: "coil", label: "Coil", group: "create",
         doc: "Helix with a round, square or triangular section: springs and modelled threads.",
         params: &[

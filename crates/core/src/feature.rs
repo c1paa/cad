@@ -622,6 +622,33 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let tool = Shape::loft(&sec, p.flag("ruled"), p.flag("closed"), id)?;
             apply(st, id, vec![tool], p.op(st), &targets, &mut warn)?;
         }
+        "pipe" => {
+            let pts = p.raw("points");
+            let pts = pts.as_array().ok_or("'points' must be a list of [x, y, z]")?.iter().enumerate().map(|(i, v)| nums3(cx.scope, v).map_err(|e| format!("point {}: {e}", i + 1))).collect::<R<Vec<_>>>()?;
+            let d = p.pos("d")?;
+            let wall = p.num("wall")?;
+            if wall < 0.0 || wall >= d / 2.0 {
+                return Err(format!("the wall must be from 0 to less than half the diameter ({}), it is {}", fmt_mm(d / 2.0), fmt_mm(wall)));
+            }
+            let r = match p.num("r")? {
+                x if x <= 1e-7 => 1.5 * d,
+                x => x,
+            };
+            if r < d / 2.0 {
+                return Err(format!("the bend radius {} is smaller than the pipe's radius {}: the inside of the bend would fold; try r = {}", fmt_mm(r), fmt_mm(d / 2.0), fmt_mm(d)));
+            }
+            let path = pipe_path(&pts, r)?;
+            let u0 = (pts[1] - pts[0]).normalize();
+            let fr = Frame::from_normal(pts[0], u0);
+            let mut curves = vec![("outer".to_string(), Curve::Circle { c: [0., 0.], r: d / 2.0 })];
+            if wall > 0.0 {
+                curves.push(("inner".to_string(), Curve::Circle { c: [0., 0.], r: d / 2.0 - wall }));
+            }
+            let (sh, regs) = Shape::regions(&fr, &curves)?;
+            let i = regs.iter().position(|g| g.depth == 0).ok_or("the section of the pipe could not be made")?;
+            let tool = sh.face(i)?.sweep(&path, 0, id)?;
+            apply(st, id, vec![tool], p.op(st), &targets, &mut warn)?;
+        }
         "coil" => {
             let (o, d) = st.axis(&p.raw("axis"))?;
             let at = p.vec("at")?;
@@ -1230,4 +1257,50 @@ fn sheet_plan(st: &State, p: &P) -> R<(Arc<SketchOut>, crate::sheet::Plan)> {
     let t = p.num("t")?;
     let plan = crate::sheet::from_sketch(&k, t, p.opt("r")?.unwrap_or(t), p.opt("k")?.unwrap_or(0.44), p.flag("flip"))?;
     Ok((k, plan))
+}
+
+/// The centre line of a pipe: straight runs joined by arcs of radius r, built piece by piece in the plane of each piece.
+pub fn pipe_path(pts: &[DVec3], r: f64) -> R<Shape> {
+    let pts: Vec<DVec3> = pts.iter().enumerate().filter(|(i, q)| *i == 0 || (**q - pts[i - 1]).length() > 1e-6).map(|x| *x.1).collect();
+    if pts.len() < 2 {
+        return Err("a pipe needs at least two different points".into());
+    }
+    let n = pts.len();
+    let u: Vec<DVec3> = (0..n - 1).map(|i| (pts[i + 1] - pts[i]).normalize()).collect();
+    // how much each corner takes from the runs on both sides
+    let mut back = vec![0.0; n];
+    for j in 1..n - 1 {
+        let th = u[j - 1].angle_between(u[j]);
+        if th > std::f64::consts::PI - 1e-3 {
+            return Err(format!("the pipe turns back on itself at point {}", j + 1));
+        }
+        back[j] = r * (th / 2.0).tan();
+    }
+    for i in 0..n - 1 {
+        let l = (pts[i + 1] - pts[i]).length();
+        if back[i] + back[i + 1] > l + 1e-9 {
+            return Err(format!("the run from point {} to point {} is {} long, too short for bends of radius {} at its ends: they take {}; move the points apart or make r smaller", i + 1, i + 2, fmt_mm(l), fmt_mm(r), fmt_mm(back[i] + back[i + 1])));
+        }
+    }
+    let any_perp = |v: DVec3| if v.x.abs() < 0.9 { v.cross(DVec3::X).normalize() } else { v.cross(DVec3::Y).normalize() };
+    let mut pieces: Vec<Shape> = vec![];
+    for i in 0..n - 1 {
+        let a = pts[i] + u[i] * back[i];
+        let b = pts[i + 1] - u[i] * back[i + 1];
+        let l = (b - a).length();
+        if l > 1e-6 {
+            let y = any_perp(u[i]);
+            let fr = Frame { o: a, x: u[i], y, z: u[i].cross(y) };
+            pieces.push(Shape::wires(&fr, &[(format!("run{}", i + 1), Curve::Line { a: [0., 0.], b: [l, 0.] })])?);
+        }
+        if i + 1 < n - 1 && back[i + 1] > 1e-9 {
+            let (v, w) = (u[i], u[i + 1]);
+            let th = v.angle_between(w);
+            let side = (w - v * v.dot(w)).normalize();
+            let c = b + side * r;
+            let fr = Frame { o: c, x: -side, y: v, z: (-side).cross(v) };
+            pieces.push(Shape::wires(&fr, &[(format!("bend{}", i + 1), Curve::Arc { c: [0., 0.], r, a0: 0.0, a1: th })])?);
+        }
+    }
+    Shape::wire_from_edges(&pieces.iter().map(|s| (s.clone(), 0)).collect::<Vec<_>>())
 }

@@ -32,7 +32,7 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
 function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
-      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("thicken"), F("sheet_metal"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("sheet_metal"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 2],
@@ -364,6 +364,11 @@ function Field({ p, c }: { p: any; c: any }) {
     el = typeof v === "string" ? <div class="pickf"><span class="tok"><span>{names(v)}</span><button onClick={() => set(null)}><Icon n="close" size={11} /></button></span></div> : (
       <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}><Expr v={q[0]} set={x => set(l.map((z, k) => (k === i ? [x ?? 0, z[1]] : z)))} /><Expr v={q[1]} set={x => set(l.map((z, k) => (k === i ? [z[0], x ?? 0] : z)))} /><button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} onClick={() => set(l.length > 1 ? l.filter((_, k) => k !== i) : null)}><Icon n="close" size={11} /></button></div>)}{!l.length && <span style={{ color: "var(--dim)" }}>{t("Select")}…</span>}</div>
     );
+  } else if (c.type === "pipe" && p.name === "points") {
+    const l: any[] = Array.isArray(v) ? v : [];
+    const put = (i: number, j: number, x: any) => set(l.map((z, k) => (k === i ? z.map((w: any, m: number) => (m === j ? x ?? 0 : w)) : z)));
+    el = <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}>{[0, 1, 2].map(j => <Expr v={q[j]} set={x => put(i, j, x)} />)}<button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} disabled={l.length <= 2} onClick={() => set(l.filter((_, k) => k !== i))}><Icon n="close" size={11} /></button></div>)}
+      <button class="btn" onClick={() => { const a = l[l.length - 1] ?? [0, 0, 0], b = l[l.length - 2] ?? [0, 0, 0], n = (x: any) => (typeof x === "number" ? x : 0); set([...l, [0, 1, 2].map(k => n(a[k]) + (n(a[k]) - n(b[k]) || (k === 2 ? 50 : 0)))]); }}>{t("Add point")}</button></div>;
   } else if (C.isPick(p)) {
     const l = v == null ? [] : Array.isArray(v) ? v : [v], many = l.length > 3, on = c.field === p.name;
     el = (

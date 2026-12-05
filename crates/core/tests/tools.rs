@@ -849,3 +849,25 @@ fn requirements_for_printing_and_fit() {
     let r = a.ok("require", json!({"expr": "abs(gap - 3) < 0.01 && abs(overhang - 100) < 0.5"}));
     assert_eq!(r["requirements"][0]["state"], "pass", "{r}");
 }
+
+#[test]
+fn a_pipe_bends_through_points_in_space() {
+    let a = A::new("pipe");
+    a.ok("doc_new", json!({"name": "Pipe"}));
+    a.ok("params_set", json!({"set": {"run": 100}}));
+    // L in space: 100 along X, then 80 up Z; centre line bent with r 20; tube 12 x 1.5
+    let r = a.ok("feature_add", json!({"type": "pipe", "params": {"points": [[0, 0, 0], ["run", 0, 0], ["run", 0, 80]], "d": 12, "wall": 1.5, "r": 20}}));
+    let pi = std::f64::consts::PI;
+    let area = pi * (36.0 - 4.5f64.powi(2));
+    // straight runs lose r each, the bend is a quarter of a torus: area x the arc of its centre line
+    let len = (100.0 - 20.0) + (80.0 - 20.0) + pi / 2.0 * 20.0;
+    near(&r["bodies"][0]["volume"], area * len);
+    // a 3D corner (not in one plane with the first) and the default radius
+    let r = a.ok("feature_add", json!({"type": "pipe", "params": {"points": [[0, 50, 0], [60, 50, 0], [60, 110, 0], [60, 110, 50]], "d": 8, "op": "new"}}));
+    let len = 60.0 + 60.0 + 50.0 - 4.0 * 12.0 + 2.0 * pi / 2.0 * 12.0;
+    near(&r["bodies"][1]["volume"], pi * 16.0 * len);
+    let e = a.err("feature_add", json!({"type": "pipe", "params": {"points": [[0, 0, 0], [10, 0, 0], [10, 10, 0]], "d": 8, "r": 30, "op": "new"}}));
+    assert!(e.contains("too short") && e.contains("make r smaller"), "{e}");
+    let e = a.err("feature_add", json!({"type": "pipe", "params": {"points": [[0, 0, 0], [50, 0, 0]], "d": 8, "wall": 4, "op": "new"}}));
+    assert!(e.contains("half the diameter"), "{e}");
+}
