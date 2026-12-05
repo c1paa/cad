@@ -871,3 +871,14 @@ fn a_pipe_bends_through_points_in_space() {
     let e = a.err("feature_add", json!({"type": "pipe", "params": {"points": [[0, 0, 0], [50, 0, 0]], "d": 8, "wall": 4, "op": "new"}}));
     assert!(e.contains("half the diameter"), "{e}");
 }
+
+#[test]
+fn more_standard_fasteners() {
+    let a = A::new("fast");
+    a.ok("doc_new", json!({"name": "Fasteners"}));
+    let r = a.ok("component_add", json!({"plugin": "screw", "args": {"size": "M5", "length": 12, "head": "button"}}));
+    let c = a.ok("measure", json!({"component": r["component"]}));
+    // ISO 7380 M5: head 9.5 across, 2.75 high, on a 12 mm shank
+    let s = c["size"].as_array().unwrap_or_else(|| panic!("{c}"));
+    assert!((s[0].as_f64().unwrap() - 9.5).abs() < 0.01 && (s[2].as_f64().unwrap() - 14.75).abs() < 0.01, "{c}");
+}
