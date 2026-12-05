@@ -839,3 +839,13 @@ fn large_assembly_timings() {
     assert_eq!(c["ok"], true, "{c}");
     let _ = q;
 }
+
+#[test]
+fn requirements_for_printing_and_fit() {
+    let a = A::new("printfit");
+    a.ok("doc_new", json!({"name": "Fit"}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [20, 20, 10]}}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 4], "at": [0, 0, 13], "op": "new"}}));
+    let r = a.ok("require", json!({"expr": "abs(gap - 3) < 0.01 && abs(overhang - 100) < 0.5"}));
+    assert_eq!(r["requirements"][0]["state"], "pass", "{r}");
+}

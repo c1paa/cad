@@ -16,7 +16,8 @@ Names you can use, besides the document's parameters:
 - `size_x`, `size_y`, `size_z`, `size_max`, `size_mid`, `size_min`: overall size in mm;
 - `volume` (mm³), `area` (mm²), `mass` (g, every part needs a material), `bodies`;
 - `holes` for all round holes, `holes(6.6)` for those of one diameter, `holes(5, 7)` for a range;
-- `wall`: the thinnest wall in mm;
+- `wall`: the thinnest wall in mm; `gap`: the smallest gap between parts that do not touch;
+- `overhang`: the area in mm² that needs support when printed with Z up;
 - `errors` (features with errors), `dof` (freedom left in sketches);
 - `safety`: safety factor of a saved strength study (`study` names it when there are several).
 

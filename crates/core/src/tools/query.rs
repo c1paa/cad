@@ -124,6 +124,43 @@ fn wall(c: &Cx, a: &Value) -> R<Value> {
     Ok(o)
 }
 
+/// Area that needs support in 3D printing: faces looking down more than `ang` degrees from the vertical, not on the plate.
+pub fn overhang_area(l: &[Vis], up: DVec3, ang: f64) -> R<f64> {
+    let sh = placed_shapes(l)?;
+    let lim = -(ang.to_radians()).sin();
+    let floor = sh.iter().flat_map(|q| { let p = q.props(); (0..8).map(move |k| DVec3::new([p.min.x, p.max.x][k & 1], [p.min.y, p.max.y][(k >> 1) & 1], [p.min.z, p.max.z][k >> 2]).dot(up)) }).fold(f64::INFINITY, f64::min);
+    let mut total = 0.0;
+    for s in &sh {
+        for (p, n, ar, _) in triangles(s, 200000)? {
+            if n.dot(up) < lim && p.dot(up) > floor + 0.05 {
+                total += ar;
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// The smallest gap between bodies that do not touch, up to `below`; None when no two come that close.
+pub fn min_gap(l: &[Vis], below: f64) -> R<Option<f64>> {
+    let sh = placed_shapes(l)?;
+    let bb: Vec<_> = sh.iter().map(|s| s.props()).collect();
+    let mut best: Option<f64> = None;
+    for i in 0..sh.len() {
+        for j in i + 1..sh.len() {
+            let g = (bb[i].min - bb[j].max).max(bb[j].min - bb[i].max).max(DVec3::ZERO).length();
+            if g > below || best.is_some_and(|b| g >= b) {
+                continue;
+            }
+            if let Ok((d, _, _)) = Shape::distance(&sh[i], Kind::Body, 0, &sh[j], Kind::Body, 0) {
+                if d >= 1e-4 && d <= below && best.is_none_or(|b| d < b) {
+                    best = Some(d);
+                }
+            }
+        }
+    }
+    Ok(best)
+}
+
 fn clearance(c: &Cx, a: &Value) -> R<Value> {
     let (_, l) = parts(c, a)?;
     if l.len() < 2 {
