@@ -8,6 +8,13 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
+const calls = [];
+page.on("response", async r => {
+  const u = r.url();
+  if (!u.includes("/api/tool/")) return;
+  let e = ""; try { const j = await r.json(); e = j?.error ?? ""; } catch {}
+  calls.push(u.split("/api/tool/")[1].split("?")[0] + " " + r.status() + (e ? " " + e : ""));
+});
 page.on("response", r => { if (r.status() >= 400) errors.push(r.status() + " " + r.url().replace(/t=\w+/, "t=…")); });
 page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 const step = async (name, f) => {
@@ -18,6 +25,7 @@ const step = async (name, f) => {
     const st = await page.evaluate(() => { const S = window.__tenon?.S; return { docId: S?.docId?.value, docs: S?.app?.value?.docs?.map(d => d.id), doc: !!S?.doc?.value, dialog: S?.dialog?.value?.kind, toasts: S?.toasts?.value?.map(t => t.text), busy: S?.busy?.value }; }).catch(x => x.message);
     console.log("     state " + JSON.stringify(st));
     if (errors.length) console.log("     errors " + errors.join(" | "));
+    console.log("     tool calls " + (calls.slice(-8).join(" | ") || "none"));
     await page.screenshot({ path: "tests/failure.png" }); await browser.close(); process.exit(1); }
 };
 const S = () => page.evaluate(() => !!window.__tenon);
