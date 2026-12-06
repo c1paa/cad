@@ -1248,3 +1248,26 @@ fn a_part_is_dragged_the_way_its_joint_lets_it() {
     let r = a.ok("instance_drag", json!({"instance": l["instance"], "from": [0, 0, 5], "to": [10, 0, 5]}));
     assert_eq!(r["moved"], "free");
 }
+
+#[test]
+fn surfaces_are_offset_and_their_joins_graded() {
+    let a = A::new("offsetsurf");
+    a.ok("doc_new", json!({"name": "Shells"}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Edge", "shapes": [{"type": "line", "a": [0, 0], "b": [20, 0], "fixed": true}]}));
+    a.ok("feature_add", json!({"type": "surface_extrude", "name": "Wall", "params": {"curves": "Edge", "distance": 30}}));
+    let r = a.ok("feature_add", json!({"type": "offset_surface", "params": {"surface": "Wall", "distance": 3}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    near(&m["area_mm2"], 1200.0);
+    assert!((m["max"][1].as_f64().unwrap() - m["min"][1].as_f64().unwrap() - 3.0).abs() < 1e-3, "{m}");
+    a.ok("feature_edit", json!({"feature": r["id"], "params": {"keep": false}}));
+    near(&a.ok("measure", json!({}))["area_mm2"], 600.0);
+    // a solid: its box edges are corners, the fillet meets its faces tangent with a jump in curvature
+    a.ok("doc_new", json!({"name": "Block"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [20, 20, 20]}}));
+    a.ok("feature_add", json!({"type": "fillet", "params": {"edges": format!("{0}.front|{0}.top", b["id"].as_str().unwrap()), "r": 4}}));
+    let q = a.ok("query", json!({"what": "continuity"}));
+    assert_eq!(q["counts"]["G1"], 2, "{q}");
+    assert!(q["counts"]["G0"].as_u64().unwrap() >= 9, "{q}");
+    near(&q["edges"][0]["radius_min"], 4.0);
+}

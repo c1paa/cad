@@ -22,7 +22,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         b.flag("-mmacosx-version-min=12.0");
     }
-    for f in ["inspect.cpp", "model.cpp", "io.cpp", "cam.cpp"] {
+    for f in ["inspect.cpp", "model.cpp", "io.cpp", "cam.cpp", "surface.cpp"] {
         b.file(format!("cpp/{f}"));
         println!("cargo:rerun-if-changed=cpp/{f}");
     }
