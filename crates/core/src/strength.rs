@@ -148,8 +148,9 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     };
     let meshes: Vec<_> = parts.iter().map(|v| { let (l, ang) = mesh_tol(&v.body.shape); v.body.shape.mesh(l * 0.5, ang * 0.6) }).collect::<Result<_, _>>()?;
     let heat = a["heat"] == true;
+    let job = crate::jobs::start(doc, if heat { "heat" } else if a["modes"].is_null() || a["modes"] == false { "strength" } else { "vibration" });
     if heat {
-        return run_heat(snap, doc, top, a, &parts, &mats, meshes, q);
+        return run_heat(snap, doc, top, a, &parts, &mats, meshes, q, &job);
     }
     let mut holds = vec![];
     for s in a["supports"].as_array().into_iter().flatten() {
@@ -209,9 +210,9 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     }
     // vibration takes a solve per vector and round: a coarser grid by default
     let q = if modes > 0 && a["quality"].is_null() { 2500 } else { q };
-    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q, modes, heat: false };
+    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q, modes, heat: false, watch: job.0.watch.clone() };
     let t = std::time::Instant::now();
-    let r = fem::solve(&p)?;
+    let r = fem::solve(&p).map_err(stopped)?;
     let ms = t.elapsed().as_millis();
     if modes > 0 {
         let hz: Vec<f64> = r.modes.iter().map(|m| r1(m.0)).collect();
@@ -267,7 +268,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
 /// Steady heat: faces kept at a temperature, faces in air, heat flowing in. The colours run from the coolest to the
 /// hottest point.
 #[allow(clippy::too_many_arguments)]
-fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &[Material], meshes: Vec<Arc<tenon_kernel::Mesh>>, q: usize) -> R<(Value, Arc<Shown>)> {
+fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &[Material], meshes: Vec<Arc<tenon_kernel::Mesh>>, q: usize, job: &crate::jobs::Running) -> R<(Value, Arc<Shown>)> {
     let mut holds = vec![];
     let mut names = vec![];
     for s in a["supports"].as_array().into_iter().flatten() {
@@ -294,9 +295,9 @@ fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &
         let w = l.get("watts").or(l.get("heat")).filter(|v| !v.is_null()).ok_or("in a heat study a load is heat flowing in: {faces, watts}")?;
         pushes.push((faces_of(snap, top, parts, l)?, Push::Heat(snap.scope.num(w)?)));
     }
-    let p = fem::Problem { parts: meshes.into_iter().zip(parts).zip(mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity: DVec3::ZERO, cells: q, modes: 0, heat: true };
+    let p = fem::Problem { parts: meshes.into_iter().zip(parts).zip(mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity: DVec3::ZERO, cells: q, modes: 0, heat: true, watch: job.0.watch.clone() };
     let t = std::time::Instant::now();
-    let r = fem::solve(&p)?;
+    let r = fem::solve(&p).map_err(stopped)?;
     let ms = t.elapsed().as_millis();
     let mut f = r.field;
     let pt = |i: usize| glam::Vec3::from_array(f.pos[i]).as_dvec3();
@@ -321,6 +322,10 @@ fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &
     let shown = Arc::new(Shown { field: f, max_s: (th - tl).max(1e-9), max_u: 0.0, strength: 0.0, time: crate::doc::now_ms(), modes: vec![] });
     LAST.lock().get_or_insert_default().insert(doc.to_string(), shown.clone());
     Ok((o, shown))
+}
+
+fn stopped(e: String) -> String {
+    if e == "stopped" { "the analysis was stopped".into() } else { e }
 }
 
 fn p3(p: DVec3) -> String {

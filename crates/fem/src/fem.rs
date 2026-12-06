@@ -63,6 +63,15 @@ pub struct Problem {
     pub modes: usize,
     /// steady heat flow instead of strength: the field holds temperatures, holds are temperatures and air, pushes are heat
     pub heat: bool,
+    pub watch: Arc<Watch>,
+}
+
+/// Lets others see how far a solve has come and stop it.
+#[derive(Default, Debug)]
+pub struct Watch {
+    pub stop: std::sync::atomic::AtomicBool,
+    /// rounds of the solver so far
+    pub rounds: std::sync::atomic::AtomicUsize,
 }
 
 /// Surface with results in every point, for pictures and for finding the worst place.
@@ -786,7 +795,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
         vec![]
     };
     let sys = System { cells, full, colours, n: dof };
-    let (u, rounds, eig) = cg(&sys, &lat, nn, |solve| {
+    let (u, rounds, eig) = cg(&sys, &lat, nn, &p.watch, |solve| {
         if p.modes == 0 {
             let (u, r) = solve(&rhs)?;
             return Ok((u, r, vec![]));
@@ -994,7 +1003,7 @@ fn mises(s: &[f64; 6]) -> f64 {
 /// through the whole part at once; the rest is smoothed node by node.
 /// The preparation is done once; `run` may then solve for as many right sides as it needs.
 #[allow(clippy::type_complexity)]
-fn cg<T>(a: &System, lat: &[[usize; 3]], nn: [usize; 3], run: impl FnOnce(&dyn Fn(&[f64]) -> R<(Vec<f64>, usize)>) -> R<T>) -> R<T> {
+fn cg<T>(a: &System, lat: &[[usize; 3]], nn: [usize; 3], watch: &Watch, run: impl FnOnce(&dyn Fn(&[f64]) -> R<(Vec<f64>, usize)>) -> R<T>) -> R<T> {
     use faer::sparse::{SparseColMat, Triplet};
     // corners of cells are the unknowns of the coarse problem
     let mut coarse = vec![u32::MAX; lat.len()];
@@ -1180,6 +1189,10 @@ fn cg<T>(a: &System, lat: &[[usize; 3]], nn: [usize; 3], run: impl FnOnce(&dyn F
     let first = rz.abs().max(1e-300);
     let mut ad = vec![0.0; n];
     for it in 1..=4000 {
+        if watch.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        watch.rounds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         a.apply(&d, &mut ad);
         let al = rz / dot(&d, &ad);
         if !al.is_finite() {
@@ -1353,7 +1366,7 @@ mod tests {
     fn problem(s: &Shape, cells: usize, hold: impl Fn(DVec3, DVec3) -> bool, push: impl Fn(DVec3, DVec3) -> bool, p: Push) -> Problem {
         let t = s.topo();
         let f = |g: &dyn Fn(DVec3, DVec3) -> bool| -> Faces { t.faces.iter().enumerate().filter(|(_, f)| f.kind == "plane" && g(f.center, f.normal)).map(|(i, _)| (0, i as u32)).collect() };
-        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells, modes: 0, heat: false }
+        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells, modes: 0, heat: false, watch: Default::default() }
     }
     fn near(a: f64, b: f64, tol: f64, what: &str) {
         println!("{what}: {a:.5} expected {b:.5}, {:+.2}%", (a / b - 1.0) * 100.0);
