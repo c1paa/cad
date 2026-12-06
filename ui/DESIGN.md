@@ -7,7 +7,7 @@
 - [IBM Carbon: icon guidelines](https://www.carbondesignsystem.com/building-blocks/foundations/icons/guidelines): size consistently by placement. Tenon uses a 24-unit drawing grid and a 25 px ribbon size, with quieter 14–20 px supporting controls.
 - [W3C/WAI: icon contrast](https://www.w3.org/WAI/WCAG21/Techniques/general/G207): test essential icon strokes against their backgrounds at 3:1 or better. Meaning must survive without hue.
 
-[Autodesk Hole reference and artwork](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/images/icon/sld/hole.png): the image uses a cutaway, not merely a generic block plus a tiny mark. Tenon uses its own rounded cavity, open profile and strong rim, without tracing the Autodesk asset.
+[Autodesk Hole reference and artwork](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/images/icon/sld/hole.png): the image uses a cutaway, not merely a generic block plus a tiny mark. Tenon uses an orthographic cutaway with a single open cavity and a separated down arrow, without tracing the Autodesk asset. The top plane and ellipse were removed after they read as intersecting outlines at 25 px.
 
 ## Decisions for Tenon
 
@@ -20,3 +20,7 @@ Use quiet graphite and warm paper for the interface, teal for selection and new 
 ## Verification
 
 Run the workspace interaction and icon tests against a local server with disposable data. Inspect the complete icon set in grayscale as well as light and dark screenshots. Check all workspaces, compact Sketch, Russian localization and the two icon sizes used in the tree and ribbon. Automated geometry/contrast checks do not replace a recognition test with new CAD users.
+
+## Second visual pass
+
+Review the ribbons as they actually render in the app, at normal scale and in grayscale. Where the illustration competes with the action, separate the cue from the material: the Hole arrow travels in open space, Extrude has a vertical arrow above the part, and Section hatching stays on its cut side. Shell has a broad square cavity with no down arrow. Flat Pattern, Motion, and Surface Trim/Extend get distinctive silhouettes rather than added detail. In narrow windows, present horizontal tool scroll controls only when the ribbon is actually clipped; keep Finish Sketch pinned. The Hole panel calls out the actual click target without changing drilling behavior or scope.

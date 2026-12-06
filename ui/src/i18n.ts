@@ -4,6 +4,13 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Motion Clip": "Ролик движения", "Run an assembly motion study.": "Проверьте движение сборки.",
+  "Turn a saved motion study into an animation.": "Создайте анимацию из сохранённого расчёта движения.",
+
+  "Browse more tools": "Другие инструменты", "Scroll tools left": "Прокрутить инструменты влево", "Scroll tools right": "Прокрутить инструменты вправо",
+  "Click a flat face where you want the center of the hole.": "Щёлкните по плоской грани там, где нужен центр отверстия.",
+  "Click again on the same face to add another hole.": "Щёлкните ещё раз по той же грани, чтобы добавить отверстие.",
+
   "Draw a 2D profile on a plane or flat face.": "Нарисуйте профиль на плоскости или плоской грани.",
   "Give a profile depth in a straight line.": "Выдавите профиль по прямой.",
   "Spin a profile around an axis.": "Поверните профиль вокруг оси.",

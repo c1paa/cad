@@ -61,6 +61,15 @@ try {
   await shot(page, "02-model");
   console.log("ok   Real geometry, model tree and timeline");
 
+  await page.locator('.tb[data-id="hole"]').click();
+  await page.getByText("Click a flat face where you want the center of the hole.").waitFor();
+  const viewport = await page.locator(".view").boundingBox();
+  await page.mouse.click(viewport.x + viewport.width * .5, viewport.y + viewport.height * .44);
+  await page.getByText("Click again on the same face to add another hole.").waitFor();
+  await page.locator(".pane.dlg .foot").getByRole("button", { name: "OK", exact: true }).click();
+  await page.waitForFunction(() => window.__tenon.S.doc.value.components.root.features.some(f => f.type === "hole"));
+  console.log("ok   Hole guidance follows the actual face click and the operation commits");
+
   await page.getByRole("tab", { name: "Simulation", exact: true }).click();
   await page.locator('.tb[data-id="motion"]').getByText("Motion Study", { exact: true }).waitFor();
   await page.locator('.tb[data-id="study"]').getByText("Strength", { exact: true }).waitFor();
@@ -72,13 +81,19 @@ try {
   const finish = page.getByRole("button", { name: "Finish Sketch", exact: true });
   await finish.waitFor();
   await within(finish, page);
+  const forward = page.getByRole("button", { name: "Scroll tools right", exact: true });
+  const back = page.getByRole("button", { name: "Scroll tools left", exact: true });
+  await forward.click();
+  await page.waitForFunction(() => document.getElementById("ribbon-tools").scrollLeft > 50);
+  await back.click();
+  await page.waitForFunction(() => document.getElementById("ribbon-tools").scrollLeft <= 2);
   await page.locator(".ribbon .grps").evaluate(e => e.scrollLeft = e.scrollWidth);
   await within(finish, page);
   await page.locator(".ribbon .grps").evaluate(e => e.scrollLeft = 0);
   await shot(page, "04-sketch");
   await finish.click();
   await finish.waitFor({ state: "hidden" });
-  console.log("ok   Labeled Simulation tools and pinned Finish Sketch at 850 px");
+  console.log("ok   Labeled Simulation, keyboard-accessible scrolling and pinned Finish Sketch at 850 px");
 
   const dark = await browser.newPage({ viewport: { width: 1000, height: 720 }, locale: "ru-RU", colorScheme: "dark" });
   dark.on("pageerror", e => errors.push(e.message));

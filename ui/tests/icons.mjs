@@ -75,6 +75,12 @@ try {
       const icons = check(await glyphs(page.locator(".ribbon .tb svg")), name);
       if (name === "Solid") {
         await page.locator('.tb[data-id="hole"]').getAttribute("title").then(title => assert.match(title, /diameter and depth/));
+        const gap = await page.locator('.tb[data-id="hole"] svg').evaluate(svg => {
+          const [body, arrow] = svg.querySelectorAll("path[stroke]");
+          const points = path => Array.from({length: 240}, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 239));
+          return Math.min(...points(body).map(a => Math.min(...points(arrow).map(b => Math.hypot(a.x - b.x, a.y - b.y)))));
+        });
+        assert.ok(gap > 1.9, "The Hole direction arrow and material outline must not touch");
         const ids = ["hole", "shell", "fillet", "chamfer", "extrude", "revolve", "loft", "sweep"];
         const signs = ids.map(id => icons.find(icon => icon.id === id)?.outline);
         assert.ok(signs.every(Boolean) && new Set(signs).size === ids.length, "Common tools must differ without color");
@@ -86,6 +92,9 @@ try {
           await page.locator(".ribbon").screenshot({path: join(shots, scheme + "-icons-grayscale.png")});
           await page.evaluate(() => { [...document.querySelectorAll("style")].find(x => x.textContent.includes(".ribbon { filter: grayscale(1); }"))?.remove(); });
         }
+      }
+      if (name === "Inspect") {
+        assert.notEqual(icons.find(i => i.id === "check")?.outline, icons.find(i => i.id === "requirements")?.outline);
       }
       if (shots && name === "Simulation") await page.locator(".ribbon").screenshot({path: join(shots, scheme + "-simulation.png")});
       const caps = page.locator(".ribbon button.cap");
