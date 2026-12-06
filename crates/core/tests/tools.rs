@@ -1271,3 +1271,28 @@ fn surfaces_are_offset_and_their_joins_graded() {
     assert!(q["counts"]["G0"].as_u64().unwrap() >= 9, "{q}");
     near(&q["edges"][0]["radius_min"], 4.0);
 }
+
+#[test]
+fn drawings_carry_tolerances_datums_and_a_detail() {
+    let a = A::new("drawgdt");
+    a.ok("doc_new", json!({"name": "Plate"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [80, 50, 10]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[20, 15], [-20, 15]], "d": 6}}));
+    let r = a.ok("drawing", json!({
+        "dim_tol": 0.1, "hole_fit": "H7", "roughness": 3.2,
+        "datums": [{"label": "A", "face": format!("{id}.bottom")}],
+        "gdt": [{"symbol": "flatness", "value": 0.05, "face": format!("{id}.top")}, {"symbol": "parallelism", "value": 0.02, "datum": "A", "face": format!("{id}.top")}],
+        "detail": {"at": [40, 25, 10], "radius": 6, "scale": 2}
+    }));
+    let svg = r["svg"].as_str().unwrap();
+    for t in ["80 \u{b1}0.1", "H7", "Ra 3.2", ">A<", ">0.05<", ">0.02<", "B (", ">B<"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+    if let Ok(p) = std::env::var("TENON_DRAWING_OUT") {
+        std::fs::write(p, svg).unwrap();
+    }
+    assert!(a.err("drawing", json!({"gdt": [{"symbol": "wobble", "value": 1, "at": [0, 0, 0]}]})).contains("unknown tolerance symbol"));
+    assert!(a.err("drawing", json!({"gdt": [{"symbol": "position", "value": 0.1, "at": [0, 0, 0]}]})).contains("datum"));
+    assert!(a.err("drawing", json!({"detail": {"at": [500, 500, 500], "radius": 2}})).contains("catches nothing"));
+    assert!(a.err("drawing", json!({"section": "XZ", "detail": {"at": [0, 0, 0]}})).contains("two drawings"));
+}

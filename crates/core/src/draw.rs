@@ -129,8 +129,17 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     // in the free corner an isometric view, or the section when one is asked for
     let (rx, ry) = (w - m - 8.0 - x1.max(x0 + fw * scale + gap), if first_angle { h - m - 42.0 - yt } else { yf - m - 10.0 });
     let sec = section_view(&shapes, opts, (lo + hi) / 2.0, tol)?;
-    let (cw, ch) = match &sec { Some((v, ..)) => sz(v), None => (iw, ih) };
-    let mut s_iso = (rx / cw).min((ry - if sec.is_some() { 8.0 } else { 0.0 }) / ch).min(scale) * 0.92;
+    let det = detail_view(&views, opts, first_angle)?;
+    if sec.is_some() && det.is_some() {
+        return Err("a section and a detail view share the free corner of the sheet: make two drawings".into());
+    }
+    let (cw, ch) = match (&sec, &det) { (Some((v, ..)), _) => sz(v), (_, Some((v, ..))) => sz(v), _ => (iw, ih) };
+    let cap = match &det { Some((.., want)) => want.unwrap_or(scale * 4.0), None => scale };
+    let mut s_iso = (rx / cw).min((ry - if sec.is_some() || det.is_some() { 8.0 } else { 0.0 }) / ch).min(cap) * 0.92;
+    if det.is_some() {
+        s_iso = std_scales.iter().copied().find(|x| *x <= s_iso / 0.92).unwrap_or(s_iso);
+        s_iso = s_iso.max(scale);
+    }
     if sec.is_some() {
         // a section is measured from: it gets a standard scale
         s_iso = std_scales.iter().copied().find(|x| *x <= s_iso).unwrap_or(s_iso);
@@ -139,6 +148,17 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         let ix = w - m - 8.0 - rx / 2.0 - cw * s_iso / 2.0;
         let iy = if first_angle { yt + (ry - ch * s_iso) / 2.0 } else { m + 8.0 + (ry - ch * s_iso) / 2.0 };
         match &sec {
+            None if det.is_some() => {
+                let (v, k, c, r, _) = det.as_ref().unwrap();
+                put(&mut sh, v, ix, iy, s_iso, true);
+                sh.items.push(Item::Circle("dim", [ix + r * s_iso, iy + r * s_iso], r * s_iso));
+                sh.items.push(Item::Text([ix + cw * s_iso / 2.0, iy - 4.0], 4.0, format!("B ({})", scale_text(s_iso)), "middle", 0.0));
+                // the circle on the view it is taken from
+                let (vk, vx, vy) = (&views[*k], place[*k].1, place[*k].2);
+                let q = [vx + (c[0] - vk.lo[0]) * scale, vy + (vk.hi[1] - c[1]) * scale];
+                sh.items.push(Item::Circle("dim", q, r * scale));
+                sh.items.push(Item::Text([q[0] + r * scale + 1.5, q[1] + r * scale * 0.5 + 1.4], 4.0, "B".into(), "start", 0.0));
+            }
             None => put(&mut sh, &views[3], ix, iy, s_iso, false),
             Some((v, hatch, n, d)) => {
                 put(&mut sh, v, ix, iy, s_iso, false);
@@ -171,13 +191,17 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
             }
         }
     }
-    // overall sizes
-    dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &num(fw));
-    dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &num(fh));
-    dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &num(th));
+    // overall sizes, with a tolerance when one is given
+    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", num(n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
+    dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", num(fw)));
+    dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", num(fh)));
+    dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", num(th)));
+    let fit = opts["hole_fit"].as_str().unwrap_or("");
     for (i, x, y) in place {
-        holes(&mut sh, &views[i], x, y, scale);
+        holes(&mut sh, &views[i], x, y, scale, fit);
     }
+    annotate(&mut sh, opts, &views, &place, scale, first_angle)?;
+    roughness(&mut sh, opts);
     title(&mut sh, snap, top, opts, l.len());
     Ok(sh)
 }
@@ -285,7 +309,7 @@ fn dim_v(sh: &mut Sheet, x: f64, a: f64, b: f64, off: f64, t: &str) {
 }
 
 /// Notes such as "4x ⌀5.5" for groups of equal visible circles, with centre marks.
-fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
+fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str) {
     let mut g: std::collections::BTreeMap<i64, Vec<[f64; 2]>> = Default::default();
     for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
         let c = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s];
@@ -305,7 +329,10 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
         }
         c.sort_by(|a, b| (b[0] - b[1]).total_cmp(&(a[0] - a[1])));
         let q = c[0];
-        let t = if c.len() > 1 { format!("{}x \u{2300}{}", c.len(), num(d)) } else { format!("\u{2300}{}", num(d)) };
+        let mut t = if c.len() > 1 { format!("{}x \u{2300}{}", c.len(), num(d)) } else { format!("\u{2300}{}", num(d)) };
+        if !fit.is_empty() {
+            t = format!("{t} {fit}");
+        }
         let ey = y - 3.0 - 4.6 * i as f64;
         let ex = (q[0] + 6.0).max(right - 14.0);
         let (dx, dy) = (ex - q[0], ey - q[1]);
@@ -315,6 +342,242 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
         sh.items.push(Item::Arrow(tip, [-dx / n, -dy / n]));
         sh.items.push(Item::Text([ex + 1.0, ey - 0.9], 3.0, t, "start", 0.0));
     }
+}
+
+/// Which of the three placed views an annotation goes on: 0 front, 1 top, 2 the side view.
+fn view_index(v: &Value, first_angle: bool) -> R<usize> {
+    let side = if first_angle { "left" } else { "right" };
+    match v["view"].as_str().unwrap_or("front") {
+        "front" => Ok(0),
+        "top" => Ok(1),
+        "side" => Ok(2),
+        x if x == side => Ok(2),
+        x => Err(format!("there is no '{x}' view on the sheet: front, top or {side}")),
+    }
+}
+
+fn at_of(v: &Value, what: &str) -> R<DVec3> {
+    crate::geo::vec3(&v["at"]).ok_or_else(|| format!("{what} needs 'face' (a reference) or 'at' [x,y,z]"))
+}
+
+fn to2(f: &Frame, p: DVec3) -> [f64; 2] {
+    [(p - f.o).dot(f.x), (p - f.o).dot(f.y)]
+}
+
+/// The lines of one view inside a circle, for a detail view: (view, which view, centre, radius, wanted scale).
+#[allow(clippy::type_complexity)]
+fn detail_view(views: &[View], opts: &Value, first_angle: bool) -> R<Option<(View, usize, [f64; 2], f64, Option<f64>)>> {
+    let dv = &opts["detail"];
+    if dv.is_null() {
+        return Ok(None);
+    }
+    let k = view_index(dv, first_angle)?;
+    let v = &views[k];
+    let c = to2(&view_frame(v.name), at_of(dv, "a detail view")?);
+    let r = dv["radius"].as_f64().unwrap_or(0.12 * (v.hi[0] - v.lo[0]).max(v.hi[1] - v.lo[1]));
+    if r <= 0.0 {
+        return Err("the detail radius must be more than 0".into());
+    }
+    let prims = clip(&v.prims, c, r);
+    if prims.is_empty() {
+        return Err(format!("the detail circle catches nothing of the {} view: move it onto the part", v.name));
+    }
+    let want = dv["scale"].as_f64().filter(|s| *s > 0.0);
+    Ok(Some((View { prims, lo: [c[0] - r, c[1] - r], hi: [c[0] + r, c[1] + r], name: v.name }, k, c, r, want)))
+}
+
+/// Polylines cut to the inside of a circle.
+fn clip(prims: &[Draw2], c: [f64; 2], r: f64) -> Vec<Draw2> {
+    fn flush(cur: &mut Vec<f64>, out: &mut Vec<Draw2>, k: &str) {
+        if cur.len() >= 4 {
+            out.push(Draw2 { k: k.into(), t: "poly".into(), p: std::mem::take(cur) });
+        }
+        cur.clear();
+    }
+    let mut out = vec![];
+    for d in prims {
+        let mut cur: Vec<f64> = vec![];
+        for w in poly(d).windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (dx, dy, fx, fy) = (b[0] - a[0], b[1] - a[1], a[0] - c[0], a[1] - c[1]);
+            let (qa, qb, qc) = (dx * dx + dy * dy, 2.0 * (fx * dx + fy * dy), fx * fx + fy * fy - r * r);
+            let disc = qb * qb - 4.0 * qa * qc;
+            if qa < 1e-18 || disc <= 0.0 {
+                flush(&mut cur, &mut out, &d.k);
+                continue;
+            }
+            let sq = disc.sqrt();
+            let (t0, t1) = (((-qb - sq) / (2.0 * qa)).max(0.0), ((-qb + sq) / (2.0 * qa)).min(1.0));
+            if t0 >= t1 {
+                flush(&mut cur, &mut out, &d.k);
+                continue;
+            }
+            if cur.is_empty() || t0 > 1e-9 {
+                flush(&mut cur, &mut out, &d.k);
+                cur.extend([a[0] + dx * t0, a[1] + dy * t0]);
+            }
+            cur.extend([a[0] + dx * t1, a[1] + dy * t1]);
+            if t1 < 1.0 - 1e-9 {
+                flush(&mut cur, &mut out, &d.k);
+            }
+        }
+        flush(&mut cur, &mut out, &d.k);
+    }
+    out
+}
+
+pub const GDT: [&str; 14] = ["straightness", "flatness", "circularity", "cylindricity", "profile_line", "profile_surface", "parallelism", "perpendicularity", "angularity", "position", "concentricity", "symmetry", "runout", "total_runout"];
+
+/// Datum flags and feature control frames, with leaders to the faces they are about.
+fn annotate(sh: &mut Sheet, opts: &Value, views: &[View], place: &[(usize, f64, f64); 3], s: f64, first_angle: bool) -> R<()> {
+    let tk = |k: usize, p: [f64; 2]| {
+        let (v, x, y) = (&views[k], place[k].1, place[k].2);
+        [x + (p[0] - v.lo[0]) * s, y + (v.hi[1] - p[1]) * s]
+    };
+    for d in opts["datums"].as_array().into_iter().flatten() {
+        let k = view_index(d, first_angle)?;
+        let label = d["label"].as_str().filter(|l| !l.is_empty()).ok_or("a datum needs a 'label' such as A")?;
+        let q = tk(k, to2(&view_frame(views[k].name), at_of(d, "a datum")?));
+        // the flag stands off the outline, away from the middle of the view
+        let v = &views[k];
+        let m = tk(k, [(v.lo[0] + v.hi[0]) / 2.0, (v.lo[1] + v.hi[1]) / 2.0]);
+        let (ex, ey) = (q[0] - m[0], q[1] - m[1]);
+        let u = if ex.abs() > ey.abs() { [ex.signum(), 0.0] } else if ey.abs() > 1e-9 { [0.0, ey.signum()] } else { [0.0, 1.0] };
+        let n = [-u[1], u[0]];
+        // off the middle of the edge, where the overall size is written, and past the dimension line
+        let half = if u[0] == 0.0 { (v.hi[0] - v.lo[0]) * s / 2.0 } else { (v.hi[1] - v.lo[1]) * s / 2.0 };
+        let q = [q[0] + n[0] * half * 0.4, q[1] + n[1] * half * 0.4];
+        let at = |a: f64, b: f64| [q[0] + u[0] * a + n[0] * b, q[1] + u[1] * a + n[1] * b];
+        sh.items.push(Item::Path("visible", vec![at(0.0, -1.6), at(0.0, 1.6), at(2.6, 0.0)], true));
+        sh.items.push(Item::Path("dim", vec![at(2.6, 0.0), at(13.0, 0.0)], false));
+        let c = at(16.0, 0.0);
+        sh.items.push(Item::Path("visible", vec![[c[0] - 3.0, c[1] - 3.0], [c[0] + 3.0, c[1] - 3.0], [c[0] + 3.0, c[1] + 3.0], [c[0] - 3.0, c[1] + 3.0]], true));
+        sh.items.push(Item::Text([c[0], c[1] + 1.2], 3.5, label.into(), "middle", 0.0));
+    }
+    // frames stand in a row above their view, each with a leader down to its face
+    let mut next = [f64::NEG_INFINITY; 3];
+    for g in opts["gdt"].as_array().into_iter().flatten() {
+        let k = view_index(g, first_angle)?;
+        let sym = g["symbol"].as_str().unwrap_or("");
+        if !GDT.contains(&sym) {
+            return Err(format!("unknown tolerance symbol '{sym}': {}", GDT.join(", ")));
+        }
+        let val = g["value"].as_f64().filter(|v| *v > 0.0).ok_or("a tolerance frame needs 'value' in mm")?;
+        let dia = g["diameter"].as_bool().unwrap_or(matches!(sym, "position" | "concentricity"));
+        let datums: Vec<String> = match &g["datum"] {
+            Value::String(d) => d.split(['|', ',']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            _ => vec![],
+        };
+        if datums.is_empty() && matches!(sym, "parallelism" | "perpendicularity" | "angularity" | "position" | "concentricity" | "symmetry" | "runout" | "total_runout") {
+            return Err(format!("{sym} is measured from a datum: give 'datum', such as \"A\""));
+        }
+        let q = tk(k, to2(&view_frame(views[k].name), at_of(g, "a tolerance frame")?));
+        let text = format!("{}{}", if dia { "\u{2300}" } else { "" }, num(val));
+        let tw = text.chars().count() as f64 * 1.9 + 3.0;
+        let (h, cw) = (6.0, 7.0);
+        let fw = cw + tw + 6.0 * datums.len() as f64;
+        let top = (place[k].2 - 7.0 - h).max(9.0);
+        let fx = (q[0] + 4.0).max(next[k]);
+        next[k] = fx + fw + 4.0;
+        sh.items.push(Item::Path("visible", vec![[fx, top], [fx + fw, top], [fx + fw, top + h], [fx, top + h]], true));
+        let mut x = fx + cw;
+        sh.items.push(Item::Path("visible", vec![[x, top], [x, top + h]], false));
+        symbol(sh, sym, [fx + cw / 2.0, top + h / 2.0]);
+        sh.items.push(Item::Text([x + 1.5, top + h / 2.0 + 1.2], 3.2, text, "start", 0.0));
+        x += tw;
+        for d in &datums {
+            sh.items.push(Item::Path("visible", vec![[x, top], [x, top + h]], false));
+            sh.items.push(Item::Text([x + 3.0, top + h / 2.0 + 1.2], 3.2, d.clone(), "middle", 0.0));
+            x += 6.0;
+        }
+        // leader from under the frame to the face
+        let b = [fx + 3.5, top + h];
+        let (dx, dy) = (q[0] - b[0], q[1] - b[1]);
+        let l = dx.hypot(dy).max(1e-9);
+        sh.items.push(Item::Path("dim", vec![b, q], false));
+        sh.items.push(Item::Arrow(q, [dx / l, dy / l]));
+    }
+    Ok(())
+}
+
+/// A tolerance symbol drawn with lines, so that it looks the same in svg, pdf and dxf; c is the middle of its cell.
+fn symbol(sh: &mut Sheet, sym: &str, c: [f64; 2]) {
+    let p = |l: &[(f64, f64)]| l.iter().map(|(x, y)| [c[0] + x, c[1] - y]).collect::<Vec<_>>();
+    let arc = |r: f64, a0: f64, a1: f64, dy: f64| (0..=16).map(|i| { let t = a0 + (a1 - a0) * i as f64 / 16.0; [c[0] + r * t.cos(), c[1] - dy - r * t.sin()] }).collect::<Vec<_>>();
+    let pi = std::f64::consts::PI;
+    let mut l: Vec<(Vec<[f64; 2]>, bool)> = vec![];
+    match sym {
+        "straightness" => l.push((p(&[(-2.2, 0.0), (2.2, 0.0)]), false)),
+        "flatness" => l.push((p(&[(-2.4, -1.2), (1.0, -1.2), (2.4, 1.2), (-1.0, 1.2)]), true)),
+        "circularity" => sh.items.push(Item::Circle("visible", c, 1.8)),
+        "cylindricity" => {
+            sh.items.push(Item::Circle("visible", c, 1.3));
+            l.push((p(&[(-2.4, -2.0), (-0.2, 2.0)]), false));
+            l.push((p(&[(0.2, -2.0), (2.4, 2.0)]), false));
+        }
+        "profile_line" => l.push((arc(2.0, 0.0, pi, 1.0), false)),
+        "profile_surface" => {
+            let mut a = arc(2.0, 0.0, pi, 1.0);
+            a.push(a[0]);
+            l.push((a, false));
+        }
+        "parallelism" => {
+            l.push((p(&[(-2.0, -2.0), (-0.4, 2.0)]), false));
+            l.push((p(&[(0.4, -2.0), (2.0, 2.0)]), false));
+        }
+        "perpendicularity" => {
+            l.push((p(&[(-2.2, -1.8), (2.2, -1.8)]), false));
+            l.push((p(&[(0.0, -1.8), (0.0, 2.2)]), false));
+        }
+        "angularity" => l.push((p(&[(2.2, 1.6), (-2.2, -1.8), (2.2, -1.8)]), false)),
+        "position" => {
+            sh.items.push(Item::Circle("visible", c, 1.3));
+            l.push((p(&[(-2.4, 0.0), (2.4, 0.0)]), false));
+            l.push((p(&[(0.0, -2.4), (0.0, 2.4)]), false));
+        }
+        "concentricity" => {
+            sh.items.push(Item::Circle("visible", c, 0.9));
+            sh.items.push(Item::Circle("visible", c, 2.0));
+        }
+        "symmetry" => {
+            l.push((p(&[(-1.3, 1.2), (1.3, 1.2)]), false));
+            l.push((p(&[(-2.4, 0.0), (2.4, 0.0)]), false));
+            l.push((p(&[(-1.3, -1.2), (1.3, -1.2)]), false));
+        }
+        _ => {
+            // runout: an arrow up and to the right, two of them for total runout
+            let n = if sym == "total_runout" { 2 } else { 1 };
+            for i in 0..n {
+                let dx = if n == 2 { -1.0 + 2.0 * i as f64 } else { 0.0 };
+                let (a, b) = ([c[0] - 1.6 + dx, c[1] + 2.0], [c[0] + 1.0 + dx, c[1] - 2.2]);
+                l.push((vec![a, b], false));
+                let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
+                let n = vx.hypot(vy);
+                sh.items.push(Item::Arrow(b, [vx / n, vy / n]));
+            }
+        }
+    }
+    for (pts, closed) in l {
+        sh.items.push(Item::Path("visible", pts, closed));
+    }
+}
+
+/// The general surface finish, as the check mark with Ra above the title block.
+fn roughness(sh: &mut Sheet, opts: &Value) {
+    let t = match &opts["roughness"] {
+        Value::Number(n) => format!("Ra {}", num(n.as_f64().unwrap_or(0.0))),
+        Value::String(t) if !t.is_empty() => t.clone(),
+        _ => return,
+    };
+    let (x, y) = (sh.w - 7.2 - 118.0, sh.h - 7.2 - 36.0 - 3.0);
+    sh.items.push(Item::Path("visible", vec![[x, y - 4.0], [x + 2.2, y], [x + 7.0, y - 9.5], [x + 22.0, y - 9.5]], false));
+    sh.items.push(Item::Text([x + 8.0, y - 10.6], 3.2, t, "start", 0.0));
+    // (✓): every other surface the same
+    let (bx, by) = (x + 26.0, y - 2.0);
+    sh.items.push(Item::Text([bx, by], 4.2, "(".into(), "start", 0.0));
+    sh.items.push(Item::Path("visible", vec![[bx + 1.8, by - 2.4], [bx + 2.6, by - 1.0], [bx + 4.0, by - 4.2]], false));
+    sh.items.push(Item::Text([bx + 4.4, by], 4.2, ")".into(), "start", 0.0));
 }
 
 fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {

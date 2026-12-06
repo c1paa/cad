@@ -71,7 +71,7 @@ function bar(): Record<string, [string, Act[], number][]> {
       ["Cutting", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
     ],
     Drawings: [
-      ["Document", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
+      ["Document", [A("drawing", "Drawing", "drawing", () => (S.dialog.value = { kind: "drawing" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
@@ -958,6 +958,56 @@ function Cam() {
     </>}
   </Win>;
 }
+const GDT = ["flatness", "straightness", "circularity", "cylindricity", "profile_line", "profile_surface", "parallelism", "perpendicularity", "angularity", "position", "concentricity", "symmetry", "runout", "total_runout"];
+/** A drawing sheet with what a workshop needs on it: tolerances, fits, datums, frames, surface finish, a detail. */
+function DrawingDlg() {
+  const o = useSignal<any>({ size: "", projection: "first", section: "", tolerance: "ISO 2768-m", dim_tol: "", hole_fit: "", roughness: "", note: "", author: "" });
+  const datums = useSignal<any[]>([]), gdt = useSignal<any[]>([]), detail = useSignal<any>(null), svg = useSignal(""), sym = useSignal("flatness"), val = useSignal(0.05), dat = useSignal("A");
+  const face = () => { const f = S.sel.value.find(s => s.kind === "face"); if (!f) S.toast(t("Select a face first")); return f && S.asRef(f); };
+  const args = () => {
+    const v = o.value, a: any = { component: S.active.value.comp, projection: v.projection, tolerance: v.tolerance || undefined };
+    for (const k of ["size", "hole_fit", "note", "author"]) if (v[k]) a[k] = v[k];
+    if (v.section) a.section = v.section;
+    if (v.dim_tol) a.dim_tol = isNaN(+v.dim_tol) ? v.dim_tol : +v.dim_tol;
+    if (v.roughness) a.roughness = isNaN(+v.roughness) ? v.roughness : +v.roughness;
+    if (datums.value.length) a.datums = datums.value;
+    if (gdt.value.length) a.gdt = gdt.value;
+    if (detail.value && !v.section) a.detail = detail.value;
+    return a;
+  };
+  const show = async () => { const r = await S.run("drawing", args()); if (r) svg.value = r.svg; };
+  useEffect(() => { show(); }, [o.value, datums.value, gdt.value, detail.value]);
+  const save = async (ext: string) => { const c = S.comp.value; const p = await api.pickSave(t("Drawing"), `${c?.id === "root" ? S.doc.value?.name : c?.name}.${ext}`, [ext]); if (p) { const r = await S.run("drawing", { ...args(), path: p }); if (r) S.toast(r.path ?? p); } };
+  const set = (k: string, v: any) => (o.value = { ...o.value, [k]: v });
+  const txt = (k: string, ph = "") => <input value={o.value[k]} placeholder={ph} onChange={e => set(k, e.currentTarget.value)} />;
+  const next = String.fromCharCode(65 + datums.value.length);
+  return <Win title={t("Drawing")} wide foot={<><button onClick={() => save("dxf")}>DXF…</button><button onClick={() => save("svg")}>SVG…</button><span class="sp" /><button class="pri" onClick={() => save("pdf")}>PDF…</button></>}>
+    <div class="drw">
+      <div class="drw-opts">
+        <div class="fld"><label>{t("Sheet")}</label><select value={o.value.size} onChange={e => set("size", e.currentTarget.value)}><option value="">{t("Automatic")}</option>{["A4", "A3", "A2", "A1"].map(x => <option value={x}>{x}</option>)}</select></div>
+        <div class="fld"><label>{t("Projection")}</label><select value={o.value.projection} onChange={e => set("projection", e.currentTarget.value)}><option value="first">{t("First angle")}</option><option value="third">{t("Third angle")}</option></select></div>
+        <div class="fld"><label>{t("Section")}</label><select value={o.value.section} onChange={e => set("section", e.currentTarget.value)}><option value="">—</option>{["XZ", "YZ", "XY"].map(x => <option value={x}>{x}</option>)}</select></div>
+        <div class="fld"><label>{t("General tolerances")}</label>{txt("tolerance")}</div>
+        <div class="fld"><label>{t("Size tolerance")}</label>{txt("dim_tol", "0.1")}</div>
+        <div class="fld"><label>{t("Hole fit")}</label>{txt("hole_fit", "H7")}</div>
+        <div class="fld"><label>{t("Roughness")}, Ra</label>{txt("roughness", "3.2")}</div>
+        <div class="fld"><label>{t("Author")}</label>{txt("author")}</div>
+        <div class="fld"><label>{t("Note")}</label>{txt("note")}</div>
+        <div class="hd">{t("Datums")}</div>
+        {datums.value.map((d, i) => <div class="row"><b>{d.label}</b><span class="grow" /><button class="ib" aria-label={t("Delete")} onClick={() => (datums.value = datums.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
+        <button class="lnk" onClick={() => { const f = face(); if (f) datums.value = [...datums.value, { label: next, face: f }]; }}>+ {t("Datum")} {next} {t("from selection")}</button>
+        <div class="hd">{t("Tolerance frames")}</div>
+        {gdt.value.map((g, i) => <div class="row"><span class="grow">{t("gdt_" + g.symbol)} {g.value}{g.datum ? " | " + g.datum : ""}</span><button class="ib" aria-label={t("Delete")} onClick={() => (gdt.value = gdt.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
+        <div class="row"><select value={sym.value} onChange={e => (sym.value = e.currentTarget.value)}>{GDT.map(k => <option value={k}>{t("gdt_" + k)}</option>)}</select><input type="number" step="any" min="0" value={val.value} onChange={e => (val.value = +e.currentTarget.value)} style={{ width: "60px" }} /><input value={dat.value} onChange={e => (dat.value = e.currentTarget.value)} style={{ width: "36px" }} /></div>
+        <button class="lnk" onClick={() => { const f = face(); if (f) gdt.value = [...gdt.value, { symbol: sym.value, value: val.value, datum: ["flatness", "straightness", "circularity", "cylindricity", "profile_line", "profile_surface"].includes(sym.value) ? undefined : dat.value || undefined, face: f }]; }}>+ {t("Frame on the selected face")}</button>
+        <div class="hd">{t("Detail view")}</div>
+        {detail.value ? <div class="row"><span class="grow">B, R{detail.value.radius ?? "…"}</span><button class="ib" aria-label={t("Delete")} onClick={() => (detail.value = null)}><Icon n="close" size={13} /></button></div>
+          : <button class="lnk" onClick={() => { const f = face(); if (f) detail.value = { face: f }; }}>+ {t("Detail around the selected face")}</button>}
+      </div>
+      <div class="drw-sheet" dangerouslySetInnerHTML={{ __html: svg.value }} />
+    </div>
+  </Win>;
+}
 function Bom() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
@@ -975,7 +1025,7 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.kind) {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
-    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "cam": return <Cam />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "cam": return <Cam />; case "drawing": return <DrawingDlg />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
     case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }

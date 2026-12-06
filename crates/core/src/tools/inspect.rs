@@ -529,6 +529,25 @@ fn drawing(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
     let top = comp_id(&s.view, a)?;
+    // annotations name faces: they go on the sheet at the face's middle
+    let mut a = a.clone();
+    let mut put = |v: &mut Value| -> R<()> {
+        if v["at"].is_null() {
+            let f = v.get("face").cloned().filter(|f| !f.is_null()).ok_or("each datum, tolerance frame and detail needs 'face' (a reference) or 'at' [x,y,z]")?;
+            let st = &s.result(&top)?.state;
+            v["at"] = json!(v3(element(st, &f)?.1));
+        }
+        Ok(())
+    };
+    for k in ["gdt", "datums"] {
+        if let Some(l) = a[k].as_array_mut() {
+            l.iter_mut().try_for_each(&mut put)?;
+        }
+    }
+    if a["detail"].is_object() {
+        put(&mut a["detail"])?;
+    }
+    let a = &a;
     let sh = crate::draw::sheet(&s, &top, a)?;
     let mut o = json!({"sheet": sh.size_name, "scale": sh.scale_text()});
     if let Some(p) = a["path"].as_str() {
@@ -629,6 +648,6 @@ pub static TOOLS: &[Tool] = &[
         props: r#"{"doc":null,"component":null,"views":{"description":"list of iso, iso2, iso3, iso4, below, front, back, left, right, top, bottom, or [x,y,z] towards the viewer; default iso"},"labels":{"type":"string","enum":["none","faces","edges","bodies"],"description":"numbers with a legend"},"highlight":{"description":"references or selectors to paint orange"},"section":{"description":"plane, or {plane, offset, flip}: removes what lies in front of it"},"focus":{"description":"reference or [x,y,z] to zoom in on"},"zoom":{"type":"number","description":"default 1"},"explode":{"type":"number","description":"0.5 to 2 pulls the parts of an assembly apart"},"only":{"type":"array","items":{"type":"string"},"description":"show only these bodies or parts"},"width":{"type":"integer","description":"pixels per view, default 640, with several views 420; a picture costs about width x height / 750 tokens"},"height":{"type":"integer","description":"pixels per view"},"path":{"type":"string","description":"also save the PNG here"}}"#,
         required: &[], read: true, run: render_tool,
     },
-    Tool { name: "drawing", group: "inspect", doc: "Makes a drawing sheet with three views, an isometric view or a hatched section, overall dimensions, hole notes and a title block with material, mass, scale, date and general tolerances; returns SVG text or writes svg, pdf or dxf.", props: r#"{"doc":null,"component":null,"path":{"type":"string","description":"output file .svg, .pdf or .dxf"},"size":{"type":"string","description":"A4..A1, default automatic"},"projection":{"type":"string","enum":["first","third"],"description":"default first"},"note":{"type":"string","description":"text on the sheet"},"section":{"description":"section A-A in place of the isometric view: XZ, YZ or XY through the middle, or {plane, offset}"},"author":{"type":"string","description":"name in the title block"},"tolerance":{"type":"string","description":"general tolerances in the title block, default ISO 2768-m"},"explode":{"type":"string","description":"draw the parts where this kept exploded view leaves them"},"step":{"type":"number","description":"with explode: after how many steps"}}"#, required: &[], read: true, run: drawing },
+    Tool { name: "drawing", group: "inspect", doc: "Makes a drawing sheet with three views, an isometric view, a hatched section or a detail view, overall dimensions with tolerances, hole notes with fits, datums, geometric tolerance frames, surface finish and a title block with material, mass, scale, date and general tolerances; returns SVG text or writes svg, pdf or dxf.", props: r#"{"doc":null,"component":null,"path":{"type":"string","description":"output file .svg, .pdf or .dxf"},"size":{"type":"string","description":"A4..A1, default automatic"},"projection":{"type":"string","enum":["first","third"],"description":"default first"},"note":{"type":"string","description":"text on the sheet"},"section":{"description":"section A-A in place of the isometric view: XZ, YZ or XY through the middle, or {plane, offset}"},"author":{"type":"string","description":"name in the title block"},"tolerance":{"type":"string","description":"general tolerances in the title block, default ISO 2768-m"},"explode":{"type":"string","description":"draw the parts where this kept exploded view leaves them"},"step":{"type":"number","description":"with explode: after how many steps"},"dim_tol":{"description":"tolerance on the overall sizes: 0.1 for ±0.1, or text such as \"+0.2/-0\""},"hole_fit":{"type":"string","description":"fit after hole sizes, e.g. H7"},"roughness":{"description":"general surface finish, Ra in µm (3.2) or text"},"datums":{"type":"array","items":{"type":"object"},"description":"[{label: A, face | at, view: front | top | left/right}]"},"gdt":{"type":"array","items":{"type":"object"},"description":"feature control frames [{symbol, value mm, datum: \"A\" or [A, B], face | at, view, diameter}]; symbols: straightness, flatness, circularity, cylindricity, profile_line, profile_surface, parallelism, perpendicularity, angularity, position, concentricity, symmetry, runout, total_runout"},"detail":{"type":"object","description":"detail view B in place of the isometric view: {face | at, radius mm, scale, view}"}}"#, required: &[], read: true, run: drawing },
     Tool { name: "compare", group: "inspect", doc: "Compares two solids by volume and overlap, for example a rebuilt part with the original STEP file. A side is {component, body, doc} or {file}.", props: r#"{"a":{"type":"object","description":"first side","additionalProperties":true},"b":{"type":"object","description":"second side","additionalProperties":true}}"#, required: &["a", "b"], read: true, run: compare },
 ];
