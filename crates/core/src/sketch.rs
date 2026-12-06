@@ -39,6 +39,9 @@ pub struct SolvedCon {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<Value>,
     pub driven: bool,
+    /// held by the program, not shown (the offsets of a pattern)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -365,6 +368,7 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             problem: problems.get(&i).cloned(),
             at: v.get("at").cloned(),
             driven: v["driven"].as_bool().unwrap_or(false),
+            hidden: v["hidden"].as_bool().unwrap_or(false),
         });
     }
     for (i, p) in &problems {
@@ -1569,28 +1573,42 @@ impl<'a> Maker<'a> {
         self.xy(&v[key], key)
     }
 
-    /// A copy of a line, arc, circle or point with every point moved by `f`. Returns its id and point names.
-    fn copy_with(&mut self, id: &str, f: &dyn Fn([f64; 2]) -> [f64; 2]) -> Result<(String, Vec<&'static str>), String> {
+    /// A copy of a line, arc, circle, point or spline with every point moved by `f`. Returns its id and the
+    /// names and places of the points of the original.
+    fn copy_with(&mut self, id: &str, f: &dyn Fn([f64; 2]) -> [f64; 2]) -> Result<(String, Vec<(String, [f64; 2])>), String> {
         let v = self.ent_of(id)?;
-        let keys: Vec<&'static str> = match v["type"].as_str().unwrap_or("") {
-            "line" => vec!["a", "b"],
-            "circle" => vec!["c"],
-            "arc" => vec!["c", "a", "b"],
-            "point" => vec!["p"],
-            t => return Err(format!("'{id}' is a {t}: patterns take lines, arcs, circles and points")),
-        };
+        let ty = v["type"].as_str().unwrap_or("").to_string();
+        let mut pts: Vec<(String, [f64; 2])> = vec![];
         let mut n = v.clone();
-        for k in &keys {
-            n[*k] = json!(f(self.xy(&v[*k], k)?));
+        match ty.as_str() {
+            "line" | "circle" | "arc" | "point" => {
+                let keys: &[&str] = match ty.as_str() { "line" => &["a", "b"], "circle" => &["c"], "arc" => &["c", "a", "b"], _ => &["p"] };
+                for k in keys {
+                    let p = self.xy(&v[*k], k)?;
+                    pts.push((k.to_string(), p));
+                    n[*k] = json!(f(p));
+                }
+            }
+            "spline" => {
+                let l = v["pts"].as_array().ok_or("a spline needs 'pts'")?.clone();
+                let mut moved = vec![];
+                for (i, q) in l.iter().enumerate() {
+                    let p = self.xy(q, "pts")?;
+                    pts.push((format!("p{i}"), p));
+                    moved.push(json!(f(p)));
+                }
+                n["pts"] = Value::Array(moved);
+            }
+            t => return Err(format!("'{id}' is a {t}: patterns take lines, arcs, circles, points and splines")),
         }
         if let Some(m) = n.as_object_mut() {
             m.remove("fixed");
         }
         let nid = self.ent(n);
-        if v["type"] == "circle" && !v["r"].is_string() {
+        if ty == "circle" && !v["r"].is_string() {
             self.con("equal", &[id, &nid], None);
         }
-        Ok((nid, keys))
+        Ok((nid, pts))
     }
 
     /// `count` instances in a row, `d` apart; the copies follow the originals. Only the first copy shows
@@ -1602,14 +1620,13 @@ impl<'a> Maker<'a> {
         if d[0].hypot(d[1]) < 1e-9 {
             return Err("the pattern spacing must not be 0".into());
         }
-        let ty = |m: &Self, id: &str| m.ent_of(id).map(|v| v["type"].as_str().unwrap_or("").to_string());
         let mut out = vec![];
         for i in 1..count {
             let off = [d[0] * i as f64, d[1] * i as f64];
             for (n, id) in ids.iter().enumerate() {
-                let t = ty(self, id)?;
-                let (nid, keys) = self.copy_with(id, &|p| [p[0] + off[0], p[1] + off[1]])?;
-                for (j, k) in keys.iter().enumerate() {
+                let t = self.ent_of(id)?["type"].as_str().unwrap_or("").to_string();
+                let (nid, pts) = self.copy_with(id, &|p| [p[0] + off[0], p[1] + off[1]])?;
+                for (j, (k, _)) in pts.iter().enumerate() {
                     let (p, q) = if t == "point" { (id.clone(), nid.clone()) } else { (format!("{id}.{k}"), format!("{nid}.{k}")) };
                     let shown = i == 1 && n == 0 && j == 0;
                     for (axis, (dim, same)) in [("distance_x", "vertical"), ("distance_y", "horizontal")].into_iter().enumerate() {
@@ -1640,11 +1657,9 @@ impl<'a> Maker<'a> {
             let (sn, cs) = th.sin_cos();
             for id in ids {
                 let t = self.ent_of(id)?["type"].as_str().unwrap_or("").to_string();
-                let (nid, keys) = self.copy_with(id, &|p| { let (x, y) = (p[0] - c[0], p[1] - c[1]); [c[0] + x * cs - y * sn, c[1] + x * sn + y * cs] })?;
-                let v = self.ent_of(id)?;
-                for k in &keys {
+                let (nid, pts) = self.copy_with(id, &|p| { let (x, y) = (p[0] - c[0], p[1] - c[1]); [c[0] + x * cs - y * sn, c[1] + x * sn + y * cs] })?;
+                for (k, o) in &pts {
                     let (p, q) = if t == "point" { (id.clone(), nid.clone()) } else { (format!("{id}.{k}"), format!("{nid}.{k}")) };
-                    let o = self.xy(&v[*k], k)?;
                     let r = (o[0] - c[0]).hypot(o[1] - c[1]);
                     if r < 1e-9 {
                         self.hidden_con("coincident", &[&q, center], None, true);
@@ -2003,6 +2018,11 @@ mod tests {
         let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
         assert!(r.solved, "{:?}", r.errors);
         assert!(matches!(r.ents[0].curves[0], Curve::Bspline { .. }));
+        // and it can be repeated
+        let made = m.pattern_linear(&["e1".to_string()], 2, [30.0, 0.0]).unwrap();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        assert!((r.ent(&made[0]).unwrap().points["p0"][0] - 30.0).abs() < 1e-6);
     }
 
     #[test]
