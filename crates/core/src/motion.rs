@@ -352,7 +352,12 @@ pub fn kept(snap: &Snap, top: &str) -> Vec<Value> {
         .iter()
         .filter(|m| m["p"]["component"].as_str().unwrap_or(crate::doc::ROOT) == top || (top == crate::doc::ROOT && m["p"]["component"].is_null()))
         .filter_map(|m| {
-            let p = plan(&snap.view, &m["p"]).ok()?;
+            // motions kept before steps were checked play as they always did
+            let mut q = m["p"].clone();
+            if steps_of(&q["steps"]).is_err() {
+                q["steps"] = json!(q["steps"].as_u64().unwrap_or(24).clamp(1, 360));
+            }
+            let p = plan(&snap.view, &q).ok()?;
             let r = run(snap, top, &p, false, 0.0).ok()?;
             Some(json!({"name": m["name"], "seconds": m["p"]["seconds"].as_f64().unwrap_or(4.0), "values": r.values, "frames": frames_json(&r)}))
         })
