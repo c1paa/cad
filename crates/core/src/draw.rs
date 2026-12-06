@@ -71,9 +71,13 @@ pub fn view_frame(name: &str) -> Frame {
 }
 
 pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
-    let l: Vec<_> = visible(snap, top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
+    let mut l: Vec<_> = visible(snap, top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
     if l.is_empty() {
         return Err("there is nothing to draw: the component has no visible solid bodies".into());
+    }
+    if let Some(n) = opts["explode"].as_str() {
+        let e = crate::explode::find(snap, n)?;
+        crate::explode::apply(&mut l, &crate::explode::offsets(&crate::explode::steps(e), opts["step"].as_f64()));
     }
     let shapes = placed_shapes(&l)?;
     let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));

@@ -559,6 +559,72 @@ fn motion(c: &Cx, a: &Value) -> R<Reply> {
     Ok(o.into())
 }
 
+/// Exploded views kept in the document.
+fn explode(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let act = a["action"].as_str().unwrap_or(if a["steps"].is_null() && a["auto"].is_null() { "show" } else { "save" }).to_string();
+    let list = |v: &View| json!({"explodes": v.explodes.iter().map(|e| json!({"name": e["name"], "steps": e["steps"].as_array().map_or(0, |l| l.len())})).collect::<Vec<_>>()});
+    let name = a["name"].as_str();
+    match act.as_str() {
+        "list" => Ok(list(&s.view).into()),
+        "delete" => {
+            let n = name.ok_or("say which view in 'name'")?;
+            let id = crate::explode::find(&s, n)?["id"].as_str().unwrap_or("").to_string();
+            c.e.edit(&d, &format!("delete exploded view {n}"), c.by(), |_, _| Ok((vec![set(&id, "_del", json!(true))], ())))?;
+            Ok(list(&d.snap().view).into())
+        }
+        "show" => {
+            let n = name.ok_or("say which view in 'name'")?;
+            let e = crate::explode::find(&s, n)?;
+            let off = crate::explode::offsets(&crate::explode::steps(e), a["step"].as_f64());
+            let names = |id: &str| s.view.instance(id).map(|i| i.name.clone()).unwrap_or_else(|_| id.to_string());
+            let steps: Vec<Value> = crate::explode::steps(e).iter().map(|st| json!({"parts": st.parts.iter().map(|p| names(p)).collect::<Vec<_>>(), "move": [st.mv.x, st.mv.y, st.mv.z], "note": st.note})).collect();
+            let moved: serde_json::Map<String, Value> = off.iter().map(|(k, v)| (names(k), json!([r4(v.x), r4(v.y), r4(v.z)]))).collect();
+            Ok(json!({"name": n, "component": e["component"], "steps": steps, "moved": moved}).into())
+        }
+        "save" => {
+            let n = name.ok_or("an exploded view needs a 'name'")?.to_string();
+            let top = comp_id(&s.view, a)?;
+            let kids: Vec<_> = s.view.comps[&top].instances.clone();
+            if kids.is_empty() {
+                return Err(format!("'{}' has no parts to take apart", s.view.comps[&top].name));
+            }
+            let raw: Vec<Value> = if let Some(k) = a["auto"].as_f64() {
+                let l: Vec<_> = crate::export::visible(&s, &top).into_iter().filter(|v| !v.hidden).collect();
+                crate::explode::auto(&l, k)
+            } else {
+                a["steps"].as_array().cloned().ok_or("give 'steps' [{parts, move}] or 'auto' with how far, e.g. 1")?
+            };
+            let mut steps = vec![];
+            for (i, st) in raw.iter().enumerate() {
+                let parts = st["parts"].as_array().ok_or_else(|| format!("step {}: 'parts' is a list of instances", i + 1))?;
+                let mut ids = vec![];
+                for p in parts {
+                    let q = p.as_str().ok_or_else(|| format!("step {}: a part is named by its instance", i + 1))?;
+                    let inst = kids.iter().find(|x| x.id == q).or_else(|| kids.iter().find(|x| x.name.eq_ignore_ascii_case(q))).ok_or_else(|| format!("step {}: '{q}' is not a part directly in '{}'. Parts: {}", i + 1, s.view.comps[&top].name, kids.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))?;
+                    ids.push(json!(inst.id));
+                }
+                let mv = st["move"].as_array().filter(|m| m.len() == 3).ok_or_else(|| format!("step {}: 'move' is [x, y, z]", i + 1))?;
+                let mv: Vec<f64> = mv.iter().map(|x| s.scope.num(x)).collect::<R<Vec<_>>>()?;
+                steps.push(json!({"parts": ids, "move": mv, "note": st["note"].as_str().unwrap_or("")}));
+            }
+            if steps.is_empty() {
+                return Err("no step moves anything: the parts all sit in the middle".into());
+            }
+            let n2 = n.clone();
+            c.e.edit(&d, &format!("exploded view {n}"), c.by(), move |st, v| {
+                let id = v.explodes.iter().find(|x| x["name"] == n2.as_str()).and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| st.new_id("ex", &[]));
+                Ok((vec![set(&id, "kind", json!("explode")), set(&id, "name", json!(n2)), set(&id, "component", json!(top)), set(&id, "steps", json!(steps))], ()))
+            })?;
+            let mut o = list(&d.snap().view);
+            o["saved"] = json!(n);
+            Ok(o.into())
+        }
+        x => Err(format!("unknown action '{x}' (save, show, list, delete)")),
+    }
+}
+
 pub fn mass_of(snap: &Snap, comp: &str) -> (f64, Option<f64>) {
     let vol: f64 = snap.results.get(comp).map_or(0.0, |r| r.state.bodies.iter().map(|b| b.shape.props().volume).sum());
     let m = &snap.view.comps[comp].material;
@@ -642,6 +708,12 @@ pub static TOOLS: &[Tool] = &[
         doc: "Motion study: drives a joint (or a parameter) through a range in steps, with couplings and closed loops following, and tells how far each part travels and which parts run into each other, at which values. Nothing in the model changes. 'save' keeps it in the document: the app and the web view can then play it. Run a kept one by 'name'.",
         props: r#"{"doc":null,"component":null,"action":{"type":"string","enum":["run","save","list","delete"],"description":"default run"},"joint":{"type":"string","description":"joint to drive"},"freedom":{"type":"string","description":"rot, x, y or z; default the joint's first"},"param":{"type":"string","description":"drive a parameter instead (joints follow, shapes are not rebuilt)"},"from":{"description":"start value; default the lower limit, or 0 for turns"},"to":{"description":"end value; default the upper limit, or a full turn"},"steps":{"type":"integer","description":"default 24"},"check":{"type":"boolean","description":"look for collisions; default true for run"},"min_volume":{"type":"number","description":"smallest overlap that counts, mm3, default 0.01"},"name":{"type":"string","description":"name to keep it under, or of a kept motion"},"seconds":{"type":"number","description":"playing time, default 4"},"frames":{"type":"boolean","description":"also return the placements per step"}}"#,
         required: &[], read: false, run: motion,
+    },
+    Tool {
+        name: "explode", group: "assembly",
+        doc: "Exploded views kept in the document: steps that each move some parts of an assembly by [x,y,z], one after another, for assembly instructions. 'auto' makes one step per part, pulled away from the middle by that many times its distance. The window plays a kept view step by step; drawing with 'explode' draws the parts where it leaves them. Without steps it shows a kept view: what moves where after 'step' steps.",
+        props: r#"{"doc":null,"component":null,"action":{"type":"string","enum":["save","show","list","delete"],"description":"default save with steps or auto, else show"},"name":{"type":"string","description":"name of the view"},"steps":{"type":"array","items":{"type":"object"},"description":"[{parts: [instance names], move: [x,y,z], note}]"},"auto":{"type":"number","description":"make the steps: how far apart, as times the distance from the middle"},"step":{"type":"number","description":"show: after how many steps; default all"}}"#,
+        required: &[], read: false, run: explode,
     },
     Tool { name: "bom", group: "assembly", doc: "Parts list: quantities, materials, volumes, masses.", props: r#"{"doc":null,"component":null}"#, required: &[], read: true, run: bom },
 ];
