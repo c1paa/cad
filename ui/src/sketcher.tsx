@@ -172,12 +172,13 @@ export function SketchLayer() {
     const l = pts.value[pts.value.length - 1], q = R(p);
     const g = Math.pow(10, Math.floor(Math.log10(w.half / 4))) / 2; // half a grid step
     const round: P = [r3(Math.round(p[0] / g) * g), r3(Math.round(p[1] / g) * g)];
-    if (l && ["line", "spline"].includes(tool)) {
+    if (l && tool === "line") {
       const dx = Math.abs(p[0] - l[0]), dy = Math.abs(p[1] - l[1]);
       if (dy < dx * 0.045 || dy < tol * 0.5) return { p: [round[0], l[1]], snap: { hv: "horizontal" } };
       if (dx < dy * 0.045 || dx < tol * 0.5) return { p: [l[0], round[1]], snap: { hv: "vertical" } };
     }
-    return { p: dist(round, p) < tol * 0.8 ? round : q, snap: null };
+    // a spline follows the pointer smoothly: stepping to a grid would make the whole curve jump
+    return { p: tool !== "spline" && dist(round, p) < tol * 0.8 ? round : q, snap: null };
   };
   const cst = k.construction ? { construction: true } : {};
   const opts = (alt = false) => ({ sides: sidesNow(), count: countNow(tool), ty: nums(), alt, sel: entsOf(skSel.value), ents: v.entities });
