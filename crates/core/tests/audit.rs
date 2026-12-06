@@ -309,3 +309,118 @@ fn extend_surface_on_other_planes_and_whole_outline() {
     assert_eq!((lo.map(|x| x.round()), hi.map(|x| x.round())), ([-3.0, -3.0, 0.0], [43.0, 23.0, 0.0]));
 }
 
+
+/// Two plates 40 x 30 x 10, one on the other, as separate bodies: Bottom from z 0, Top from z 10.
+fn plates(a: &A) {
+    a.ok("doc_new", json!({"name": "Plates"}));
+    for (n, z) in [("Bottom", 0), ("Top", 10)] {
+        a.ok("sketch", json!({"plane": "XY", "offset": z, "name": format!("S{n}"), "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 30}]}));
+        a.ok("feature_add", json!({"type": "extrude", "name": n, "params": {"profile": format!("S{n}"), "distance": 10, "op": "new"}}));
+    }
+}
+fn volumes(a: &A) -> (f64, f64) {
+    let r = a.ok("doc_overview", json!({"component": "root"}));
+    let _ = r;
+    let m = |b: &str| a.ok("measure", json!({"a": b}))["volume"].as_f64().unwrap();
+    (m("Body1"), m("Body2"))
+}
+fn hole(kind: &str) -> Value {
+    match kind {
+        "counterbore" => json!({"on": {"faces": {"max": "Z"}}, "at": [[20, 15]], "d": 6, "kind": "counterbore", "head_d": 11, "head_depth": 3}),
+        "countersink" => json!({"on": {"faces": {"max": "Z"}}, "at": [[20, 15]], "d": 6, "kind": "countersink", "head_d": 12, "head_angle": 90}),
+        _ => json!({"on": {"faces": {"max": "Z"}}, "at": [[20, 15]], "d": 6}),
+    }
+}
+
+#[test]
+fn hole_cuts_the_bodies_it_is_given() {
+    let pi = std::f64::consts::PI;
+    // what one through hole takes from a 10 mm plate, per head shape
+    let taken = |kind: &str| match kind {
+        "counterbore" => pi * (5.5f64.powi(2) * 3.0 + 9.0 * 7.0),
+        "countersink" => pi * 3.0 / 3.0 * (36.0 + 18.0 + 9.0) + pi * 9.0 * 7.0,
+        _ => pi * 9.0 * 10.0,
+    };
+    for kind in ["simple", "counterbore", "countersink"] {
+        // no targets: every body the hole reaches, as before (the default does not change)
+        let a = A::new(&format!("hole-{kind}-all"));
+        plates(&a);
+        let r = a.ok("feature_add", json!({"type": "hole", "params": hole(kind)}));
+        let (b, t) = volumes(&a);
+        close(t, 12000.0 - taken(kind), &format!("{kind} default: top"));
+        close(b, 12000.0 - pi * 9.0 * 10.0, &format!("{kind} default: bottom"));
+        let mut ch: Vec<&str> = r["affected"]["changed"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|x| x.as_str().unwrap()).collect();
+        ch.sort();
+        assert_eq!(ch.len(), 2, "{kind}: the reply names both bodies: {r}");
+
+        // only the top plate
+        let a = A::new(&format!("hole-{kind}-top"));
+        plates(&a);
+        let mut p = hole(kind);
+        p["targets"] = json!(["Body2"]);
+        let r = a.ok("feature_add", json!({"type": "hole", "params": p}));
+        let (b, t) = volumes(&a);
+        close(b, 12000.0, &format!("{kind} top only: bottom"));
+        close(t, 12000.0 - taken(kind), &format!("{kind} top only: top"));
+        assert_eq!(r["affected"]["changed"].as_array().map(|l| l.len()), Some(1), "{kind}: {r}");
+        // the preview computes the same cut as the document
+        let snap = a.e.doc(a.ok("doc_list", json!({}))["open"][0]["doc"].as_str().unwrap()).unwrap().snap();
+        let f = snap.view.feature(r["id"].as_str().unwrap(), None).unwrap().clone();
+        let d = a.e.doc(a.ok("doc_list", json!({}))["open"][0]["doc"].as_str().unwrap()).unwrap();
+        let pr = a.e.preview(&d, &f.comp, (*f).clone(), None).unwrap();
+        let pv: Vec<f64> = pr.state.bodies.iter().map(|b| b.shape.props().volume).collect();
+        let cv: Vec<f64> = snap.results[&f.comp].state.bodies.iter().map(|b| b.shape.props().volume).collect();
+        assert_eq!(pv.len(), cv.len());
+        pv.iter().zip(&cv).for_each(|(x, y)| close(*x, *y, &format!("{kind}: preview = commit")));
+        let st = pr.status.iter().find(|s| s.id == f.id).unwrap();
+        assert_eq!(st.affected.as_ref().map(|x| x.changed.len()), Some(1), "{kind}: preview names the one body");
+        // a change before it and a recompute do not widen the cut to the bottom plate
+        a.ok("feature_edit", json!({"feature": "Top", "params": {"distance": 12}}));
+        let (b, t) = volumes(&a);
+        close(b, 12000.0, &format!("{kind} top only after an edit: bottom"));
+        assert!(t < 14400.0 - 1.0, "{kind}: the taller top plate is still cut: {t}");
+
+        // only the bottom plate: the hole goes through the top one without touching it
+        let a = A::new(&format!("hole-{kind}-bottom"));
+        plates(&a);
+        let mut p = hole(kind);
+        p["targets"] = json!(["Body1"]);
+        a.ok("feature_add", json!({"type": "hole", "params": p}));
+        let (b, t) = volumes(&a);
+        close(t, 12000.0, &format!("{kind} bottom only: top"));
+        // in the bottom plate only the straight part of the hole is left
+        close(b, 12000.0 - pi * 9.0 * 10.0, &format!("{kind} bottom only: bottom"));
+
+        // a body that does not exist: refused, nothing added
+        let a = A::new(&format!("hole-{kind}-bad"));
+        plates(&a);
+        let mut p = hole(kind);
+        p["targets"] = json!(["Nope"]);
+        let e = a.err("feature_add", json!({"type": "hole", "params": p}));
+        assert!(e.contains("Nope"), "{kind}: {e}");
+        let (b, t) = volumes(&a);
+        assert_eq!((b, t), (12000.0, 12000.0), "{kind}: nothing changes after a bad target");
+        assert!(a.ok("doc_overview", json!({})).to_string().matches("\"hole\"").count() == 0, "{kind}: no hole feature is left behind");
+    }
+}
+
+#[test]
+fn hole_targets_survive_saving() {
+    let a = A::new("hole-save");
+    let path = std::env::temp_dir().join(format!("tenon-audit-hole-{}.tenon", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    a.ok("doc_new", json!({"name": "Plates", "path": path}));
+    for (n, z) in [("Bottom", 0), ("Top", 10)] {
+        a.ok("sketch", json!({"plane": "XY", "offset": z, "name": format!("S{n}"), "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 30}]}));
+        a.ok("feature_add", json!({"type": "extrude", "name": n, "params": {"profile": format!("S{n}"), "distance": 10, "op": "new"}}));
+    }
+    let mut p = hole("simple");
+    p["targets"] = json!(["Body2"]);
+    a.ok("feature_add", json!({"type": "hole", "params": p}));
+    a.ok("doc_close", json!({}));
+    a.ok("doc_open", json!({"path": path}));
+    let (b, t) = volumes(&a);
+    close(b, 12000.0, "bottom after reopening");
+    close(t, 12000.0 - std::f64::consts::PI * 90.0, "top after reopening");
+    let _ = std::fs::remove_file(&path);
+}

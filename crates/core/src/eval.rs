@@ -23,6 +23,35 @@ pub struct FeatStatus {
     pub ms: f64,
     #[serde(skip)]
     pub cached: bool,
+    /// bodies this feature changed, made or removed, by id; absent when it touched none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affected: Option<Affected>,
+}
+
+/// What a feature did to the bodies before it.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Affected {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+}
+
+impl Affected {
+    pub fn between(before: &[Body], after: &[Body]) -> Option<Affected> {
+        let mut a = Affected::default();
+        for b in after {
+            match before.iter().find(|x| x.id == b.id) {
+                Some(x) if x.shape.uid() != b.shape.uid() => a.changed.push(b.id.clone()),
+                Some(_) => {}
+                None => a.added.push(b.id.clone()),
+            }
+        }
+        a.removed = before.iter().filter(|x| !after.iter().any(|b| b.id == x.id)).map(|x| x.id.clone()).collect();
+        (!(a.changed.is_empty() && a.added.is_empty() && a.removed.is_empty())).then_some(a)
+    }
 }
 
 #[derive(Clone)]
@@ -36,7 +65,7 @@ pub struct CompResult {
 impl CompResult {
     /// A component that cannot be computed, with the reason.
     pub fn failed(why: &str) -> CompResult {
-        CompResult { state: Default::default(), status: vec![FeatStatus { id: "link".into(), state: "error", messages: vec![why.to_string()], ms: 0.0, cached: false }], key: crate::doc::fnv(why.as_bytes(), 9) }
+        CompResult { state: Default::default(), status: vec![FeatStatus { id: "link".into(), state: "error", messages: vec![why.to_string()], ms: 0.0, cached: false, affected: None }], key: crate::doc::fnv(why.as_bytes(), 9) }
     }
 }
 
@@ -118,7 +147,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
     for f in &comp.features {
         st.names.insert(f.id.clone(), f.name.clone());
         if f.suppressed {
-            status.push(FeatStatus { id: f.id.clone(), state: "suppressed", messages: vec![], ms: 0.0, cached: true });
+            status.push(FeatStatus { id: f.id.clone(), state: "suppressed", messages: vec![], ms: 0.0, cached: true, affected: None });
             if upto == Some(f.id.as_str()) {
                 break;
             }
@@ -191,7 +220,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
                 (e, false)
             }
         };
-        let mut s = FeatStatus { id: f.id.clone(), state: "ok", messages: e.warn.clone(), ms: e.ms, cached };
+        let mut s = FeatStatus { id: f.id.clone(), state: "ok", messages: e.warn.clone(), ms: e.ms, cached, affected: None };
         match &e.out {
             Ok(Delta::Sketch(k)) => {
                 st.sketches.insert(f.id.clone(), k.clone());
@@ -205,6 +234,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
                 ref_keys.push((f.id.clone(), f.name.clone(), key));
             }
             Ok(Delta::Bodies { bodies, tool, made }) => {
+                s.affected = Affected::between(&st.bodies, bodies);
                 st.bodies = bodies.clone();
                 st.made = *made;
                 if let Some(t) = tool {
