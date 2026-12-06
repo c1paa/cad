@@ -424,3 +424,76 @@ fn hole_targets_survive_saving() {
     close(t, 12000.0 - std::f64::consts::PI * 90.0, "top after reopening");
     let _ = std::fs::remove_file(&path);
 }
+
+/// The study of the report: a big gear with an arm that hits a fixed post at 90°, a small gear on a coupling.
+fn study(a: &A) {
+    a.ok("doc_new", json!({"name": "Study"}));
+    let part = |n: &str, feats: Vec<Value>| {
+        a.ok("component_add", json!({"name": n}));
+        for f in feats {
+            a.ok("feature_add", json!({"component": n, "type": f["type"], "params": f["params"]}));
+        }
+    };
+    part("big", vec![json!({"type": "cylinder", "params": {"d": 40, "h": 5}}), json!({"type": "box", "params": {"at": [17.5, 0, 5], "size": [35, 4, 3]}})]);
+    part("small", vec![json!({"type": "cylinder", "params": {"d": 20, "h": 5}})]);
+    part("post", vec![json!({"type": "box", "params": {"at": [0, 28, 0], "size": [6, 6, 10]}})]);
+    part("bar", vec![json!({"type": "box", "params": {"size": [4, 4, 60]}})]);
+    a.ok("instance_edit", json!({"instance": "post", "fixed": true}));
+    let hinge = |n: &str, at: Value| a.ok("joint_add", json!({"type": "revolute", "a": {"ref": at}, "b": {"on": n, "ref": "origin"}, "flip": true, "name": format!("{n} axle")}));
+    hinge("big", json!([0, 0, 0]));
+    hinge("small", json!([31, 0, 0]));
+    a.ok("joint_add", json!({"type": "slider", "a": {"ref": [-60, 0, 0]}, "b": {"on": "bar", "ref": "origin"}, "flip": true, "name": "bar guide"}));
+    a.ok("joint_add", json!({"type": "gear", "a": "big axle", "b": "small axle", "teeth": [20, 10]}));
+}
+
+#[test]
+fn motion_says_what_it_checked() {
+    let a = A::new("motion");
+    study(&a);
+    // 12 intervals: 13 positions, the post is hit at 90°
+    let m = a.ok("motion", json!({"joint": "big axle", "steps": 12, "frames": true}));
+    let c = &m["checked"];
+    assert_eq!((c["steps"].clone(), c["positions"].clone(), c["unit"].clone(), c["from"].clone(), c["to"].clone()), (json!(12), json!(13), json!("deg"), json!(0.0), json!(360.0)), "{m}");
+    assert_eq!(c["every"], json!(30.0));
+    assert_eq!(c["collisions_checked"], true);
+    assert_eq!(c["driven"]["joint"], "big axle");
+    assert_eq!(m["frames"].as_array().unwrap().len(), 13);
+    let hit = &m["collisions"][0];
+    assert_eq!((hit["a"].clone(), hit["b"].clone()), (json!("big"), json!("post")), "{m}");
+    assert!(hit["steps"].as_array().unwrap().iter().any(|k| m["values"][k.as_u64().unwrap() as usize] == 90.0), "{m}");
+    close(hit["volume"].as_f64().unwrap(), 72.0, "overlap at 90°");
+    // one interval: the two ends only, and the reply says so instead of a plain all-clear
+    let m = a.ok("motion", json!({"joint": "big axle", "steps": 1, "frames": true}));
+    assert_eq!((m["checked"]["positions"].clone(), m["checked"]["steps"].clone()), (json!(2), json!(1)), "{m}");
+    assert!(m["collisions"].as_array().unwrap().is_empty());
+    let t = m["text"].as_str().unwrap();
+    assert!(t.contains("2 positions checked") && t.contains("no collisions were looked for") && t.contains("use more steps"), "{t}");
+    assert_eq!(m["checked"]["pairs_watched"], 0);
+    // two intervals: 0, 180 and 360; the arm passes the post between them unseen, which the reply says
+    let m = a.ok("motion", json!({"joint": "big axle", "steps": 2, "frames": true}));
+    assert!(m["collisions"].as_array().unwrap().is_empty());
+    let t = m["text"].as_str().unwrap();
+    assert!(t.contains("no collisions at the 3 positions checked") && t.contains("between those positions it was not checked"), "{t}");
+    // what is not a whole number of intervals from 1 to 360 is refused, not replaced by another study
+    for bad in [json!(-1), json!(0), json!(2.5), json!(999), json!("abc"), json!(true)] {
+        let e = a.err("motion", json!({"joint": "big axle", "steps": bad}));
+        assert!(e.contains("steps"), "{bad}: {e}");
+        let e = a.err("motion", json!({"action": "save", "name": "x", "joint": "big axle", "steps": bad}));
+        assert!(e.contains("steps"), "{bad}: {e}");
+    }
+    assert!(a.ok("motion", json!({"action": "list"}))["motions"].as_array().unwrap().is_empty());
+    assert_eq!(a.ok("motion", json!({"joint": "big axle", "steps": "6"}))["checked"]["positions"], 7);
+    assert_eq!(a.ok("motion", json!({"joint": "big axle", "steps": 360, "check": false}))["checked"]["positions"], 361);
+    assert_eq!(a.ok("motion", json!({"joint": "big axle"}))["checked"]["steps"], 24);
+    // backwards from 90 to 0
+    let m = a.ok("motion", json!({"joint": "big axle", "from": 90, "to": 0, "steps": 3, "frames": true}));
+    assert_eq!(m["values"], json!([90.0, 60.0, 30.0, 0.0]), "{m}");
+    assert_eq!(m["checked"]["every"], json!(-30.0));
+    assert!(m["collisions"][0]["steps"].as_array().unwrap().contains(&json!(0)), "{m}");
+    // a slider is measured in mm
+    let m = a.ok("motion", json!({"joint": "bar guide", "from": 0, "to": 10, "steps": 2}));
+    assert_eq!(m["checked"]["unit"], "mm", "{m}");
+    // the driven gear follows: it cannot be the driver, and the error names who drives it
+    let e = a.err("motion", json!({"joint": "small axle", "steps": 4}));
+    assert!(e.contains("big axle") && e.contains("cannot be driven"), "{e}");
+}
