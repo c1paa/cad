@@ -11,6 +11,8 @@ pub struct Job {
     pub id: u64,
     pub doc: String,
     pub what: String,
+    /// the protocol task it runs for, if any
+    pub task: Option<String>,
     pub started: Instant,
     pub watch: Arc<Watch>,
 }
@@ -27,7 +29,7 @@ impl Drop for Running {
 }
 
 pub fn start(doc: &str, what: &str) -> Running {
-    let j = Arc::new(Job { id: NEXT.fetch_add(1, Ordering::Relaxed), doc: doc.to_string(), what: what.to_string(), started: Instant::now(), watch: Arc::default() });
+    let j = Arc::new(Job { id: NEXT.fetch_add(1, Ordering::Relaxed), doc: doc.to_string(), what: what.to_string(), task: crate::tasks::current(), started: Instant::now(), watch: Arc::default() });
     JOBS.lock().push(j.clone());
     Running(j)
 }
@@ -51,4 +53,9 @@ pub fn stop(id: Option<u64>, doc: Option<&str>) -> usize {
         n += 1;
     }
     n
+}
+
+/// Stops what runs for a protocol task.
+pub fn stop_task(task: &str) {
+    JOBS.lock().iter().filter(|j| j.task.as_deref() == Some(task)).for_each(|j| j.watch.stop.store(true, Ordering::Relaxed));
 }
