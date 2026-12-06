@@ -6,6 +6,11 @@
 background. `--name NAME` sets the name shown in the history. While the application runs, `http://127.0.0.1:7717/mcp` takes
 the same requests over HTTP. `tenon setup` prints ready-made settings.
 
+Long calls (`analyze`, `import_file`, `export_file`, `cam`, `batch`, `script`) can run as tasks: send `tools/call` with
+`"task": {"ttl": 600000}` and the answer is a task id at once; `tasks/get` tells whether it is still working,
+`tasks/result` waits for the result, `tasks/cancel` stops it (an analysis stops within a round of its solver) and
+`tasks/list` shows them all. The tool `jobs` shows and stops running analyses for clients without tasks.
+
 ## Command line
 
 ```

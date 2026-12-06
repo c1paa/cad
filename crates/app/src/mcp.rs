@@ -98,8 +98,15 @@ impl Sessions {
     }
 }
 
+/// Calls that may take long: a client can run them as tasks and fetch the result later.
+const LONG: &[&str] = &["analyze", "import_file", "export_file", "cam", "batch", "script"];
+
 fn entry(t: &tools::Tool) -> Value {
-    json!({"name": t.name, "description": t.doc, "inputSchema": tools::schema(t), "annotations": {"title": t.name.replace('_', " "), "readOnlyHint": t.read, "destructiveHint": false, "openWorldHint": false}})
+    let mut v = json!({"name": t.name, "description": t.doc, "inputSchema": tools::schema(t), "annotations": {"title": t.name.replace('_', " "), "readOnlyHint": t.read, "destructiveHint": false, "openWorldHint": false}});
+    if LONG.contains(&t.name) {
+        v["execution"] = json!({"taskSupport": "optional"});
+    }
+    v
 }
 pub fn all_tools() -> Vec<Value> {
     tools::all().into_iter().map(entry).collect()
@@ -112,7 +119,7 @@ pub fn tool_list() -> Vec<Value> {
     let mut l: Vec<Value> = CORE.iter().filter_map(|n| core.iter().find(|t| t.name == *n)).map(|t| entry(t)).collect();
     let short = |d: &str| d.split(['.', ':']).next().unwrap_or("").to_string();
     let names = rest.iter().map(|t| format!("{}: {}", t.name, short(t.doc))).collect::<Vec<_>>().join("\n");
-    l.push(json!({"name": "more", "description": format!("Runs one of the less used tools. With only 'tool' it explains the arguments. Available:\n{names}"), "inputSchema": {"type": "object", "properties": {"tool": {"type": "string", "enum": rest.iter().map(|t| t.name).collect::<Vec<_>>()}, "args": {"type": "object", "description": "arguments of that tool", "additionalProperties": true}}, "required": ["tool"], "additionalProperties": false}, "annotations": {"title": "more tools", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}}));
+    l.push(json!({"name": "more", "description": format!("Runs one of the less used tools. With only 'tool' it explains the arguments. Available:\n{names}"), "inputSchema": {"type": "object", "properties": {"tool": {"type": "string", "enum": rest.iter().map(|t| t.name).collect::<Vec<_>>()}, "args": {"type": "object", "description": "arguments of that tool", "additionalProperties": true}}, "required": ["tool"], "additionalProperties": false}, "annotations": {"title": "more tools", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}, "execution": {"taskSupport": "optional"}}));
     l
 }
 
@@ -127,6 +134,44 @@ fn brief(v: &mut Value) {
                 }
             }
         }
+    }
+}
+
+/// One tool call, answered as the protocol wants it: text, pictures, and whether it is an error.
+fn call<'a>(e: &Arc<Engine>, s: &Arc<Session>, name: &'a str, args: &'a Value) -> Value {
+    let (mut n, mut args) = (name, args);
+    if n == "more" {
+        n = args["tool"].as_str().unwrap_or("");
+        args = &args["args"];
+        if let (true, Some(t)) = (args.is_null(), tools::all().into_iter().find(|t| t.name == n)) {
+            let sc = tools::schema(t);
+            let all_optional = t.required.is_empty() && t.read;
+            if !all_optional {
+                let l: Vec<String> = sc["properties"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}{}: {}{}", if t.required.contains(&k.as_str()) { " (required)" } else { "" }, v["description"].as_str().unwrap_or(v["type"].as_str().unwrap_or("")), v["enum"].as_array().map_or(String::new(), |e| format!(" [{}]", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))))).collect();
+                return json!({"content": [{"type": "text", "text": format!("{}: {}\n{}", t.name, t.doc, l.join("\n"))}], "isError": false});
+            }
+        }
+    }
+    match tools::call(e, s, n, args) {
+        Ok(r) => {
+            let mut c = vec![];
+            // long texts read better raw than as escaped JSON
+            let mut v = r.value;
+            if v["text"].as_str().is_some_and(|t| t.contains('\n')) {
+                let t = v["text"].take();
+                v.as_object_mut().unwrap().shift_remove("text");
+                c.push(json!({"type": "text", "text": t}));
+            }
+            if !v.as_object().is_some_and(|o| o.is_empty()) {
+                if n == "batch" && args["report"] != "full" {
+                    brief(&mut v);
+                }
+                c.push(json!({"type": "text", "text": if std::env::var("TENON_MCP_JSON").is_ok() { v.to_string() } else { terse(&v) }}));
+            }
+            c.extend(r.images.iter().map(|i| json!({"type": "image", "mimeType": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(i)})));
+            json!({"content": c, "isError": false})
+        }
+        Err(e) => json!({"content": [{"type": "text", "text": format!("Error: {e}")}], "isError": true}),
     }
 }
 
@@ -147,7 +192,7 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
             ss.get(sid, &name);
             // the client's version when we speak it, otherwise the newest we do; the client then decides
             let v = p["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
-            ok(json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}))
+            ok(json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}, "tasks": {"list": {}, "cancel": {}, "requests": {"tools": {"call": {}}}}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}))
         }
         "ping" => ok(json!({})),
         "tools/list" => ok(json!({"tools": tool_list()})),
@@ -156,41 +201,38 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
         "prompts/list" => ok(json!({"prompts": []})),
         "tools/call" => {
             let s = ss.get(sid, "agent");
-            let (mut n, mut args) = (p["name"].as_str().unwrap_or(""), &p["arguments"]);
-            if n == "more" {
-                n = args["tool"].as_str().unwrap_or("");
-                args = &args["args"];
-                if let (true, Some(t)) = (args.is_null(), tools::all().into_iter().find(|t| t.name == n)) {
-                    let sc = tools::schema(t);
-                    let all_optional = t.required.is_empty() && t.read;
-                    if !all_optional {
-                        let l: Vec<String> = sc["properties"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}{}: {}{}", if t.required.contains(&k.as_str()) { " (required)" } else { "" }, v["description"].as_str().unwrap_or(v["type"].as_str().unwrap_or("")), v["enum"].as_array().map_or(String::new(), |e| format!(" [{}]", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))))).collect();
-                        return ok(json!({"content": [{"type": "text", "text": format!("{}: {}\n{}", t.name, t.doc, l.join("\n"))}], "isError": false}));
-                    }
-                }
+            let (name, args) = (p["name"].as_str().unwrap_or("").to_string(), p["arguments"].clone());
+            // run as a task: answered at once, the result is fetched with tasks/result
+            if p["task"].is_object() {
+                let e = e.clone();
+                let t = tenon_core::tasks::spawn(p["task"]["ttl"].as_u64(), move || {
+                    let r = call(&e, &s, &name, &args);
+                    let bad = r["isError"] == true;
+                    (r, bad)
+                });
+                return ok(json!({"task": t}));
             }
-            match tools::call(e, &s, n, args) {
-                Ok(r) => {
-                    let mut c = vec![];
-                    // long texts read better raw than as escaped JSON
-                    let mut v = r.value;
-                    if v["text"].as_str().is_some_and(|t| t.contains('\n')) {
-                        let t = v["text"].take();
-                        v.as_object_mut().unwrap().shift_remove("text");
-                        c.push(json!({"type": "text", "text": t}));
-                    }
-                    if !v.as_object().is_some_and(|o| o.is_empty()) {
-                        if n == "batch" && args["report"] != "full" {
-                            brief(&mut v);
-                        }
-                        c.push(json!({"type": "text", "text": if std::env::var("TENON_MCP_JSON").is_ok() { v.to_string() } else { terse(&v) }}));
-                    }
-                    c.extend(r.images.iter().map(|i| json!({"type": "image", "mimeType": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(i)})));
-                    ok(json!({"content": c, "isError": false}))
+            ok(call(e, &s, &name, &args))
+        }
+        "tasks/get" => match tenon_core::tasks::get(p["taskId"].as_str().unwrap_or("")) {
+            Ok(v) => ok(v),
+            Err(t) => fail(-32602, t),
+        },
+        "tasks/result" => {
+            let tid = p["taskId"].as_str().unwrap_or("");
+            match tenon_core::tasks::result(tid) {
+                Ok(mut v) => {
+                    v["_meta"] = json!({"io.modelcontextprotocol/related-task": {"taskId": tid}});
+                    ok(v)
                 }
-                Err(e) => ok(json!({"content": [{"type": "text", "text": format!("Error: {e}")}], "isError": true})),
+                Err(t) => fail(-32602, t),
             }
         }
+        "tasks/list" => ok(tenon_core::tasks::list()),
+        "tasks/cancel" => match tenon_core::tasks::cancel(p["taskId"].as_str().unwrap_or("")) {
+            Ok(v) => ok(v),
+            Err(t) => fail(-32602, t),
+        },
         _ => fail(-32601, format!("unknown method '{method}'")),
     }
 }

@@ -16,6 +16,7 @@ pub mod sketch;
 pub mod solver;
 pub mod spec;
 pub mod strength;
+pub mod tasks;
 pub mod text;
 pub mod engine;
 pub mod render;
