@@ -185,18 +185,127 @@ fn belt_rack_and_screw_couplings_are_edited() {
     }
 }
 
-#[test]
-fn explore_extend() {
-    let a = A::new("x-extend");
-    a.ok("doc_new", json!({"name": "S"}));
-    a.ok("sketch", json!({"plane": "XY", "name": "R", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+fn open_edges(a: &A) -> Vec<Value> {
+    a.ok("find_geometry", json!({"query": {"edges": {}}, "limit": 400}))["found"].as_array().unwrap().clone()
+}
+fn bounds(a: &A) -> ([f64; 3], [f64; 3], f64) {
+    let m = a.ok("measure", json!({}));
+    let v = |k: &str| [0, 1, 2].map(|i| m[k][i].as_f64().unwrap());
+    (v("min"), v("max"), m["area_mm2"].as_f64().unwrap())
+}
+/// A flat 40 x 20 surface from (x0, y0), sketched on `plane`, the outline drawn either way round.
+fn flat(a: &A, plane: &str, ccw: bool) {
+    a.ok("doc_new", json!({"name": "Sheet"}));
+    let mut pts = vec![json!([0, 0]), json!([40, 0]), json!([40, 20]), json!([0, 20])];
+    if !ccw {
+        pts.reverse();
+    }
+    a.ok("sketch", json!({"plane": plane, "name": "R", "shapes": [{"type": "polyline", "pts": pts, "closed": true}]}));
     a.ok("feature_add", json!({"type": "patch", "params": {"boundary": "R"}}));
-    for (mid, form) in [([0.0, 10.0, 0.0], 0), ([0.0, 10.0, 0.0], 1), ([20.0, 0.0, 0.0], 0)] {
-        let r = edge_at(&a, mid);
-        let e = if form == 0 { json!({"ref": r, "at": mid}) } else { json!(r) };
-        let x = a.t("feature_add", json!({"type": "extend_surface", "params": {"edges": e, "distance": 3}}));
-        println!("{e}: {:?}", x.as_ref().map(|_| "ok"));
-        println!("{}", a.ok("measure", json!({})));
-        if x.is_ok() { a.ok("undo", json!({})); }
+}
+/// Lines of the boundary as (direction axis, coordinates across it): what must not move.
+fn sides(a: &A) -> Vec<(usize, [i64; 2])> {
+    let mut l: Vec<(usize, [i64; 2])> = open_edges(a)
+        .iter()
+        .map(|e| {
+            let d = [0, 1, 2].map(|k| e["dir"][k].as_f64().unwrap().abs());
+            let ax = (0..3).max_by(|x, y| d[*x].total_cmp(&d[*y])).unwrap();
+            let m = [0, 1, 2].map(|k| (e["mid"][k].as_f64().unwrap() * 1000.0).round() as i64);
+            let across: Vec<i64> = (0..3).filter(|k| *k != ax).map(|k| m[k]).collect();
+            (ax, [across[0], across[1]])
+        })
+        .collect();
+    l.sort();
+    l
+}
+
+#[test]
+fn extend_surface_moves_only_the_chosen_side() {
+    // every side of the control rectangle, picked by its plain reference and by reference and point,
+    // on XY drawn both ways round
+    for ccw in [true, false] {
+        for (k, mid) in [[0.0, 10.0, 0.0], [40.0, 10.0, 0.0], [20.0, 0.0, 0.0], [20.0, 20.0, 0.0]].iter().enumerate() {
+            for with_point in [false, true] {
+                let a = A::new("extend");
+                flat(&a, "XY", ccw);
+                let before = sides(&a);
+                assert_eq!(before.len(), 4);
+                let r = edge_at(&a, *mid);
+                let e = if with_point { json!({"ref": r, "at": mid}) } else { json!(r) };
+                a.ok("feature_add", json!({"type": "extend_surface", "params": {"edges": e, "distance": 3}}));
+                let (lo, hi, area) = bounds(&a);
+                let mut want = ([0.0, 0.0, 0.0], [40.0, 20.0, 0.0]);
+                match k {
+                    0 => want.0[0] = -3.0,
+                    1 => want.1[0] = 43.0,
+                    2 => want.0[1] = -3.0,
+                    _ => want.1[1] = 23.0,
+                }
+                let case = format!("side {k}, ccw {ccw}, point {with_point}, edge {e}");
+                for i in 0..3 {
+                    close(lo[i], want.0[i], &format!("{case}: min {i}"));
+                    close(hi[i], want.1[i], &format!("{case}: max {i}"));
+                }
+                close(area, 800.0 + 3.0 * if k < 2 { 20.0 } else { 40.0 }, &format!("{case}: area"));
+                // still one face with four sides; the three other lines did not move across
+                let after = sides(&a);
+                assert_eq!(after.len(), 4, "{case}: {after:?}");
+                let kept = before.iter().filter(|s| after.contains(s)).count();
+                assert_eq!(kept, 3, "{case}: before {before:?} after {after:?}");
+            }
+        }
     }
 }
+
+#[test]
+fn extend_surface_on_other_planes_and_whole_outline() {
+    // on XZ the sides lie along other parameter directions of the surface
+    let a = A::new("extend-xz");
+    flat(&a, "XZ", true);
+    let l = open_edges(&a);
+    let short = l.iter().find(|e| (e["length"].as_f64().unwrap() - 20.0).abs() < 1e-6).unwrap().clone();
+    let mid = [0, 1, 2].map(|k| short["mid"][k].as_f64().unwrap());
+    let (lo0, hi0, _) = bounds(&a);
+    a.ok("feature_add", json!({"type": "extend_surface", "params": {"edges": short["ref"], "distance": 3}}));
+    let (lo, hi, area) = bounds(&a);
+    close(area, 860.0, "XZ area");
+    let grew: Vec<usize> = (0..3).filter(|i| (lo[*i] - lo0[*i]).abs() > 1e-6 || (hi[*i] - hi0[*i]).abs() > 1e-6).collect();
+    assert_eq!(grew, vec![0], "XZ: only x grows, {lo:?} {hi:?}");
+    assert!((lo[0] - lo0[0] + 3.0).abs() < 1e-6 && mid[0].abs() < 1e-6 || (hi[0] - hi0[0] - 3.0).abs() < 1e-6, "XZ: the chosen end moved");
+
+    // a rectangle turned 30 degrees in its plane: not along the axes of the model
+    let a = A::new("extend-turned");
+    a.ok("doc_new", json!({"name": "Turned"}));
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let p = |x: f64, y: f64| json!([x * c - y * s, x * s + y * c]);
+    a.ok("sketch", json!({"plane": "XY", "name": "R", "shapes": [{"type": "polyline", "pts": [p(0., 0.), p(40., 0.), p(40., 20.), p(0., 20.)], "closed": true}]}));
+    a.ok("feature_add", json!({"type": "patch", "params": {"boundary": "R"}}));
+    let mid = [20.0 * c - 20.0 * s, 20.0 * s + 20.0 * c, 0.0]; // the far long side
+    let r = edge_at(&a, mid);
+    a.ok("feature_add", json!({"type": "extend_surface", "params": {"edges": r, "distance": 3}}));
+    let (_, _, area) = bounds(&a);
+    close(area, 920.0, "turned: area");
+    let has = |x: f64, y: f64| open_edges(&a).iter().any(|e| (e["mid"][0].as_f64().unwrap() - x).abs() < 1e-3 && (e["mid"][1].as_f64().unwrap() - y).abs() < 1e-3);
+    assert!(has(20.0 * c - 23.0 * s, 20.0 * s + 23.0 * c), "turned: the far side moved out by 3 along its normal: {:?}", open_edges(&a));
+    assert!(has(20.0 * c, 20.0 * s), "turned: the opposite side stays");
+    assert_eq!(open_edges(&a).len(), 4);
+
+    // a sheet that does not fill its rectangle (a triangle) is refused and stays as it was
+    let a = A::new("extend-triangle");
+    a.ok("doc_new", json!({"name": "Tri"}));
+    a.ok("sketch", json!({"plane": "XY", "name": "T", "shapes": [{"type": "polyline", "pts": [[0, 0], [40, 0], [0, 20]], "closed": true}]}));
+    a.ok("feature_add", json!({"type": "patch", "params": {"boundary": "T"}}));
+    let r = edge_at(&a, [20.0, 0.0, 0.0]);
+    let e = a.err("feature_add", json!({"type": "extend_surface", "params": {"edges": r, "distance": 3}}));
+    assert!(e.contains("cannot be extended"), "{e}");
+    let (_, _, area) = bounds(&a);
+    close(area, 400.0, "triangle unchanged");
+
+    // the whole outline only when asked for: every edge of the face
+    let a = A::new("extend-all");
+    flat(&a, "XY", true);
+    a.ok("feature_add", json!({"type": "extend_surface", "params": {"edges": {"faces": {"type": "plane"}}, "distance": 3}}));
+    let (lo, hi, _) = bounds(&a);
+    assert_eq!((lo.map(|x| x.round()), hi.map(|x| x.round())), ([-3.0, -3.0, 0.0], [43.0, 23.0, 0.0]));
+}
+
