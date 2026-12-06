@@ -118,11 +118,15 @@ fn percent(s: &str) -> String {
     String::from_utf8_lossy(&o).into_owned()
 }
 
-async fn mcp_post(State(a): S, h: HeaderMap, body: Bytes) -> Response {
-    let m: Value = match serde_json::from_slice(&body) {
+async fn mcp_post(State(a): S, Query(q): Query<HashMap<String, String>>, h: HeaderMap, body: Bytes) -> Response {
+    let mut m: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     };
+    // http://127.0.0.1:7717/mcp?profile=model,cam
+    if let (Some(p), true) = (q.get("profile"), m["method"] == "initialize") {
+        m["params"]["_profile"] = json!(p);
+    }
     let sid = h.get("mcp-session-id").and_then(|v| v.to_str().ok()).map(String::from).unwrap_or_else(|| tenon_core::doc::rand_id(16));
     let a2 = a.clone();
     let s2 = sid.clone();

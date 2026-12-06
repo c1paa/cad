@@ -68,6 +68,14 @@ Other clients (Claude Desktop, Cursor and so on) take the same command in their 
 for what you need: "make a wall bracket for a 40 mm tube with two M5 screws". The agent works in the document that is open in front of you.
 If the window is closed, the engine runs in the background by itself.
 
+**Profiles.** To keep the list of tools short (and the tokens an agent spends before it starts), a client sees only the `model` tools by default: documents, parameters, sketches, features, `describe`, `require`, `check`, `query`, `batch`, export. The rest is one step away through `more` and can be put in the list with a profile: `assembly`, `sketch`, `render`, `sheet`, `cam`, `strength`, `drawing`, `team`, `import`, or `all`. Combine them with commas:
+
+```
+claude mcp add --scope user tenon -- /Applications/Tenon.app/Contents/MacOS/tenon mcp --profile model,assembly,render
+```
+
+Over HTTP: `http://127.0.0.1:7717/mcp?profile=model,cam`. The environment variable `TENON_MCP_PROFILE` does the same.
+
 What an agent sends looks like this: one call, several steps, and a picture to check the result.
 
 ```json

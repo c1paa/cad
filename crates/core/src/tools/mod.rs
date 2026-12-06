@@ -66,7 +66,22 @@ pub fn all() -> Vec<&'static Tool> {
     [docs::TOOLS, branch::TOOLS, model::TOOLS, assembly::TOOLS, link::TOOLS, inspect::TOOLS, extend::TOOLS, catalog::TOOLS, query::TOOLS, cam::TOOLS, scene::TOOLS].into_iter().flatten().collect()
 }
 
-const DOC_PROP: &str = "document id or name; default: the current one";
+const DOC_PROP: &str = "document; default current";
+const COMPONENT_PROP: &str = "component; default root";
+
+/// Schemas as short as they can be: whatever a client assumes anyway is left out.
+fn slim(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.get("additionalProperties").is_some_and(|x| x == &Value::Bool(true) || x == &Value::Bool(false)) {
+                o.shift_remove("additionalProperties");
+            }
+            o.values_mut().for_each(slim);
+        }
+        Value::Array(a) => a.iter_mut().for_each(slim),
+        _ => {}
+    }
+}
 
 pub fn schema(t: &Tool) -> Value {
     let mut p: Map<String, Value> = serde_json::from_str(t.props).unwrap_or_else(|e| panic!("schema of {}: {e}", t.name));
@@ -75,10 +90,15 @@ pub fn schema(t: &Tool) -> Value {
             *v = json!({"type": "string", "description": DOC_PROP});
         }
         if k == "component" && v.is_null() {
-            *v = json!({"type": "string", "description": "component id or name; default: the root component"});
+            *v = json!({"type": "string", "description": COMPONENT_PROP});
         }
     }
-    json!({"type": "object", "properties": p, "required": t.required, "additionalProperties": false})
+    let mut sc = json!({"type": "object", "properties": p});
+    if !t.required.is_empty() {
+        sc["required"] = json!(t.required);
+    }
+    slim(&mut sc);
+    sc
 }
 
 /// Runs a tool by name.
