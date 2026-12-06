@@ -20,13 +20,14 @@ const LAYOUTS: Record<Layout, Record<string, string>> = {
 export type Mouse = "tenon" | "fusion" | "onshape" | "solidworks";
 export const mouse = signal<Mouse>(load("mouse", "tenon"));
 /** two fingers on a trackpad turn the view instead of moving it (Shift swaps) */
-export const padOrbit = signal<boolean>(load("pad.orbit", false));
+export const padOrbit = signal<boolean>(load("pad.orbit", true));
 export function setMouse(m: Mouse) { mouse.value = m; localStorage.setItem("mouse", JSON.stringify(m)); }
 export function setPadOrbit(on: boolean) { padOrbit.value = on; localStorage.setItem("pad.orbit", JSON.stringify(on)); }
-export type Drag = "orbit" | "pan" | "zoom" | "box" | null;
+/** select: a part under the pointer is dragged along its joints, empty space draws a selection box */
+export type Drag = "orbit" | "pan" | "zoom" | "box" | "select" | null;
 /** What dragging with a button does. button: 0 left, 1 middle, 2 right. */
 export function dragMode(m: Mouse, button: number, k: { shift: boolean; ctrl: boolean; inCommand: boolean }): Drag {
-  const left: Drag = k.inCommand ? null : "box";
+  const left: Drag = k.inCommand ? null : "select";
   switch (m) {
     // Fusion: middle moves, Shift+middle turns, left drags a selection box
     case "fusion": return button === 1 ? (k.shift ? "orbit" : "pan") : button === 0 ? left : null;
@@ -34,15 +35,15 @@ export function dragMode(m: Mouse, button: number, k: { shift: boolean; ctrl: bo
     case "onshape": return button === 2 ? (k.ctrl ? "pan" : "orbit") : button === 1 ? "pan" : button === 0 ? left : null;
     // SolidWorks: middle turns, Ctrl+middle moves, Shift+middle zooms
     case "solidworks": return button === 1 ? (k.ctrl ? "pan" : k.shift ? "zoom" : "orbit") : button === 0 ? left : null;
-    // Tenon: left or right turns, middle moves, Shift swaps; Shift+left drags a selection box
-    default: return button === 1 ? (k.shift ? "orbit" : "pan") : button === 2 ? (k.shift ? "pan" : "orbit") : k.shift && !k.inCommand ? "box" : "orbit";
+    // Tenon: left selects or drags a part, right turns, middle moves, Shift swaps
+    default: return button === 1 ? (k.shift ? "orbit" : "pan") : button === 2 ? (k.shift ? "pan" : "orbit") : k.shift && !k.inCommand ? "box" : left;
   }
 }
 export const MOUSE_HELP: Record<Mouse, [string, string][]> = {
-  tenon: [["Left / right drag", "Turn"], ["Middle drag, Shift+right", "Move view"], ["Wheel, pinch", "Zoom"], ["Shift+left drag", "Select in a box"]],
-  fusion: [["Shift+middle drag", "Turn"], ["Middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"]],
-  onshape: [["Right drag", "Turn"], ["Ctrl+right, middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"]],
-  solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"]],
+  tenon: [["Right drag, two fingers", "Turn"], ["Middle drag, Shift+right", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
+  fusion: [["Shift+middle drag", "Turn"], ["Middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
+  onshape: [["Right drag", "Turn"], ["Ctrl+right, middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
+  solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
 };
 
 export function setLayout(l: Layout) { layout.value = l; localStorage.setItem("keys.layout", JSON.stringify(l)); }

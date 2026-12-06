@@ -25,6 +25,8 @@ const A = (id: string, label: string, icon: string, run: () => void, key?: strin
 const K = (id: string, label: string, key?: string): Act => ({ id, label, icon: id, key, run: () => setTool(id) });
 const Z = (id: string): Act => ({ id, label: id === "hv" ? "Horizontal / Vertical" : id, icon: id, run: () => { constrain(id); } });
 
+/** The tabs of the toolbar, left to right; Sketch shows while a sketch is open. */
+export const TABS = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Manufacture", "Drawings"];
 export function toolbar(): Record<string, [string, Act[], number][]> {
   const tb = bar();
   for (const groups of Object.values(tb)) for (const g of groups) g[1] = g[1].map(a => ({ ...a, key: Keys.keyOf(a.id, a.key) }));
@@ -33,12 +35,21 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
 function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
-      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("sheet_metal"), F("flange"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
-      ["Surface", [F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch"), F("trim_surface"), F("extend_surface"), F("stitch")], 3],
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 6],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
-      ["Construct", [F("plane"), F("axis"), F("point")], 2],
+      ["Construct", [F("plane"), F("axis"), F("point")], 3],
       ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 4],
+    ],
+    Surfaces: [
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
+      ["Modify", [F("trim_surface"), F("extend_surface"), F("stitch"), F("thicken")], 4],
+      ["Construct", [F("plane"), F("axis"), F("point")], 3],
+    ],
+    "Sheet Metal": [
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("sheet_metal"), F("flange")], 3],
+      ["Modify", [F("hole", "h"), F("chamfer"), F("split"), F("mirror")], 4],
+      ["Flat Pattern", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
     ],
     Assemble: [
       ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
@@ -46,8 +57,19 @@ function bar(): Record<string, [string, Act[], number][]> {
       ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
     ],
     Inspect: [
-      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("study", "Strength", "stress", C.startStudy), A("check", "Check", "check", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 4],
-      ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("flat", "Flat Pattern", "sheet_metal", flatPattern), A("cam", "Milling", "cam", () => (S.dialog.value = { kind: "cam" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
+      ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection)], 3],
+      ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 3],
+    ],
+    Simulation: [
+      ["Strength", [A("study", "Strength", "stress", C.startStudy)], 1],
+      ["Motion", [A("motion", "Motion Study", "motion", C.startMotion), A("coupling", "Coupling", "gear", () => (S.dialog.value = { kind: "coupling" }))], 2],
+    ],
+    Manufacture: [
+      ["Milling", [A("cam", "Milling", "cam", () => (S.dialog.value = { kind: "cam" }))], 1],
+      ["Cutting", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
+    ],
+    Drawings: [
+      ["Document", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
@@ -84,11 +106,12 @@ export function toggleSection() {
 
 const tip = (a: Act) => t(a.label) + (a.key ? `  (${a.key.toUpperCase()})` : "");
 export function Toolbar() {
-  const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : S.tab.value === "Sketch" ? "Solid" : S.tab.value;
+  const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : TABS.includes(S.tab.value) ? S.tab.value : "Solid";
   const c = S.cmd.value, v = sk && (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[sk.id];
   return (
     <div class="bar">
-      {!sk && <div class="ws">{["Solid", "Assemble", "Inspect"].map(k => <button class={cur === k ? "on" : ""} onClick={() => (S.tab.value = k)}>{t(k)}</button>)}</div>}
+      <div class="ws" role="tablist">{(sk ? ["Sketch"] : TABS).map(k => <button role="tab" aria-selected={cur === k} class={cur === k ? "on" : ""} onClick={() => (S.tab.value = k)}>{t(k)}</button>)}</div>
+      <div class="grps">
       {(tb[cur] ?? []).map(([name, acts, n]) => (
         <div class="grp">
           <div class="row">
@@ -100,6 +123,7 @@ export function Toolbar() {
       {sk && (
         <button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}{v && v.dof > 0 ? ` · ${v.dof}` : ""}</button>
       )}
+      </div>
     </div>
   );
 }
@@ -850,7 +874,7 @@ function Reqs() {
 /** Every shortcut, ready-made layouts, and own keys: click a key, press the new one. */
 function KeysDlg() {
   const ru = lang.value === "ru", wait = useSignal<string | null>(null), tb = toolbar();
-  const rows = (["Solid", "Assemble", "Inspect", "Sketch"] as const).map(k => [k, [...new Map(tb[k].flatMap(g => g[1]).map(a => [a.id, a])).values()]] as const);
+  const rows = [...TABS, "Sketch"].map(k => [k, [...new Map(tb[k].flatMap(g => g[1]).map(a => [a.id, a])).values()]] as const);
   const grab = (e: KeyboardEvent) => { if (!wait.value) return; e.preventDefault(); e.stopPropagation(); if (e.key === "Escape") { wait.value = null; return; } if (e.key === "Backspace" || e.key === "Delete") { Keys.setOwn(wait.value, ""); wait.value = null; return; } const p = Keys.pressed(e); if (p) { Keys.setOwn(wait.value, p); wait.value = null; } };
   useEffect(() => { addEventListener("keydown", grab, true); return () => removeEventListener("keydown", grab, true); }, []);
   return (
@@ -1016,7 +1040,7 @@ export const palette = S.panel;
 export function Palette() {
   const q = useSignal(""), i = useSignal(0);
   if (S.panel.value !== "palette") return null;
-  const tb = toolbar(), all = (S.sketching.value ? ["Sketch"] : ["Solid", "Assemble", "Inspect"]).flatMap(k => tb[k].flatMap(g => g[1]));
+  const tb = toolbar(), all = (S.sketching.value ? ["Sketch"] : TABS).flatMap(k => tb[k].flatMap(g => g[1]));
   const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" })), A("keys", "Keyboard shortcuts", "gear", () => (S.dialog.value = { kind: "keys" }))];
   const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s) || aliasHit(a.id, s)).slice(0, 40);
   const go = (a?: Act) => { S.panel.value = null; q.value = ""; i.value = 0; a?.run(); };

@@ -4,6 +4,8 @@ use crate::asm;
 use crate::doc::between;
 use crate::engine::Sets;
 use crate::feature::nums3;
+use glam::DVec3;
+use tenon_kernel::Xf;
 
 fn vec_arg(snap: &Snap, v: &Value, what: &str) -> R<Option<[f64; 3]>> {
     if v.is_null() {
@@ -232,6 +234,113 @@ fn instance_add(c: &Cx, a: &Value) -> R<Reply> {
         })?
         .0;
     Ok(json!({"instances": ids}).into())
+}
+
+/// Where the ray comes closest to the plane through `p` with normal `n`; None when it runs along the plane.
+fn ray_plane(o: DVec3, d: DVec3, p: DVec3, n: DVec3) -> Option<DVec3> {
+    let k = d.dot(n);
+    (k.abs() > 1e-6).then(|| o + d * ((p - o).dot(n) / k))
+}
+/// Position along the line p + t u that comes closest to the ray.
+fn ray_line(o: DVec3, d: DVec3, p: DVec3, u: DVec3) -> f64 {
+    let (w, b) = (p - o, u.dot(d));
+    let den = 1.0 - b * b;
+    if den.abs() < 1e-6 { 0.0 } else { (b * w.dot(d) - w.dot(u)) / den }
+}
+
+fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let i = s.view.instance(a["instance"].as_str().unwrap_or(""))?.clone();
+    let from = DVec3::from(vec_arg(&s, &a["from"], "from")?.ok_or("'from': the grabbed point [x,y,z]")?);
+    let (ro, rd) = match (vec_arg(&s, &a["to"], "to")?, a["ray"].is_object()) {
+        (Some(t), _) => {
+            // a point is a ray that looks at it straight down the pull
+            let t = DVec3::from(t);
+            let v = t - from;
+            if v.length() < 1e-9 { return Ok(json!({"at": [from.x, from.y, from.z]}).into()); }
+            let n = if v.normalize().z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
+            let dir = v.cross(n).normalize();
+            (t - dir * 1000.0, dir)
+        }
+        (None, true) => (DVec3::from(vec_arg(&s, &a["ray"]["o"], "ray.o")?.ok_or("ray.o")?), DVec3::from(vec_arg(&s, &a["ray"]["d"], "ray.d")?.ok_or("ray.d")?).normalize()),
+        _ => return Err("say where to pull: 'to' [x,y,z] or the pointer 'ray' {o, d}".into()),
+    };
+    if i.fixed {
+        return Err(format!("'{}' is fixed", i.name));
+    }
+    let label = a["label"].as_str().map(String::from).unwrap_or_else(|| format!("drag {}", i.name));
+    let pl = s.placed.get(&i.parent).cloned().unwrap_or_default();
+    let comp = &s.view.comps[&i.parent];
+    let mine = |x: &Option<String>| x.as_deref() == Some(i.id.as_str());
+    let mut axes = vec![];
+    for j in comp.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())) {
+        if let Ok(x) = asm::joint_axis(&s.view, &s.results, &pl, &i.parent, j) {
+            if mine(&x.a) || mine(&x.b) {
+                axes.push((j, x));
+            }
+        }
+    }
+    // the side that moves: a joint where the instance is the second side first, one with freedom
+    axes.sort_by_key(|(_, x)| (x.free.is_empty(), !mine(&x.b)));
+    let Some((j, x)) = axes.into_iter().next() else {
+        // nothing holds it: it follows the pointer in the plane facing the view
+        let p = if a["to"].is_null() { ray_plane(ro, rd, from, rd).unwrap_or(from) } else { DVec3::from(vec_arg(&s, &a["to"], "to")?.unwrap()) };
+        let (at, _) = pl.xf.get(&i.id).map_or((i.at, i.rot), asm::xf_euler);
+        let by = p - from;
+        instance_edit(c, &json!({"doc": a["doc"], "instance": i.id, "at": [at[0] + by.x, at[1] + by.y, at[2] + by.z], "label": label}))?;
+        return Ok(json!({"at": [p.x, p.y, p.z], "moved": "free"}).into());
+    };
+    if x.free.is_empty() {
+        return Err(format!("'{}' is held by the rigid joint '{}'", i.name, j.name));
+    }
+    let f = x.frame;
+    let sign = if mine(&x.b) { 1.0 } else { -1.0 };
+    let has = |k: &str| x.free.contains(&k);
+    let along = rd.dot(f.z).abs();
+    let mut set = Map::new();
+    let mut moved = Xf::IDENTITY;
+    // turning: the angle the pointer sweeps about the axis, seen in the plane across it
+    if has("rot") && (along > 0.3 || !has("z")) {
+        let p = ray_plane(ro, rd, from, f.z).filter(|_| along > 0.15).or_else(|| ray_plane(ro, rd, from, rd)).unwrap_or(from);
+        let flat = |q: DVec3| { let v = q - f.o; v - f.z * v.dot(f.z) };
+        let (u, w) = (flat(from), flat(p));
+        if u.length() > 1e-6 && w.length() > 1e-6 {
+            let g = f.z.dot(u.cross(w)).atan2(u.dot(w)).to_degrees();
+            set.insert("rot".into(), json!(x.values.get("rot").copied().unwrap_or(0.0) + sign * g));
+            moved = Xf::rotate(f.o, f.z, g);
+        }
+    }
+    // sliding along the axis
+    if has("z") && along < 0.9 {
+        let t = ray_line(ro, rd, from, f.z);
+        set.insert("z".into(), json!(x.values.get("z").copied().unwrap_or(0.0) + sign * t));
+        moved = Xf::translate(f.z * t).mul(&moved);
+    }
+    // shifting in the plane of the joint
+    if has("x") || has("y") {
+        if let Some(p) = ray_plane(ro, rd, from, f.z) {
+            let v = p - from;
+            let mut by = DVec3::ZERO;
+            for (k, u) in [("x", f.x), ("y", f.y)] {
+                if has(k) {
+                    set.insert(k.into(), json!(x.values.get(k).copied().unwrap_or(0.0) + sign * v.dot(u)));
+                    by += u * v.dot(u);
+                }
+            }
+            moved = Xf::translate(by).mul(&moved);
+        }
+    }
+    if set.is_empty() {
+        return Ok(json!({"at": [from.x, from.y, from.z], "joint": j.name}).into());
+    }
+    let mut args = json!({"doc": a["doc"], "joint": j.id, "label": label});
+    for (k, v) in &set {
+        args[k] = json!((v.as_f64().unwrap() * 1e4).round() / 1e4);
+    }
+    joint_edit(c, &args)?;
+    let to = moved.pt(from);
+    Ok(json!({"at": [to.x, to.y, to.z], "joint": j.name, "values": set}).into())
 }
 
 fn instance_edit(c: &Cx, a: &Value) -> R<Reply> {
@@ -691,6 +800,12 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "instance_edit", group: "assembly", doc: "Moves, rotates, grounds, hides, renames, swaps or deletes an instance.",
         props: r#"{"doc":null,"instance":{"type":"string","description":"instance id or name"},"at":{"type":"array","description":"new position"},"rot":{"type":"array","description":"new rotation in degrees"},"move":{"type":"array","description":"shift by [x,y,z]"},"fixed":{"type":"boolean","description":"ground it"},"hidden":{"type":"boolean","description":"hide it"},"name":{"type":"string","description":"new name"},"component":{"type":"string","description":"show another component in its place"},"delete":{"type":"boolean","description":"remove the instance"},"label":{"type":"string","description":"name of this change in the history"}}"#, required: &["instance"], read: false, run: instance_edit,
+    },
+    Tool {
+        name: "instance_drag", group: "assembly",
+        doc: "Drags an instance as a hand would: grab the point 'from' on it and pull it toward 'to' (or along the pointer 'ray' {o, d}). It moves only the way its joints let it: a revolute turns about its axis, a slider slides, a planar joint shifts in its plane; an instance with no joints moves freely, a fixed or rigidly held one does not move. Points are in the coordinates of its assembly. Returns where the grabbed point went, to continue from.",
+        props: r#"{"doc":null,"instance":{"type":"string","description":"instance id or name"},"from":{"type":"array","description":"[x,y,z] grabbed point on the instance"},"to":{"type":"array","description":"[x,y,z] where to pull it"},"ray":{"type":"object","description":"{o:[x,y,z], d:[x,y,z]}: pull toward the pointer instead of a point"},"label":{"type":"string","description":"name of this change in the history"}}"#,
+        required: &["instance", "from"], read: false, run: instance_drag,
     },
     Tool {
         name: "joint_add", group: "assembly",

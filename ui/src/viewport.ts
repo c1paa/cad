@@ -443,6 +443,13 @@ export class Viewport {
   }
 
   // --- picking
+  /** The point on a body under the pointer, in view coordinates. */
+  hitPoint(x: number, y: number): THREE.Vector3 | null {
+    const rc = new THREE.Raycaster(), r = this.ray(x, y);
+    rc.ray.copy(r);
+    const h = rc.intersectObjects(this.bodies.children, true).find(q => (q.object as THREE.Mesh).isMesh && q.object.visible);
+    return h ? h.point.clone() : null;
+  }
   /** Everything near the pointer, nearest first. */
   pick(x: number, y: number, allow: (k: Sel["kind"]) => boolean): Sel | null {
     const c = this.camera() as THREE.OrthographicCamera, n = 17, m = 8;
