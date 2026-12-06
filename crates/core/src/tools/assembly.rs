@@ -744,7 +744,7 @@ fn motion(c: &Cx, a: &Value) -> R<Reply> {
     let p = crate::motion::plan(&s.view, &a)?;
     let check = a["check"].as_bool().unwrap_or(act == "run");
     let r = crate::motion::run(&s, &top, &p, check, a["min_volume"].as_f64().unwrap_or(0.01))?;
-    let mut o = json!({"text": crate::motion::words(&r)});
+    let mut o = json!({"text": crate::motion::words(&r), "checked": crate::motion::checked(&r, check)});
     if act == "save" {
         let n = a["name"].as_str().ok_or("a kept motion needs a 'name'")?.to_string();
         let keep: serde_json::Map<String, Value> = ["component", "joint", "freedom", "param", "from", "to", "steps", "seconds"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
@@ -914,8 +914,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "motion", group: "assembly",
-        doc: "Motion study: drives a joint (or a parameter) through a range in steps, with couplings and closed loops following, and tells how far each part travels and which parts run into each other, at which values. Nothing in the model changes. 'save' keeps it in the document: the app and the web view can then play it. Run a kept one by 'name'.",
-        props: r#"{"doc":null,"component":null,"action":{"type":"string","enum":["run","save","list","delete"],"description":"default run"},"joint":{"type":"string","description":"joint to drive"},"freedom":{"type":"string","description":"rot, x, y or z; default the joint's first"},"param":{"type":"string","description":"drive a parameter instead (joints follow, shapes are not rebuilt)"},"from":{"description":"start value; default the lower limit, or 0 for turns"},"to":{"description":"end value; default the upper limit, or a full turn"},"steps":{"type":"integer","description":"default 24"},"check":{"type":"boolean","description":"look for collisions; default true for run"},"min_volume":{"type":"number","description":"smallest overlap that counts, mm3, default 0.01"},"name":{"type":"string","description":"name to keep it under, or of a kept motion"},"seconds":{"type":"number","description":"playing time, default 4"},"frames":{"type":"boolean","description":"also return the placements per step"}}"#,
+        doc: "Motion study: drives a joint (or a parameter) through a range in steps, with couplings and closed loops following, and tells how far each part travels and which parts run into each other, at which values. 'checked' says exactly which positions were tested: collisions between them are not found. A joint that a coupling moves cannot be driven; the error names its driver. Nothing in the model changes. 'save' keeps it in the document: the app and the web view can then play it. Run a kept one by 'name'.",
+        props: r#"{"doc":null,"component":null,"action":{"type":"string","enum":["run","save","list","delete"],"description":"default run"},"joint":{"type":"string","description":"joint to drive"},"freedom":{"type":"string","description":"rot, x, y or z; default the joint's first"},"param":{"type":"string","description":"drive a parameter instead (joints follow, shapes are not rebuilt)"},"from":{"description":"start value; default the lower limit, or 0 for turns"},"to":{"description":"end value; default the upper limit, or a full turn"},"steps":{"type":"integer","description":"equal intervals, a whole number 1 to 360, default 24; the parts are placed at steps + 1 positions and collisions are looked for there only"},"check":{"type":"boolean","description":"look for collisions; default true for run"},"min_volume":{"type":"number","description":"smallest overlap that counts, mm3, default 0.01"},"name":{"type":"string","description":"name to keep it under, or of a kept motion"},"seconds":{"type":"number","description":"playing time, default 4"},"frames":{"type":"boolean","description":"also return the placements per step"}}"#,
         required: &[], read: false, run: motion,
     },
     Tool {

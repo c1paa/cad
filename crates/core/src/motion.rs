@@ -48,11 +48,34 @@ pub struct Run {
     pub problems: Vec<(usize, String)>,
     /// pairs that were watched for collisions
     pub watched: usize,
+    /// whether collisions were looked for at all
+    pub checked: bool,
 }
 
 /// Reads {joint, freedom, param, from, to, steps} against a model.
+/// How many equal intervals: a whole number from 1 to 360, 24 when not given. Anything else is refused rather than
+/// quietly replaced, so that a study never covers other positions than the ones asked for.
+pub fn steps_of(v: &Value) -> R<usize> {
+    const MAX: u64 = 360;
+    let bad = || format!("steps: {v} is not a whole number of intervals from 1 to {MAX}");
+    let n = match v {
+        Value::Null => return Ok(24),
+        Value::Number(n) => match (n.as_u64(), n.as_f64()) {
+            (Some(k), _) => k,
+            (None, Some(f)) if f.fract() == 0.0 && f >= 1.0 => f as u64,
+            _ => return Err(bad()),
+        },
+        Value::String(s) => s.trim().parse::<u64>().map_err(|_| bad())?,
+        _ => return Err(bad()),
+    };
+    if !(1..=MAX).contains(&n) {
+        return Err(bad());
+    }
+    Ok(n as usize)
+}
+
 pub fn plan(v: &View, p: &Value) -> R<Plan> {
-    let steps = p["steps"].as_u64().unwrap_or(24).clamp(1, 360) as usize;
+    let steps = steps_of(&p["steps"])?;
     let sc = v.scope();
     let num = |k: &str| -> R<Option<f64>> { if p[k].is_null() { Ok(None) } else { sc.num(&p[k]).map(Some).map_err(|e| format!("{k}: {e}")) } };
     if let Some(n) = p["param"].as_str() {
@@ -64,6 +87,12 @@ pub fn plan(v: &View, p: &Value) -> R<Plan> {
     let r = p["joint"].as_str().ok_or("give the 'joint' to drive, or a 'param'")?;
     let all: Vec<_> = v.comps.values().flat_map(|c| &c.joints).filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())).collect();
     let j = all.iter().find(|j| j.id == r || j.name.eq_ignore_ascii_case(r)).ok_or_else(|| format!("no joint '{r}'. Joints: {}", all.iter().map(|j| format!("{} ({})", j.name, j.ty)).collect::<Vec<_>>().join(", ")))?;
+    // a joint that a coupling moves cannot be driven: its driver can
+    let joints = v.comps.get(&j.parent).map_or(&[][..], |c| &c.joints[..]);
+    if let Some(cp) = joints.iter().find(|c| asm::COUPLINGS.contains(&c.ty.as_str()) && c.p.get("b").and_then(|x| x.as_str()) == Some(j.id.as_str())) {
+        let driver = cp.p.get("a").and_then(|x| x.as_str()).and_then(|a| joints.iter().find(|x| x.id == a)).map_or("its driving joint".to_string(), |x| format!("'{}'", x.name));
+        return Err(format!("'{}' follows {driver} through the {} coupling '{}', so it cannot be driven; drive {driver} instead", j.name, cp.ty, cp.name));
+    }
     let free = asm::freedoms(&j.ty);
     let f = match p["freedom"].as_str() {
         Some(f) => free.iter().copied().find(|x| *x == f).ok_or_else(|| format!("'{}' has no '{f}'; it has {}", j.name, free.join(", ")))?,
@@ -212,7 +241,7 @@ pub fn run(snap: &Snap, top: &str, p: &Plan, check: bool, min_volume: f64) -> R<
         hits.sort_by(|x, y| x.steps[0].cmp(&y.steps[0]).then(y.volume.total_cmp(&x.volume)));
     }
     problems.dedup_by(|a, b| a.1 == b.1);
-    Ok(Run { plan: p.clone(), values, frames, names, hits, problems, watched })
+    Ok(Run { plan: p.clone(), values, frames, names, hits, problems, watched, checked: check })
 }
 
 fn ranges(steps: &[usize]) -> Vec<(usize, usize)> {
@@ -262,7 +291,10 @@ pub fn words(r: &Run) -> String {
             moved.push(t);
         }
     }
-    if moved.is_empty() {
+    let same = r.frames.windows(2).all(|w| w[0].len() == w[1].len() && w[0].iter().all(|(k, x)| w[1].get(k).is_some_and(|y| x.0.iter().zip(y.0.iter()).all(|(a, b)| (a - b).abs() < 1e-7))));
+    if moved.is_empty() && same && p.from != p.to && r.values.len() > 1 {
+        s += &format!("the {} positions checked put every part in the same place (each step is a whole turn), so nothing is seen to move: use more steps\n", r.values.len());
+    } else if moved.is_empty() {
         s += "nothing moves: is the driven joint tied to the parts, and is something grounded?\n";
     } else {
         s += &format!("moves:\n{}\n", moved.join("\n"));
@@ -273,9 +305,12 @@ pub fn words(r: &Run) -> String {
             s += &format!("  step {k} ({}{unit}): {e}\n", num(r.values[*k]));
         }
     }
+    if r.watched == 0 && !r.values.is_empty() && r.checked {
+        s += &format!("no collisions were looked for: no two parts move against each other at the {} positions checked\n", r.values.len());
+    }
     if r.watched > 0 {
         if r.hits.is_empty() {
-            s += &format!("no collisions among {} pairs that move against each other\n", r.watched);
+            s += &format!("no collisions at the {} positions checked, among {} pairs that move against each other; between those positions it was not checked\n", r.values.len(), r.watched);
         } else {
             s += "collisions:\n";
             for h in &r.hits {
@@ -285,6 +320,23 @@ pub fn words(r: &Run) -> String {
         }
     }
     s
+}
+
+/// What a run looked at, for a reader that must not take it for more: the driven value, its unit, the range, the
+/// intervals and the positions. Collisions are looked for at these positions only, not in between.
+pub fn checked(r: &Run, collisions: bool) -> Value {
+    let p = &r.plan;
+    let (driven, freedom, unit) = match &p.drive {
+        Drive::Joint { name, free, .. } => (json!({"joint": name}), json!(free), if matches!(*free, "rot" | "rx" | "ry") { "deg" } else { "mm" }),
+        Drive::Param { name } => (json!({"param": name}), Value::Null, ""),
+    };
+    let step = if p.steps == 0 { 0.0 } else { (p.to - p.from) / p.steps as f64 };
+    json!({
+        "driven": driven, "freedom": freedom, "unit": unit, "from": p.from, "to": p.to,
+        "steps": p.steps, "positions": r.values.len(), "every": (step * 1e6).round() / 1e6,
+        "collisions_checked": collisions, "pairs_watched": r.watched, "method": "positions",
+        "note": "parts are placed and tested at these positions only; a collision between two of them is not found",
+    })
 }
 
 /// Frames as the viewers take them: {path: 12 numbers} per step.
