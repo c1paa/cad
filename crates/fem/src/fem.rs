@@ -89,9 +89,20 @@ const M: usize = 81;
 
 /// Quadratic functions on 0..1 with nodes at 0, 1/2, 1, and their slopes.
 fn q(t: f64) -> ([f64; 3], [f64; 3]) {
-    ([(1.0 - t) * (1.0 - 2.0 * t), 4.0 * t * (1.0 - t), t * (2.0 * t - 1.0)], [4.0 * t - 3.0, 4.0 - 8.0 * t, 4.0 * t - 1.0])
+    (
+        [
+            (1.0 - t) * (1.0 - 2.0 * t),
+            4.0 * t * (1.0 - t),
+            t * (2.0 * t - 1.0),
+        ],
+        [4.0 * t - 3.0, 4.0 - 8.0 * t, 4.0 * t - 1.0],
+    )
 }
-const G3: [(f64, f64); 3] = [(0.1127016653792583, 5.0 / 18.0), (0.5, 8.0 / 18.0), (0.8872983346207417, 5.0 / 18.0)];
+const G3: [(f64, f64); 3] = [
+    (0.1127016653792583, 5.0 / 18.0),
+    (0.5, 8.0 / 18.0),
+    (0.8872983346207417, 5.0 / 18.0),
+];
 
 struct Shape27 {
     n: [f64; N],
@@ -99,7 +110,10 @@ struct Shape27 {
 }
 fn shape(p: [f64; 3], h: DVec3) -> Shape27 {
     let (x, y, z) = (q(p[0]), q(p[1]), q(p[2]));
-    let mut s = Shape27 { n: [0.0; N], d: [[0.0; N]; 3] };
+    let mut s = Shape27 {
+        n: [0.0; N],
+        d: [[0.0; N]; 3],
+    };
     for k in 0..3 {
         for j in 0..3 {
             for i in 0..3 {
@@ -151,7 +165,9 @@ impl Slopes {
                 let tr = (0..3).map(|c| g[(3 * i + c) * M + 3 * j + c]).sum::<f64>() * mu;
                 for a in 0..3 {
                     for b in 0..3 {
-                        out[(3 * i + a) * M + 3 * j + b] += la * g[(3 * i + a) * M + 3 * j + b] + mu * g[(3 * i + b) * M + 3 * j + a] + if a == b { tr } else { 0.0 };
+                        out[(3 * i + a) * M + 3 * j + b] += la * g[(3 * i + a) * M + 3 * j + b]
+                            + mu * g[(3 * i + b) * M + 3 * j + a]
+                            + if a == b { tr } else { 0.0 };
                     }
                 }
             }
@@ -202,14 +218,25 @@ impl Grid {
 fn refine(t: &mut Vec<([DVec3; 3], [DVec3; 3], (u32, u32))>, most: f64, limit: usize) {
     loop {
         let m2 = most * most;
-        if t.len() > limit || !t.iter().any(|x| (0..3).any(|i| x.0[i].distance_squared(x.0[(i + 1) % 3]) > m2)) {
+        if t.len() > limit
+            || !t
+                .iter()
+                .any(|x| (0..3).any(|i| x.0[i].distance_squared(x.0[(i + 1) % 3]) > m2))
+        {
             return;
         }
         *t = t
             .par_iter()
             .flat_map_iter(|(p, n, f)| {
-                let cut: Vec<bool> = (0..3).map(|i| p[i].distance_squared(p[(i + 1) % 3]) > m2).collect();
-                let mid = |i: usize| ((p[i] + p[(i + 1) % 3]) / 2.0, (n[i] + n[(i + 1) % 3]).normalize_or_zero());
+                let cut: Vec<bool> = (0..3)
+                    .map(|i| p[i].distance_squared(p[(i + 1) % 3]) > m2)
+                    .collect();
+                let mid = |i: usize| {
+                    (
+                        (p[i] + p[(i + 1) % 3]) / 2.0,
+                        (n[i] + n[(i + 1) % 3]).normalize_or_zero(),
+                    )
+                };
                 let v = |i: usize| (p[i % 3], n[i % 3]);
                 let l: Vec<[(DVec3, DVec3); 3]> = match cut.iter().filter(|c| **c).count() {
                     0 => vec![[v(0), v(1), v(2)]],
@@ -223,10 +250,16 @@ fn refine(t: &mut Vec<([DVec3; 3], [DVec3; 3], (u32, u32))>, most: f64, limit: u
                         let (a, b) = (mid((i + 1) % 3), mid((i + 2) % 3));
                         vec![[v(i), v(i + 1), a], [v(i), a, b], [b, a, v(i + 2)]]
                     }
-                    _ => vec![[v(0), mid(0), mid(2)], [mid(0), v(1), mid(1)], [mid(2), mid(1), v(2)], [mid(0), mid(1), mid(2)]],
+                    _ => vec![
+                        [v(0), mid(0), mid(2)],
+                        [mid(0), v(1), mid(1)],
+                        [mid(2), mid(1), v(2)],
+                        [mid(0), mid(1), mid(2)],
+                    ],
                 };
                 let f = *f;
-                l.into_iter().map(move |x| ([x[0].0, x[1].0, x[2].0], [x[0].1, x[1].1, x[2].1], f))
+                l.into_iter()
+                    .map(move |x| ([x[0].0, x[1].0, x[2].0], [x[0].1, x[1].1, x[2].1], f))
             })
             .collect();
     }
@@ -287,7 +320,17 @@ fn inv3(m: [f64; 9]) -> [f64; 9] {
     let (x, y, z) = (c(4, 8, 5, 7), c(5, 6, 3, 8), c(3, 7, 4, 6));
     let det = m[0] * x + m[1] * y + m[2] * z;
     let k = if det.abs() > 0.0 { 1.0 / det } else { 0.0 };
-    [x * k, c(2, 7, 1, 8) * k, c(1, 5, 2, 4) * k, y * k, c(0, 8, 2, 6) * k, c(2, 3, 0, 5) * k, z * k, c(1, 6, 0, 7) * k, c(0, 4, 1, 3) * k]
+    [
+        x * k,
+        c(2, 7, 1, 8) * k,
+        c(1, 5, 2, 4) * k,
+        y * k,
+        c(0, 8, 2, 6) * k,
+        c(2, 3, 0, 5) * k,
+        z * k,
+        c(1, 6, 0, 7) * k,
+        c(0, 4, 1, 3) * k,
+    ]
 }
 
 /// Inverse of a symmetric positive matrix in place.
@@ -321,7 +364,10 @@ fn eigen<const K: usize>(mut a: [[f64; K]; K]) -> ([f64; K], [[f64; K]; K]) {
     let mut v = [[0.0; K]; K];
     (0..K).for_each(|i| v[i][i] = 1.0);
     for _ in 0..60 {
-        let off: f64 = (0..K).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| a[i][j] * a[i][j]).sum();
+        let off: f64 = (0..K)
+            .flat_map(|i| (0..i).map(move |j| (i, j)))
+            .map(|(i, j)| a[i][j] * a[i][j])
+            .sum();
         if off < 1e-30 {
             break;
         }
@@ -355,7 +401,11 @@ fn eigen<const K: usize>(mut a: [[f64; K]; K]) -> ([f64; K], [[f64; K]; K]) {
 }
 
 /// Points of a triangle for integration of degree 2, as weights of the corners.
-const T3: [[f64; 3]; 3] = [[2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0], [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0], [1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0]];
+const T3: [[f64; 3]; 3] = [
+    [2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0],
+    [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0],
+    [1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0],
+];
 
 pub fn solve(p: &Problem) -> R<Answer> {
     if p.parts.is_empty() {
@@ -366,15 +416,32 @@ pub fn solve(p: &Problem) -> R<Answer> {
     let (lo, hi) = tris.bounds();
     let size = hi - lo;
     // how fine: the wanted number of cells, counting those that the surface crosses
-    let area: f64 = tris.v.iter().map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0).sum();
-    let vol: f64 = tris.v.iter().map(|t| t[0].dot(t[1].cross(t[2])) / 6.0).sum::<f64>().abs();
+    let area: f64 = tris
+        .v
+        .iter()
+        .map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0)
+        .sum();
+    let vol: f64 = tris
+        .v
+        .iter()
+        .map(|t| t[0].dot(t[1].cross(t[2])) / 6.0)
+        .sum::<f64>()
+        .abs();
     let mut h = size.max_element();
     while vol / h.powi(3) + 0.55 * area / (h * h) < p.cells as f64 {
         h *= 0.97;
     }
     // whole cells along every side, so that boxes are met exactly
     let n: [usize; 3] = std::array::from_fn(|i| ((size[i] / h - 0.02).ceil() as usize).max(1));
-    let g = Grid { lo, h: DVec3::new(size.x / n[0] as f64, size.y / n[1] as f64, size.z / n[2] as f64), n };
+    let g = Grid {
+        lo,
+        h: DVec3::new(
+            size.x / n[0] as f64,
+            size.y / n[1] as f64,
+            size.z / n[2] as f64,
+        ),
+        n,
+    };
     let h3 = g.h.x * g.h.y * g.h.z;
     let total = n[0] * n[1] * n[2];
     if total > 60_000_000 {
@@ -450,7 +517,14 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 }
                 if !is_cut[g.id([x, y, z])] {
                     if let Some(m) = on.iter().position(|v| *v > 0) {
-                        out.push(Cell { at: [x, y, z], k: Stiff::Full(m), nodes: [0; N], part: 1.0, mat: m, spots: vec![] });
+                        out.push(Cell {
+                            at: [x, y, z],
+                            k: Stiff::Full(m),
+                            nodes: [0; N],
+                            part: 1.0,
+                            mat: m,
+                            spots: vec![],
+                        });
                     }
                 }
             }
@@ -471,7 +545,13 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 let a = nn.length() / 2.0;
                 w += (nn / (2.0 * a)).abs() * a.min(g.h.max_element().powi(2));
             }
-            let ax = if w.x >= w.y && w.x >= w.z { 0 } else if w.y >= w.z { 1 } else { 2 };
+            let ax = if w.x >= w.y && w.x >= w.z {
+                0
+            } else if w.y >= w.z {
+                1
+            } else {
+                2
+            };
             let (a, b) = ((ax + 1) % 3, (ax + 2) % 3);
             let mut per_mat: Vec<(usize, Slopes, f64)> = vec![];
             // middle and amount of the material in each eighth
@@ -492,7 +572,11 @@ pub fn solve(p: &Problem) -> R<Answer> {
                         let (s, e) = (from.max(z0), to.min(z1));
                         if e - s > 1e-9 * g.h[ax] {
                             if let Some(m) = on.iter().position(|v| *v > 0) {
-                                let i = per_mat.iter().position(|x| x.0 == m).unwrap_or_else(|| { per_mat.push((m, Slopes { rows: vec![] }, 0.0)); per_mat.len() - 1 });
+                                let i =
+                                    per_mat.iter().position(|x| x.0 == m).unwrap_or_else(|| {
+                                        per_mat.push((m, Slopes { rows: vec![] }, 0.0));
+                                        per_mat.len() - 1
+                                    });
                                 let share = (e - s) / g.h[ax];
                                 per_mat[i].2 += wt * share;
                                 for (t, wz) in G3 {
@@ -502,7 +586,9 @@ pub fn solve(p: &Problem) -> R<Answer> {
                                     q[b] = tv;
                                     let w = wt * wz * share;
                                     per_mat[i].1.add(&shape(q, g.h), w * h3);
-                                    let o = &mut oct[(q[0] > 0.5) as usize + 2 * (q[1] > 0.5) as usize + 4 * (q[2] > 0.5) as usize];
+                                    let o = &mut oct[(q[0] > 0.5) as usize
+                                        + 2 * (q[1] > 0.5) as usize
+                                        + 4 * (q[2] > 0.5) as usize];
                                     (0..3).for_each(|d| o.0[d] += q[d] * w);
                                     o.1 += w;
                                     o.2 = m;
@@ -522,14 +608,32 @@ pub fn solve(p: &Problem) -> R<Answer> {
             }
             let main = per_mat.iter().max_by(|x, y| x.2.total_cmp(&y.2)).unwrap().0;
             if part > 1.0 - 1e-9 && per_mat.len() == 1 {
-                return Some(Cell { at: c, k: Stiff::Full(main), nodes: [0; N], part: 1.0, mat: main, spots: vec![] });
+                return Some(Cell {
+                    at: c,
+                    k: Stiff::Full(main),
+                    nodes: [0; N],
+                    part: 1.0,
+                    mat: main,
+                    spots: vec![],
+                });
             }
             // a trace of material outside keeps the equations solvable
             let mut k: Vec<f64> = full[main].iter().map(|x| x * 1e-6).collect();
             for (m, s, _) in &per_mat {
                 s.stiffness(&p.parts[*m].2, &mut k);
             }
-            Some(Cell { at: c, k: Stiff::Own(k.into_boxed_slice()), nodes: [0; N], part, mat: main, spots: oct.into_iter().filter(|o| o.1 > 1e-9).map(|(p, w, m)| (p.map(|x| x / w), w, m)).collect() })
+            Some(Cell {
+                at: c,
+                k: Stiff::Own(k.into_boxed_slice()),
+                nodes: [0; N],
+                part,
+                mat: main,
+                spots: oct
+                    .into_iter()
+                    .filter(|o| o.1 > 1e-9)
+                    .map(|(p, w, m)| (p.map(|x| x / w), w, m))
+                    .collect(),
+            })
         })
         .collect();
     cells.extend(cross);
@@ -546,7 +650,11 @@ pub fn solve(p: &Problem) -> R<Answer> {
     for (ci, c) in cells.iter_mut().enumerate() {
         cell_at[c.at[0] + n[0] * (c.at[1] + n[1] * c.at[2])] = ci as u32;
         for l in 0..N {
-            let q = [2 * c.at[0] + l % 3, 2 * c.at[1] + l / 3 % 3, 2 * c.at[2] + l / 9];
+            let q = [
+                2 * c.at[0] + l % 3,
+                2 * c.at[1] + l / 3 % 3,
+                2 * c.at[2] + l / 9,
+            ];
             let s = &mut node[q[0] + nn[0] * (q[1] + nn[1] * q[2])];
             if *s == u32::MAX {
                 *s = lat.len() as u32;
@@ -572,13 +680,17 @@ pub fn solve(p: &Problem) -> R<Answer> {
         None
     };
     let pieces = |f: &Faces| -> Vec<([DVec3; 3], DVec3)> {
-        let mut t: Vec<_> = (0..tris.v.len()).filter(|i| f.contains(&tris.of[*i])).map(|i| (tris.v[i], [tris.normal(i); 3], tris.of[i])).collect();
+        let mut t: Vec<_> = (0..tris.v.len())
+            .filter(|i| f.contains(&tris.of[*i]))
+            .map(|i| (tris.v[i], [tris.normal(i); 3], tris.of[i]))
+            .collect();
         refine(&mut t, g.h.min_element() * 0.6, 400_000);
         t.into_iter().map(|x| (x.0, x.1[0])).collect()
     };
     let mid = (lo + hi) / 2.0;
     let len = size.length() / 2.0;
-    let held: Vec<(Vec<([DVec3; 3], DVec3)>, Hold)> = p.holds.iter().map(|(f, k)| (pieces(f), *k)).collect();
+    let held: Vec<(Vec<([DVec3; 3], DVec3)>, Hold)> =
+        p.holds.iter().map(|(f, k)| (pieces(f), *k)).collect();
     let stiffest = p.parts.iter().map(|x| x.2.e).fold(0.0, f64::max);
     let beta = 2e3 * stiffest / g.h.min_element();
     let mut extra: std::collections::HashMap<usize, Vec<f64>> = Default::default();
@@ -587,7 +699,9 @@ pub fn solve(p: &Problem) -> R<Answer> {
             let a = (tri[1] - tri[0]).cross(tri[2] - tri[0]).length() / 2.0;
             for w in T3 {
                 let x = tri[0] * w[0] + tri[1] * w[1] + tri[2] * w[2];
-                let Some((ci, q)) = cell_of(x, *nr) else { continue };
+                let Some((ci, q)) = cell_of(x, *nr) else {
+                    continue;
+                };
                 let s = shape(q, g.h);
                 let e = extra.entry(ci).or_insert_with(|| vec![0.0; M * M]);
                 let b = beta * a / 3.0;
@@ -619,12 +733,26 @@ pub fn solve(p: &Problem) -> R<Answer> {
     let mut applied = DVec3::ZERO;
     for (f, push) in &p.pushes {
         let t = pieces(f);
-        let area: f64 = t.iter().map(|(t, _)| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0).sum();
+        let area: f64 = t
+            .iter()
+            .map(|(t, _)| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0)
+            .sum();
         if area <= 0.0 {
             return Err("a load has no face to act on".into());
         }
         // a moment becomes forces across the radius, growing with it
-        let polar: f64 = if let Push::Moment(o, d, _) = push { t.iter().map(|(t, _)| { let c = (t[0] + t[1] + t[2]) / 3.0 - *o; (c - *d * c.dot(*d)).length_squared() * (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0 }).sum() } else { 1.0 };
+        let polar: f64 = if let Push::Moment(o, d, _) = push {
+            t.iter()
+                .map(|(t, _)| {
+                    let c = (t[0] + t[1] + t[2]) / 3.0 - *o;
+                    (c - *d * c.dot(*d)).length_squared()
+                        * (t[1] - t[0]).cross(t[2] - t[0]).length()
+                        / 2.0
+                })
+                .sum()
+        } else {
+            1.0
+        };
         if polar <= 1e-12 {
             return Err("the moment has no lever arm on its face".into());
         }
@@ -638,7 +766,9 @@ pub fn solve(p: &Problem) -> R<Answer> {
                     Push::Moment(o, d, v) => d.cross(x - *o) * (*v / polar),
                 } * (a / 3.0);
                 applied += tr;
-                let Some((ci, q)) = cell_of(x, *nr) else { continue };
+                let Some((ci, q)) = cell_of(x, *nr) else {
+                    continue;
+                };
                 let s = shape(q, g.h);
                 for (l, nd) in cells[ci].nodes.iter().enumerate() {
                     for c in 0..3 {
@@ -650,7 +780,18 @@ pub fn solve(p: &Problem) -> R<Answer> {
     }
     if p.gravity != DVec3::ZERO {
         // the weight of a cell acts in its middle: exact enough for a smooth load
-        let w27 = { let mut w = [0.0; N]; for a in G3 { for b in G3 { for c in G3 { let s = shape([a.0, b.0, c.0], g.h); (0..N).for_each(|i| w[i] += s.n[i] * a.1 * b.1 * c.1); } } } w };
+        let w27 = {
+            let mut w = [0.0; N];
+            for a in G3 {
+                for b in G3 {
+                    for c in G3 {
+                        let s = shape([a.0, b.0, c.0], g.h);
+                        (0..N).for_each(|i| w[i] += s.n[i] * a.1 * b.1 * c.1);
+                    }
+                }
+            }
+            w
+        };
         for c in &cells {
             let f = p.gravity * (p.parts[c.mat].2.density * 1e-6 * h3 * c.part);
             applied += f;
@@ -684,10 +825,18 @@ pub fn solve(p: &Problem) -> R<Answer> {
             for (tri, nr) in t {
                 let a = (tri[1] - tri[0]).cross(tri[2] - tri[0]).length() / 2.0;
                 let x = (tri[0] + tri[1] + tri[2]) / 3.0;
-                let Some((ci, _)) = cell_of(x, *nr) else { continue };
+                let Some((ci, _)) = cell_of(x, *nr) else {
+                    continue;
+                };
                 let r = (x - mid) / len;
-                let m = stiff.entry(root(&mut up, cells[ci].nodes[0])).or_insert([[0.0; 6]; 6]);
-                for d in if *k == Hold::Fixed { vec![DVec3::X, DVec3::Y, DVec3::Z] } else { vec![*nr] } {
+                let m = stiff
+                    .entry(root(&mut up, cells[ci].nodes[0]))
+                    .or_insert([[0.0; 6]; 6]);
+                for d in if *k == Hold::Fixed {
+                    vec![DVec3::X, DVec3::Y, DVec3::Z]
+                } else {
+                    vec![*nr]
+                } {
                     let rd = r.cross(d);
                     let v = [d.x, d.y, d.z, rd.x, rd.y, rd.z];
                     for i in 0..6 {
@@ -708,27 +857,66 @@ pub fn solve(p: &Problem) -> R<Answer> {
         }
         for (r, _) in &groups {
             let Some(m) = stiff.get(r) else {
-                return Err(if groups.len() == 1 { "nothing holds the part: add a support".into() } else { "a part is connected to no support: parts are bonded where they touch, so check that they do, or add a support to each".into() });
+                return Err(if groups.len() == 1 {
+                    "nothing holds the part: add a support".into()
+                } else {
+                    "a part is connected to no support: parts are bonded where they touch, so check that they do, or add a support to each".into()
+                });
             };
             let (w, v) = eigen(*m);
             let top = w.iter().fold(0.0f64, |a, b| a.max(*b));
             if let Some(i) = (0..6).find(|i| w[*i] < 1e-7 * top) {
-                let (t, rr) = (DVec3::new(v[0][i], v[1][i], v[2][i]), DVec3::new(v[3][i], v[4][i], v[5][i]));
-                let name = |d: DVec3| { let a = d.abs(); if a.x > 0.9 * d.length() { "X".to_string() } else if a.y > 0.9 * d.length() { "Y".into() } else if a.z > 0.9 * d.length() { "Z".into() } else { let d = d.normalize(); format!("({:.2}, {:.2}, {:.2})", d.x, d.y, d.z) } };
-                return Err(format!("the part can still {}: add a support that stops it", if rr.length() > 0.3 { format!("turn about {}", name(rr)) } else { format!("move along {}", name(t)) }));
+                let (t, rr) = (
+                    DVec3::new(v[0][i], v[1][i], v[2][i]),
+                    DVec3::new(v[3][i], v[4][i], v[5][i]),
+                );
+                let name = |d: DVec3| {
+                    let a = d.abs();
+                    if a.x > 0.9 * d.length() {
+                        "X".to_string()
+                    } else if a.y > 0.9 * d.length() {
+                        "Y".into()
+                    } else if a.z > 0.9 * d.length() {
+                        "Z".into()
+                    } else {
+                        let d = d.normalize();
+                        format!("({:.2}, {:.2}, {:.2})", d.x, d.y, d.z)
+                    }
+                };
+                return Err(format!(
+                    "the part can still {}: add a support that stops it",
+                    if rr.length() > 0.3 {
+                        format!("turn about {}", name(rr))
+                    } else {
+                        format!("move along {}", name(t))
+                    }
+                ));
             }
         }
     }
 
     let mut colours = vec![vec![]; 8];
-    cells.iter().enumerate().for_each(|(i, c)| colours[c.at[0] % 2 + 2 * (c.at[1] % 2) + 4 * (c.at[2] % 2)].push(i));
-    let sys = System { cells, full, colours, n: dof };
+    cells
+        .iter()
+        .enumerate()
+        .for_each(|(i, c)| colours[c.at[0] % 2 + 2 * (c.at[1] % 2) + 4 * (c.at[2] % 2)].push(i));
+    let sys = System {
+        cells,
+        full,
+        colours,
+        n: dof,
+    };
     let (u, rounds) = cg(&sys, &rhs, &lat, nn)?;
     let energy: f64 = u.par_iter().zip(&rhs).map(|(a, b)| a * b).sum();
 
     // --- stresses: known best inside the cells, carried to the surface by a polynomial through the neighbourhood
     const S: f64 = 0.21132486540518713;
-    let usual: Vec<([f64; 3], Shape27)> = (0..8).map(|i| { let p = [0, 1, 2].map(|d| if i >> d & 1 == 1 { 1.0 - S } else { S }); (p, shape(p, g.h)) }).collect();
+    let usual: Vec<([f64; 3], Shape27)> = (0..8)
+        .map(|i| {
+            let p = [0, 1, 2].map(|d| if i >> d & 1 == 1 { 1.0 - S } else { S });
+            (p, shape(p, g.h))
+        })
+        .collect();
     type Spot = (DVec3, [f64; 6], f64, usize);
     let spots: Vec<Vec<Spot>> = sys
         .cells
@@ -737,10 +925,23 @@ pub fn solve(p: &Problem) -> R<Answer> {
             let o = g.corner(c.at);
             let pt = |q: [f64; 3]| o + g.h * DVec3::from_array(q);
             if c.spots.is_empty() {
-                usual.iter().map(|(q, s)| (pt(*q), stress(s, c, &u, &p.parts[c.mat].2), 0.125, c.mat)).collect()
+                usual
+                    .iter()
+                    .map(|(q, s)| (pt(*q), stress(s, c, &u, &p.parts[c.mat].2), 0.125, c.mat))
+                    .collect()
             } else {
                 // hardly filled cells say little about the stress
-                c.spots.iter().map(|(q, w, m)| (pt(*q), stress(&shape(*q, g.h), c, &u, &p.parts[*m].2), w * c.part, *m)).collect()
+                c.spots
+                    .iter()
+                    .map(|(q, w, m)| {
+                        (
+                            pt(*q),
+                            stress(&shape(*q, g.h), c, &u, &p.parts[*m].2),
+                            w * c.part,
+                            *m,
+                        )
+                    })
+                    .collect()
             }
         })
         .collect();
@@ -759,7 +960,18 @@ pub fn solve(p: &Problem) -> R<Answer> {
                     for (q, s, w, _) in spots[ci as usize].iter().filter(|s| s.3 == part) {
                         let d = (*q - x) / g.h;
                         let w = w * (-2.0 * d.length_squared()).exp();
-                        let f = [1.0, d.x, d.y, d.z, d.x * d.x, d.y * d.y, d.z * d.z, d.x * d.y, d.y * d.z, d.z * d.x];
+                        let f = [
+                            1.0,
+                            d.x,
+                            d.y,
+                            d.z,
+                            d.x * d.x,
+                            d.y * d.y,
+                            d.z * d.z,
+                            d.x * d.y,
+                            d.y * d.z,
+                            d.z * d.x,
+                        ];
                         for p in 0..10 {
                             let wf = w * f[p];
                             for q in 0..=p {
@@ -787,7 +999,11 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 for k in 0..q {
                     v -= a[p][k] * a[q][k];
                 }
-                a[p][q] = if p == q { v.max(1e-300).sqrt() } else { v / a[q][q] };
+                a[p][q] = if p == q {
+                    v.max(1e-300).sqrt()
+                } else {
+                    v / a[q][q]
+                };
             }
             for c in 0..6 {
                 let mut v = b[p][c];
@@ -813,20 +1029,44 @@ pub fn solve(p: &Problem) -> R<Answer> {
     for (bi, (m, x, _)) in p.parts.iter().enumerate() {
         for f in 0..m.face_start.len() - 1 {
             for t in m.idx[m.face_start[f] as usize..m.face_start[f + 1] as usize].chunks_exact(3) {
-                let v = |i: u32| { let q = m.pos[i as usize]; x.pt(DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)) };
-                let w = |i: u32| { let q = m.nrm[i as usize]; x.dir(DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)) };
-                surf.push(([v(t[0]), v(t[1]), v(t[2])], [w(t[0]), w(t[1]), w(t[2])], (bi as u32, f as u32)));
+                let v = |i: u32| {
+                    let q = m.pos[i as usize];
+                    x.pt(DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64))
+                };
+                let w = |i: u32| {
+                    let q = m.nrm[i as usize];
+                    x.dir(DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64))
+                };
+                surf.push((
+                    [v(t[0]), v(t[1]), v(t[2])],
+                    [w(t[0]), w(t[1]), w(t[2])],
+                    (bi as u32, f as u32),
+                ));
             }
         }
     }
     refine(&mut surf, g.h.max_element() * 0.8, 300_000);
-    let hold_tris = Tris::new(&refs).only(&p.holds.iter().flat_map(|h| h.0.iter().copied()).collect::<Vec<_>>());
+    let hold_tris = Tris::new(&refs).only(
+        &p.holds
+            .iter()
+            .flat_map(|h| h.0.iter().copied())
+            .collect::<Vec<_>>(),
+    );
     let mut fl = Field::default();
     let mut seen: std::collections::HashMap<([i64; 3], [i32; 3], u32), u32> = Default::default();
-    let key = |p: DVec3| (p / (g.h.min_element() * 1e-4)).round().to_array().map(|v| v as i64);
+    let key = |p: DVec3| {
+        (p / (g.h.min_element() * 1e-4))
+            .round()
+            .to_array()
+            .map(|v| v as i64)
+    };
     for (t, nr, of) in &surf {
         for i in 0..3 {
-            let k = (key(t[i]), (nr[i] * 50.0).round().to_array().map(|v| v as i32), of.0);
+            let k = (
+                key(t[i]),
+                (nr[i] * 50.0).round().to_array().map(|v| v as i32),
+                of.0,
+            );
             let id = *seen.entry(k).or_insert_with(|| {
                 fl.pos.push(t[i].as_vec3().to_array());
                 fl.nrm.push(nr[i].as_vec3().to_array());
@@ -842,10 +1082,20 @@ pub fn solve(p: &Problem) -> R<Answer> {
         .map(|i| {
             let x = glam::Vec3::from_array(fl.pos[i]).as_dvec3();
             let nr = glam::Vec3::from_array(fl.nrm[i]).as_dvec3();
-            let Some((ci, q)) = cell_of(x, nr) else { return ([0.0; 3], 0.0, true) };
+            let Some((ci, q)) = cell_of(x, nr) else {
+                return ([0.0; 3], 0.0, true);
+            };
             let c = &sys.cells[ci];
             let s = shape(q, g.h);
-            let d: DVec3 = c.nodes.iter().enumerate().map(|(l, nd)| { let k = 3 * *nd as usize; DVec3::new(u[k], u[k + 1], u[k + 2]) * s.n[l] }).sum();
+            let d: DVec3 = c
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(l, nd)| {
+                    let k = 3 * *nd as usize;
+                    DVec3::new(u[k], u[k + 1], u[k + 2]) * s.n[l]
+                })
+                .sum();
             let sg = smooth(x, c.at, fl.part[i] as usize);
             let near = hold_tris.distance_to(x, 1.5 * g.h.max_element()).is_some();
             (d.as_vec3().to_array(), mises(&sg) as f32, near)
@@ -865,16 +1115,39 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 let a = (tri[1] - tri[0]).cross(tri[2] - tri[0]).length() / 2.0;
                 for w in T3 {
                     let x = tri[0] * w[0] + tri[1] * w[1] + tri[2] * w[2];
-                    let Some((ci, q)) = cell_of(x, *nr) else { continue };
+                    let Some((ci, q)) = cell_of(x, *nr) else {
+                        continue;
+                    };
                     let s = shape(q, g.h);
-                    let d: DVec3 = sys.cells[ci].nodes.iter().enumerate().map(|(l, nd)| { let k = 3 * *nd as usize; DVec3::new(u[k], u[k + 1], u[k + 2]) * s.n[l] }).sum();
-                    f -= (if *k == Hold::Fixed { d } else { *nr * d.dot(*nr) }) * (beta * a / 3.0);
+                    let d: DVec3 = sys.cells[ci]
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .map(|(l, nd)| {
+                            let k = 3 * *nd as usize;
+                            DVec3::new(u[k], u[k + 1], u[k + 2]) * s.n[l]
+                        })
+                        .sum();
+                    f -= (if *k == Hold::Fixed {
+                        d
+                    } else {
+                        *nr * d.dot(*nr)
+                    }) * (beta * a / 3.0);
                 }
             }
             f
         })
         .collect();
-    Ok(Answer { field: fl, cell: g.h, cells: sys.cells.len(), unknowns: dof, rounds, reactions, applied, energy })
+    Ok(Answer {
+        field: fl,
+        cell: g.h,
+        cells: sys.cells.len(),
+        unknowns: dof,
+        rounds,
+        reactions,
+        applied,
+        energy,
+    })
 }
 
 fn stress(s: &Shape27, c: &Cell, u: &[f64], m: &Material) -> [f64; 6] {
@@ -889,10 +1162,19 @@ fn stress(s: &Shape27, c: &Cell, u: &[f64], m: &Material) -> [f64; 6] {
     }
     let mu = m.e / (2.0 * (1.0 + m.nu));
     let la = m.e * m.nu / ((1.0 + m.nu) * (1.0 - 2.0 * m.nu)) * (g[0][0] + g[1][1] + g[2][2]);
-    [la + 2.0 * mu * g[0][0], la + 2.0 * mu * g[1][1], la + 2.0 * mu * g[2][2], mu * (g[0][1] + g[1][0]), mu * (g[1][2] + g[2][1]), mu * (g[0][2] + g[2][0])]
+    [
+        la + 2.0 * mu * g[0][0],
+        la + 2.0 * mu * g[1][1],
+        la + 2.0 * mu * g[2][2],
+        mu * (g[0][1] + g[1][0]),
+        mu * (g[1][2] + g[2][1]),
+        mu * (g[0][2] + g[2][0]),
+    ]
 }
 fn mises(s: &[f64; 6]) -> f64 {
-    (0.5 * ((s[0] - s[1]).powi(2) + (s[1] - s[2]).powi(2) + (s[2] - s[0]).powi(2)) + 3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5])).sqrt()
+    (0.5 * ((s[0] - s[1]).powi(2) + (s[1] - s[2]).powi(2) + (s[2] - s[0]).powi(2))
+        + 3.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]))
+        .sqrt()
 }
 
 /// Conjugate gradients. The linear functions of the cells are solved directly in every round, which carries forces
@@ -915,13 +1197,28 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
             let q = [l % 3, l / 3 % 3, l / 9];
             let mut v = vec![(0usize, 1.0)];
             for (d, st) in [(0, 1), (1, 3), (2, 9)] {
-                v = v.into_iter().flat_map(|(i, w)| if q[d] == 1 { vec![(i, w / 2.0), (i + 2 * st, w / 2.0)] } else { vec![(i + q[d] * st, w)] }).collect();
+                v = v
+                    .into_iter()
+                    .flat_map(|(i, w)| {
+                        if q[d] == 1 {
+                            vec![(i, w / 2.0), (i + 2 * st, w / 2.0)]
+                        } else {
+                            vec![(i + q[d] * st, w)]
+                        }
+                    })
+                    .collect();
             }
             v
         })
         .collect();
-    let corners: Vec<usize> = (0..N).filter(|l| [l % 3, l / 3 % 3, l / 9].iter().all(|x| x % 2 == 0)).collect();
-    let cidx: Vec<usize> = { let mut m = vec![usize::MAX; N]; corners.iter().enumerate().for_each(|(i, l)| m[*l] = i); m };
+    let corners: Vec<usize> = (0..N)
+        .filter(|l| [l % 3, l / 3 % 3, l / 9].iter().all(|x| x % 2 == 0))
+        .collect();
+    let cidx: Vec<usize> = {
+        let mut m = vec![usize::MAX; N];
+        corners.iter().enumerate().for_each(|(i, l)| m[*l] = i);
+        m
+    };
     let mut up = vec![[(0u32, 0f64); 8]; lat.len()];
     for c in &a.cells {
         for l in 0..N {
@@ -977,9 +1274,12 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
     }
     drop(kc);
     let m = 3 * nc as usize;
-    let mat = SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &tr).map_err(|e| format!("{e:?}"))?;
+    let mat = SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &tr)
+        .map_err(|e| format!("{e:?}"))?;
     drop(tr);
-    let llt = mat.sp_cholesky(faer::Side::Lower).map_err(|_| "the equations cannot be solved: is every part held?")?;
+    let llt = mat
+        .sp_cholesky(faer::Side::Lower)
+        .map_err(|_| "the equations cannot be solved: is every part held?")?;
     // smoothing: the 3 x 3 block of every node
     let mut diag = vec![[0.0; 9]; lat.len()];
     for c in &a.cells {
@@ -994,21 +1294,39 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
     }
     diag.par_iter_mut().for_each(|d| *d = inv3(*d));
     // cells that the surface cuts tie their unknowns together so tightly that they are solved as one block each
-    let hard: Vec<usize> = (0..a.cells.len()).filter(|i| matches!(a.cells[*i].k, Stiff::Own(_))).collect();
+    let hard: Vec<usize> = (0..a.cells.len())
+        .filter(|i| matches!(a.cells[*i].k, Stiff::Own(_)))
+        .collect();
     let mut around: Vec<Vec<u32>> = vec![vec![]; lat.len()];
-    a.cells.iter().enumerate().for_each(|(i, c)| c.nodes.iter().for_each(|n| around[*n as usize].push(i as u32)));
+    a.cells.iter().enumerate().for_each(|(i, c)| {
+        c.nodes
+            .iter()
+            .for_each(|n| around[*n as usize].push(i as u32))
+    });
     let blocks: Vec<Box<[f32]>> = hard
         .par_iter()
         .map(|i| {
             let c = &a.cells[*i];
             let mut k = a.k(c).to_vec();
-            let mut nb: Vec<u32> = c.nodes.iter().flat_map(|n| around[*n as usize].iter().copied()).filter(|x| *x as usize != *i).collect();
+            let mut nb: Vec<u32> = c
+                .nodes
+                .iter()
+                .flat_map(|n| around[*n as usize].iter().copied())
+                .filter(|x| *x as usize != *i)
+                .collect();
             nb.sort_unstable();
             nb.dedup();
             for x in nb {
                 let d = &a.cells[x as usize];
                 let kd = a.k(d);
-                let common: Vec<(usize, usize)> = (0..N).filter_map(|l| d.nodes.iter().position(|y| *y == c.nodes[l]).map(|m| (l, m))).collect();
+                let common: Vec<(usize, usize)> = (0..N)
+                    .filter_map(|l| {
+                        d.nodes
+                            .iter()
+                            .position(|y| *y == c.nodes[l])
+                            .map(|m| (l, m))
+                    })
+                    .collect();
                 for (l, m) in &common {
                     for (l2, m2) in &common {
                         for p in 0..3 {
@@ -1025,9 +1343,17 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
         .collect();
     drop(around);
     let mut tied = vec![false; lat.len()];
-    hard.iter().for_each(|i| a.cells[*i].nodes.iter().for_each(|n| tied[*n as usize] = true));
+    hard.iter().for_each(|i| {
+        a.cells[*i]
+            .nodes
+            .iter()
+            .for_each(|n| tied[*n as usize] = true)
+    });
     let mut colours: Vec<Vec<usize>> = vec![vec![]; 8];
-    hard.iter().enumerate().for_each(|(b, i)| { let c = &a.cells[*i]; colours[c.at[0] % 2 + 2 * (c.at[1] % 2) + 4 * (c.at[2] % 2)].push(b) });
+    hard.iter().enumerate().for_each(|(b, i)| {
+        let c = &a.cells[*i];
+        colours[c.at[0] % 2 + 2 * (c.at[1] % 2) + 4 * (c.at[2] % 2)].push(b)
+    });
     let smooth = |r: &[f64], z: &mut [f64], w: f64| {
         struct P(*mut f64);
         unsafe impl Sync for P {}
@@ -1043,14 +1369,27 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
                 for (l, n) in c.nodes.iter().enumerate() {
                     for d in 0..3 {
                         let row = &blocks[*b][(3 * l + d) * M..(3 * l + d) * M + M];
-                        let s: f32 = row.chunks_exact(9).zip(x.chunks_exact(9)).map(|(a, b)| a.iter().zip(b).map(|(p, q)| p * q).sum::<f32>()).sum();
+                        let s: f32 = row
+                            .chunks_exact(9)
+                            .zip(x.chunks_exact(9))
+                            .map(|(a, b)| a.iter().zip(b).map(|(p, q)| p * q).sum::<f32>())
+                            .sum();
                         // cells of one colour have no common node
                         unsafe { *pz.0.add(3 * *n as usize + d) += s as f64 * 0.5 };
                     }
                 }
             });
         }
-        z.par_chunks_mut(3).zip(r.par_chunks(3)).zip(&diag).zip(&tied).filter(|x| !*x.1).for_each(|(((z, r), d), _)| (0..3).for_each(|i| z[i] += w * (d[3 * i] * r[0] + d[3 * i + 1] * r[1] + d[3 * i + 2] * r[2])));
+        z.par_chunks_mut(3)
+            .zip(r.par_chunks(3))
+            .zip(&diag)
+            .zip(&tied)
+            .filter(|x| !*x.1)
+            .for_each(|(((z, r), d), _)| {
+                (0..3).for_each(|i| {
+                    z[i] += w * (d[3 * i] * r[0] + d[3 * i + 1] * r[1] + d[3 * i + 2] * r[2])
+                })
+            });
     };
     let pre = |r: &[f64], z: &mut Vec<f64>| {
         use faer::linalg::solvers::Solve;
@@ -1071,7 +1410,12 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
         });
         smooth(r, z, 0.9);
     };
-    let dot = |x: &[f64], y: &[f64]| -> f64 { x.par_chunks(4096).zip(y.par_chunks(4096)).map(|(a, b)| a.iter().zip(b).map(|(p, q)| p * q).sum::<f64>()).sum() };
+    let dot = |x: &[f64], y: &[f64]| -> f64 {
+        x.par_chunks(4096)
+            .zip(y.par_chunks(4096))
+            .map(|(a, b)| a.iter().zip(b).map(|(p, q)| p * q).sum::<f64>())
+            .sum()
+    };
     let n = a.n;
     let mut x = vec![0.0; n];
     let mut r = b.to_vec();
@@ -1099,7 +1443,10 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
         rz = nz;
         d.par_iter_mut().zip(&z).for_each(|(d, z)| *d = z + be * *d);
     }
-    Err("the analysis does not settle: try a finer quality, or check for extremely thin walls".into())
+    Err(
+        "the analysis does not settle: try a finer quality, or check for extremely thin walls"
+            .into(),
+    )
 }
 
 #[cfg(test)]
@@ -1108,15 +1455,43 @@ mod tests {
     use tenon_kernel::{BoolOp, Frame, Shape};
 
     fn steel() -> Material {
-        Material { name: "steel".into(), e: 210_000.0, nu: 0.3, strength: 235.0, density: 7.85 }
+        Material {
+            name: "steel".into(),
+            e: 210_000.0,
+            nu: 0.3,
+            strength: 235.0,
+            density: 7.85,
+        }
     }
-    fn problem(s: &Shape, cells: usize, hold: impl Fn(DVec3, DVec3) -> bool, push: impl Fn(DVec3, DVec3) -> bool, p: Push) -> Problem {
+    fn problem(
+        s: &Shape,
+        cells: usize,
+        hold: impl Fn(DVec3, DVec3) -> bool,
+        push: impl Fn(DVec3, DVec3) -> bool,
+        p: Push,
+    ) -> Problem {
         let t = s.topo();
-        let f = |g: &dyn Fn(DVec3, DVec3) -> bool| -> Faces { t.faces.iter().enumerate().filter(|(_, f)| f.kind == "plane" && g(f.center, f.normal)).map(|(i, _)| (0, i as u32)).collect() };
-        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells }
+        let f = |g: &dyn Fn(DVec3, DVec3) -> bool| -> Faces {
+            t.faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.kind == "plane" && g(f.center, f.normal))
+                .map(|(i, _)| (0, i as u32))
+                .collect()
+        };
+        Problem {
+            parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())],
+            holds: vec![(f(&hold), Hold::Fixed)],
+            pushes: vec![(f(&push), p)],
+            gravity: DVec3::ZERO,
+            cells,
+        }
     }
     fn near(a: f64, b: f64, tol: f64, what: &str) {
-        println!("{what}: {a:.5} expected {b:.5}, {:+.2}%", (a / b - 1.0) * 100.0);
+        println!(
+            "{what}: {a:.5} expected {b:.5}, {:+.2}%",
+            (a / b - 1.0) * 100.0
+        );
         assert!((a / b - 1.0).abs() < tol, "{what}: {a} is not {b}");
     }
 
@@ -1129,17 +1504,71 @@ mod tests {
         let e = 210_000.0;
         // Timoshenko: bending and shear
         let want = f * l * l * l / (3.0 * e * i) + 1.2 * f * l / (e / 2.6 * b * h);
-        for (name, x) in [("straight", Xf::IDENTITY), ("turned", Xf::rotate(DVec3::ZERO, DVec3::new(1.0, 2.0, 0.5).normalize(), 31.0))] {
-            let s = Shape::cuboid(&Frame { o: DVec3::new(0.0, -b / 2.0, -h / 2.0), ..Frame::XY }, DVec3::new(l, b, h), "a").unwrap().transform(&x).unwrap();
+        for (name, x) in [
+            ("straight", Xf::IDENTITY),
+            (
+                "turned",
+                Xf::rotate(DVec3::ZERO, DVec3::new(1.0, 2.0, 0.5).normalize(), 31.0),
+            ),
+        ] {
+            let s = Shape::cuboid(
+                &Frame {
+                    o: DVec3::new(0.0, -b / 2.0, -h / 2.0),
+                    ..Frame::XY
+                },
+                DVec3::new(l, b, h),
+                "a",
+            )
+            .unwrap()
+            .transform(&x)
+            .unwrap();
             let (d, down) = (x.dir(DVec3::X), x.dir(DVec3::Z));
             let t = std::time::Instant::now();
-            let r = solve(&problem(&s, 2000, |_, n| n.dot(d) < -0.99, |_, n| n.dot(d) > 0.99, Push::Force(-down * f))).unwrap();
-            println!("{name}: {} cells {} unknowns {} rounds {:?}", r.cells, r.unknowns, r.rounds, t.elapsed());
-            let tip = r.field.u.iter().map(|u| glam::Vec3::from_array(*u).as_dvec3().length()).fold(0.0, f64::max);
+            let r = solve(&problem(
+                &s,
+                2000,
+                |_, n| n.dot(d) < -0.99,
+                |_, n| n.dot(d) > 0.99,
+                Push::Force(-down * f),
+            ))
+            .unwrap();
+            println!(
+                "{name}: {} cells {} unknowns {} rounds {:?}",
+                r.cells,
+                r.unknowns,
+                r.rounds,
+                t.elapsed()
+            );
+            let tip = r
+                .field
+                .u
+                .iter()
+                .map(|u| glam::Vec3::from_array(*u).as_dvec3().length())
+                .fold(0.0, f64::max);
             near(tip, want, 0.02, "deflection");
-            assert!((r.reactions[0] - down * f).length() < 0.5, "{:?}", r.reactions);
+            assert!(
+                (r.reactions[0] - down * f).length() < 0.5,
+                "{:?}",
+                r.reactions
+            );
             // stress half way along, on top
-            let m = r.field.pos.iter().zip(&r.field.s).filter(|(p, _)| { let q = x.inv().pt(glam::Vec3::from_array(**p).as_dvec3()); (q.x - 50.0).abs() < 4.0 && q.z > h / 2.0 - 1e-3 }).map(|(p, s)| (x.inv().pt(glam::Vec3::from_array(*p).as_dvec3()).x, *s as f64)).min_by(|a, b| (a.0 - 50.0).abs().total_cmp(&(b.0 - 50.0).abs())).unwrap();
+            let m = r
+                .field
+                .pos
+                .iter()
+                .zip(&r.field.s)
+                .filter(|(p, _)| {
+                    let q = x.inv().pt(glam::Vec3::from_array(**p).as_dvec3());
+                    (q.x - 50.0).abs() < 4.0 && q.z > h / 2.0 - 1e-3
+                })
+                .map(|(p, s)| {
+                    (
+                        x.inv().pt(glam::Vec3::from_array(*p).as_dvec3()).x,
+                        *s as f64,
+                    )
+                })
+                .min_by(|a, b| (a.0 - 50.0).abs().total_cmp(&(b.0 - 50.0).abs()))
+                .unwrap();
             near(m.1, f * (l - m.0) * h / 2.0 / i, 0.04, "bending stress");
         }
     }
@@ -1148,16 +1577,59 @@ mod tests {
     #[test]
     fn plate_with_a_hole() {
         tenon_kernel::init();
-        let s = Shape::cuboid(&Frame { o: DVec3::new(-60.0, -40.0, 0.0), ..Frame::XY }, DVec3::new(120.0, 80.0, 4.0), "a").unwrap();
-        let c = Shape::cylinder(&Frame { o: DVec3::new(0.0, 0.0, -1.0), ..Frame::XY }, 8.0, 8.0, 6.0, "h").unwrap();
+        let s = Shape::cuboid(
+            &Frame {
+                o: DVec3::new(-60.0, -40.0, 0.0),
+                ..Frame::XY
+            },
+            DVec3::new(120.0, 80.0, 4.0),
+            "a",
+        )
+        .unwrap();
+        let c = Shape::cylinder(
+            &Frame {
+                o: DVec3::new(0.0, 0.0, -1.0),
+                ..Frame::XY
+            },
+            8.0,
+            8.0,
+            6.0,
+            "h",
+        )
+        .unwrap();
         let s = Shape::boolean(BoolOp::Cut, &[s], &[c], false).unwrap();
         let t = std::time::Instant::now();
-        let r = solve(&problem(&s, 8000, |_, n| n.x < -0.99, |_, n| n.x > 0.99, Push::Force(DVec3::new(100.0 * 320.0, 0.0, 0.0)))).unwrap();
-        println!("{} cells {} unknowns {} rounds {:?}", r.cells, r.unknowns, r.rounds, t.elapsed());
+        let r = solve(&problem(
+            &s,
+            8000,
+            |_, n| n.x < -0.99,
+            |_, n| n.x > 0.99,
+            Push::Force(DVec3::new(100.0 * 320.0, 0.0, 0.0)),
+        ))
+        .unwrap();
+        println!(
+            "{} cells {} unknowns {} rounds {:?}",
+            r.cells,
+            r.unknowns,
+            r.rounds,
+            t.elapsed()
+        );
         assert!((r.reactions[0].x + 32000.0).abs() < 1.0);
-        let m = r.field.pos.iter().zip(&r.field.s).filter(|(p, _)| p[0].hypot(p[1]) < 8.1).map(|x| *x.1 as f64).fold(0.0, f64::max);
+        let m = r
+            .field
+            .pos
+            .iter()
+            .zip(&r.field.s)
+            .filter(|(p, _)| p[0].hypot(p[1]) < 8.1)
+            .map(|x| *x.1 as f64)
+            .fold(0.0, f64::max);
         // Heywood for a finite width: 3.13 times the stress of the plate without a hole
-        near(m, 100.0 * (2.0 + 0.8f64.powi(3)) / 0.8, 0.03, "stress at the hole");
+        near(
+            m,
+            100.0 * (2.0 + 0.8f64.powi(3)) / 0.8,
+            0.03,
+            "stress at the hole",
+        );
     }
 
     /// A thick pipe under pressure inside (Lamé), a curved shape that no cell fits. Sliding supports.
@@ -1166,23 +1638,82 @@ mod tests {
         tenon_kernel::init();
         let (a, b, p) = (10.0, 20.0, 50.0);
         let o = Shape::cylinder(&Frame::XY, b, b, 20.0, "o").unwrap();
-        let i = Shape::cylinder(&Frame { o: DVec3::new(0.0, 0.0, -1.0), ..Frame::XY }, a, a, 22.0, "i").unwrap();
-        let q = Shape::cuboid(&Frame { o: DVec3::new(0.0, 0.0, -1.0), ..Frame::XY }, DVec3::new(30.0, 30.0, 22.0), "q").unwrap();
-        let s = Shape::boolean(BoolOp::Intersect, &[Shape::boolean(BoolOp::Cut, &[o], &[i], false).unwrap()], &[q], false).unwrap();
+        let i = Shape::cylinder(
+            &Frame {
+                o: DVec3::new(0.0, 0.0, -1.0),
+                ..Frame::XY
+            },
+            a,
+            a,
+            22.0,
+            "i",
+        )
+        .unwrap();
+        let q = Shape::cuboid(
+            &Frame {
+                o: DVec3::new(0.0, 0.0, -1.0),
+                ..Frame::XY
+            },
+            DVec3::new(30.0, 30.0, 22.0),
+            "q",
+        )
+        .unwrap();
+        let s = Shape::boolean(
+            BoolOp::Intersect,
+            &[Shape::boolean(BoolOp::Cut, &[o], &[i], false).unwrap()],
+            &[q],
+            false,
+        )
+        .unwrap();
         let t = s.topo();
         let mut pr = problem(&s, 4000, |_, _| false, |_, _| false, Push::Pressure(p));
-        pr.holds = vec![(t.faces.iter().enumerate().filter(|(_, f)| f.kind == "plane").map(|(i, _)| (0, i as u32)).collect(), Hold::Slide)];
-        pr.pushes = vec![(t.faces.iter().enumerate().filter(|(_, f)| f.radius.is_some_and(|r| (r - a).abs() < 1e-6)).map(|(i, _)| (0, i as u32)).collect(), Push::Pressure(p))];
+        pr.holds = vec![(
+            t.faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.kind == "plane")
+                .map(|(i, _)| (0, i as u32))
+                .collect(),
+            Hold::Slide,
+        )];
+        pr.pushes = vec![(
+            t.faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.radius.is_some_and(|r| (r - a).abs() < 1e-6))
+                .map(|(i, _)| (0, i as u32))
+                .collect(),
+            Push::Pressure(p),
+        )];
         let r = solve(&pr).unwrap();
-        println!("{} cells {} unknowns {} rounds", r.cells, r.unknowns, r.rounds);
+        println!(
+            "{} cells {} unknowns {} rounds",
+            r.cells, r.unknowns, r.rounds
+        );
         let k = p * a * a / (b * b - a * a);
-        let at = |x: f64| { // plane strain
+        let at = |x: f64| {
+            // plane strain
             let (sr, st) = (k * (1.0 - b * b / (x * x)), k * (1.0 + b * b / (x * x)));
             let sz = 0.3 * (sr + st);
-            ((0.5 * ((sr - st).powi(2) + (st - sz).powi(2) + (sz - sr).powi(2))).sqrt(), (st - 0.3 * (sr + sz)) / 210_000.0 * x)
+            (
+                (0.5 * ((sr - st).powi(2) + (st - sz).powi(2) + (sz - sr).powi(2))).sqrt(),
+                (st - 0.3 * (sr + sz)) / 210_000.0 * x,
+            )
         };
         for (x, name) in [(a, "inside"), (b, "outside")] {
-            let l: Vec<(f64, f64)> = r.field.pos.iter().enumerate().filter(|(_, p)| ((p[0].hypot(p[1]) as f64) - x).abs() < 1e-3).map(|(i, _)| (r.field.s[i] as f64, glam::Vec3::from_array(r.field.u[i]).as_dvec3().length())).collect();
+            let l: Vec<(f64, f64)> = r
+                .field
+                .pos
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| ((p[0].hypot(p[1]) as f64) - x).abs() < 1e-3)
+                .map(|(i, _)| {
+                    (
+                        r.field.s[i] as f64,
+                        glam::Vec3::from_array(r.field.u[i]).as_dvec3().length(),
+                    )
+                })
+                .collect();
             let m = |f: &dyn Fn(&(f64, f64)) -> f64| l.iter().map(f).sum::<f64>() / l.len() as f64;
             near(m(&|v| v.0), at(x).0, 0.05, &format!("stress {name}"));
             near(m(&|v| v.1), at(x).1, 0.02, &format!("widening {name}"));
@@ -1195,7 +1726,16 @@ mod tests {
         let s = Shape::cuboid(&Frame::XY, DVec3::new(20.0, 10.0, 5.0), "a").unwrap();
         let mut p = problem(&s, 300, |_, _| false, |_, n| n.z > 0.9, Push::Pressure(1.0));
         assert!(solve(&p).err().unwrap().contains("add a support"));
-        p.holds = vec![(s.topo().faces.iter().enumerate().filter(|(_, f)| f.normal.z < -0.9).map(|(i, _)| (0, i as u32)).collect(), Hold::Slide)];
+        p.holds = vec![(
+            s.topo()
+                .faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.normal.z < -0.9)
+                .map(|(i, _)| (0, i as u32))
+                .collect(),
+            Hold::Slide,
+        )];
         let e = solve(&p).err().unwrap();
         assert!(e.contains("can still"), "{e}");
     }

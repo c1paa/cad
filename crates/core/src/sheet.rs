@@ -43,15 +43,22 @@ pub fn chain(lines: &[([f64; 2], [f64; 2])]) -> Result<Vec<[f64; 2]>, String> {
         if let Some(i) = left.iter().position(|l| near(l.0, end) || near(l.1, end)) {
             let l = left.remove(i);
             pts.push(if near(l.0, end) { l.1 } else { l.0 });
-        } else if let Some(i) = left.iter().position(|l| near(l.0, start) || near(l.1, start)) {
+        } else if let Some(i) = left
+            .iter()
+            .position(|l| near(l.0, start) || near(l.1, start))
+        {
             let l = left.remove(i);
             pts.insert(0, if near(l.0, start) { l.1 } else { l.0 });
         } else {
-            return Err("the lines of the profile do not form one chain: they must join end to end".into());
+            return Err(
+                "the lines of the profile do not form one chain: they must join end to end".into(),
+            );
         }
     }
     if pts.len() > 2 && near(pts[0], *pts.last().unwrap()) {
-        return Err("the profile is closed: a sheet metal part needs an open chain of lines".into());
+        return Err(
+            "the profile is closed: a sheet metal part needs an open chain of lines".into(),
+        );
     }
     Ok(pts)
 }
@@ -84,7 +91,9 @@ pub fn plan(pts: &[[f64; 2]], t: f64, r: f64, k: f64, flip: bool) -> Result<Plan
             continue;
         }
         if th.abs() > std::f64::consts::PI - 1e-3 {
-            return Err("a corner folds back onto itself: a bend cannot reach 180 degrees here".into());
+            return Err(
+                "a corner folds back onto itself: a bend cannot reach 180 degrees here".into(),
+            );
         }
         // a turn towards the material puts the other face inside: this face's radius grows by t
         let towards = th * s < 0.0;
@@ -98,13 +107,24 @@ pub fn plan(pts: &[[f64; 2]], t: f64, r: f64, k: f64, flip: bool) -> Result<Plan
         b[j - 1] = t1;
         a[j] = t2;
         // the centre lies on the inside of the turn
-        let side = if th > 0.0 { [-u[1], u[0]] } else { [u[1], -u[0]] };
+        let side = if th > 0.0 {
+            [-u[1], u[0]]
+        } else {
+            [u[1], -u[0]]
+        };
         let c = [t1[0] + side[0] * rl, t1[1] + side[1] * rl];
         let ro = if towards { rl - t } else { rl + t };
         let ang = |q: [f64; 2]| (q[1] - c[1]).atan2(q[0] - c[0]);
-        let (a0, a1) = if th > 0.0 { (ang(t1), ang(t1) + th.abs()) } else { (ang(t2), ang(t2) + th.abs()) };
+        let (a0, a1) = if th > 0.0 {
+            (ang(t1), ang(t1) + th.abs())
+        } else {
+            (ang(t2), ang(t2) + th.abs())
+        };
         let nb = bends.len() + 1;
-        for (rad, nm) in [(rl, if towards { "out" } else { "in" }), (ro, if towards { "in" } else { "out" })] {
+        for (rad, nm) in [
+            (rl, if towards { "out" } else { "in" }),
+            (ro, if towards { "in" } else { "out" }),
+        ] {
             if rad > 1e-9 {
                 curves.push((format!("bend{nb}_{nm}"), Curve::Arc { c, r: rad, a0, a1 }));
             }
@@ -113,7 +133,12 @@ pub fn plan(pts: &[[f64; 2]], t: f64, r: f64, k: f64, flip: bool) -> Result<Plan
     }
     for (i, (_, l)) in segs.iter().enumerate() {
         if cut[2 * i] + cut[2 * i + 1] > l + 1e-9 {
-            return Err(format!("line {} is {:.2} mm long, too short for the bends at its ends: they take {:.2} mm", i + 1, l, cut[2 * i] + cut[2 * i + 1]));
+            return Err(format!(
+                "line {} is {:.2} mm long, too short for the bends at its ends: they take {:.2} mm",
+                i + 1,
+                l,
+                cut[2 * i] + cut[2 * i + 1]
+            ));
         }
     }
     // straight parts on both faces
@@ -125,14 +150,32 @@ pub fn plan(pts: &[[f64; 2]], t: f64, r: f64, k: f64, flip: bool) -> Result<Plan
         straight.push(l);
         if l > 1e-9 {
             curves.push((format!("face{}", i + 1), Curve::Line { a: a[i], b: b[i] }));
-            curves.push((format!("back{}", i + 1), Curve::Line { a: off(a[i]), b: off(b[i]) }));
+            curves.push((
+                format!("back{}", i + 1),
+                Curve::Line {
+                    a: off(a[i]),
+                    b: off(b[i]),
+                },
+            ));
         }
     }
     // the two ends
     let (m0, m1) = (mat(segs[0].0), mat(segs[segs.len() - 1].0));
-    curves.push(("edge_start".into(), Curve::Line { a: pts[0], b: [pts[0][0] + m0[0] * t, pts[0][1] + m0[1] * t] }));
+    curves.push((
+        "edge_start".into(),
+        Curve::Line {
+            a: pts[0],
+            b: [pts[0][0] + m0[0] * t, pts[0][1] + m0[1] * t],
+        },
+    ));
     let e = pts[n - 1];
-    curves.push(("edge_end".into(), Curve::Line { a: e, b: [e[0] + m1[0] * t, e[1] + m1[1] * t] }));
+    curves.push((
+        "edge_end".into(),
+        Curve::Line {
+            a: e,
+            b: [e[0] + m1[0] * t, e[1] + m1[1] * t],
+        },
+    ));
     // the flat: straight parts and the neutral layer of each bend
     let mut at = 0.0;
     let mut out = vec![];
@@ -140,19 +183,44 @@ pub fn plan(pts: &[[f64; 2]], t: f64, r: f64, k: f64, flip: bool) -> Result<Plan
         at += l;
         if let Some((th, r)) = bends.get(i) {
             let ba = th.abs() * (r + k * t);
-            out.push(Bend { angle: th.to_degrees(), at: at + ba / 2.0, allowance: ba });
+            out.push(Bend {
+                angle: th.to_degrees(),
+                at: at + ba / 2.0,
+                allowance: ba,
+            });
             at += ba;
         }
     }
-    Ok(Plan { curves, flat: at, bends: out })
+    Ok(Plan {
+        curves,
+        flat: at,
+        bends: out,
+    })
 }
 
 /// The plan of a sketch whose lines form an open chain.
-pub fn from_sketch(k: &crate::geo::SketchOut, t: f64, r: f64, kf: f64, flip: bool) -> Result<Plan, String> {
+pub fn from_sketch(
+    k: &crate::geo::SketchOut,
+    t: f64,
+    r: f64,
+    kf: f64,
+    flip: bool,
+) -> Result<Plan, String> {
     let all = k.solved.curves();
-    let lines: Vec<([f64; 2], [f64; 2])> = all.iter().filter_map(|(_, c)| if let Curve::Line { a, b } = c { Some((*a, *b)) } else { None }).collect();
+    let lines: Vec<([f64; 2], [f64; 2])> = all
+        .iter()
+        .filter_map(|(_, c)| {
+            if let Curve::Line { a, b } = c {
+                Some((*a, *b))
+            } else {
+                None
+            }
+        })
+        .collect();
     if all.len() != lines.len() {
-        return Err("the profile of sheet metal is made of lines only; bends come from the corners".into());
+        return Err(
+            "the profile of sheet metal is made of lines only; bends come from the corners".into(),
+        );
     }
     plan(&chain(&lines)?, t, r, kf, flip)
 }
@@ -160,7 +228,12 @@ pub fn from_sketch(k: &crate::geo::SketchOut, t: f64, r: f64, kf: f64, flip: boo
 /// The section of a flange in the plane across its edge. The sheet lies at x <= 0 with its faces at y = 0 and
 /// y = -t; the flange grows from the end face x = 0, bends by 'angle' degrees (positive towards +y) with the inner
 /// radius r, then runs straight for 'length'. The curves are named after the faces they become.
-pub fn flange_section(t: f64, r: f64, angle: f64, length: f64) -> Result<Vec<(String, Curve)>, String> {
+pub fn flange_section(
+    t: f64,
+    r: f64,
+    angle: f64,
+    length: f64,
+) -> Result<Vec<(String, Curve)>, String> {
     if t <= 0.0 {
         return Err("the sheet has no thickness here".into());
     }
@@ -175,18 +248,46 @@ pub fn flange_section(t: f64, r: f64, angle: f64, length: f64) -> Result<Vec<(St
     }
     let th = angle.abs().to_radians();
     // bent up; a flange bent down is the same mirrored about the middle of the sheet, y -> -t - y
-    let (p0, p1) = (-std::f64::consts::FRAC_PI_2, -std::f64::consts::FRAC_PI_2 + th);
+    let (p0, p1) = (
+        -std::f64::consts::FRAC_PI_2,
+        -std::f64::consts::FRAC_PI_2 + th,
+    );
     let c = [0.0, r];
     let at = |rad: f64, a: f64| [c[0] + rad * a.cos(), c[1] + rad * a.sin()];
     let d = [-p1.sin(), p1.cos()];
     let (pi, po) = (at(r, p1), at(r + t, p1));
-    let (qi, qo) = ([pi[0] + d[0] * length, pi[1] + d[1] * length], [po[0] + d[0] * length, po[1] + d[1] * length]);
+    let (qi, qo) = (
+        [pi[0] + d[0] * length, pi[1] + d[1] * length],
+        [po[0] + d[0] * length, po[1] + d[1] * length],
+    );
     let mut l: Vec<(String, Curve)> = vec![];
     if r > 1e-9 {
-        l.push(("bend_in".into(), Curve::Arc { c, r, a0: p0, a1: p1 }));
+        l.push((
+            "bend_in".into(),
+            Curve::Arc {
+                c,
+                r,
+                a0: p0,
+                a1: p1,
+            },
+        ));
     }
-    l.push(("bend_out".into(), Curve::Arc { c, r: r + t, a0: p0, a1: p1 }));
-    l.push(("root".into(), Curve::Line { a: [0.0, 0.0], b: [0.0, -t] }));
+    l.push((
+        "bend_out".into(),
+        Curve::Arc {
+            c,
+            r: r + t,
+            a0: p0,
+            a1: p1,
+        },
+    ));
+    l.push((
+        "root".into(),
+        Curve::Line {
+            a: [0.0, 0.0],
+            b: [0.0, -t],
+        },
+    ));
     l.push(("inner".into(), Curve::Line { a: pi, b: qi }));
     l.push(("outer".into(), Curve::Line { a: po, b: qo }));
     l.push(("end".into(), Curve::Line { a: qi, b: qo }));
@@ -195,7 +296,12 @@ pub fn flange_section(t: f64, r: f64, angle: f64, length: f64) -> Result<Vec<(St
         for (_, cv) in l.iter_mut() {
             *cv = match *cv {
                 Curve::Line { a, b } => Curve::Line { a: m(a), b: m(b) },
-                Curve::Arc { c, r, a0, a1 } => Curve::Arc { c: m(c), r, a0: -a1, a1: -a0 },
+                Curve::Arc { c, r, a0, a1 } => Curve::Arc {
+                    c: m(c),
+                    r,
+                    a0: -a1,
+                    a1: -a0,
+                },
                 ref x => x.clone(),
             };
         }
@@ -210,16 +316,34 @@ pub fn allowance(angle: f64, r: f64, t: f64, k: f64) -> f64 {
 
 /// The flat pattern as a DXF drawing: the outline of the blank and its bend lines on a layer of their own.
 pub fn flat_dxf(p: &Plan, width: f64) -> String {
-    let mut o = String::from("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+    let mut o = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
     let mut line = |layer: &str, a: [f64; 2], b: [f64; 2]| {
-        o += &format!("0\nLINE\n8\n{layer}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n", a[0], a[1], b[0], b[1]);
+        o += &format!(
+            "0\nLINE\n8\n{layer}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+            a[0], a[1], b[0], b[1]
+        );
     };
     let (l, w) = (p.flat, width);
-    for (a, b) in [([0.0, 0.0], [l, 0.0]), ([l, 0.0], [l, w]), ([l, w], [0.0, w]), ([0.0, w], [0.0, 0.0])] {
+    for (a, b) in [
+        ([0.0, 0.0], [l, 0.0]),
+        ([l, 0.0], [l, w]),
+        ([l, w], [0.0, w]),
+        ([0.0, w], [0.0, 0.0]),
+    ] {
         line("OUTLINE", a, b);
     }
     for b in &p.bends {
-        line(if b.angle > 0.0 { "BEND_UP" } else { "BEND_DOWN" }, [b.at, 0.0], [b.at, w]);
+        line(
+            if b.angle > 0.0 {
+                "BEND_UP"
+            } else {
+                "BEND_DOWN"
+            },
+            [b.at, 0.0],
+            [b.at, w],
+        );
     }
     o += "0\nENDSEC\n0\nEOF\n";
     o
@@ -231,16 +355,37 @@ mod tests {
     #[test]
     fn an_l_bracket_unfolds_by_the_k_factor() {
         // 40 and 30 mm legs along the inside, 2 mm sheet, inner radius 2, k 0.44
-        let p = plan(&[[0.0, 30.0], [0.0, 0.0], [40.0, 0.0]], 2.0, 2.0, 0.44, false).unwrap();
+        let p = plan(
+            &[[0.0, 30.0], [0.0, 0.0], [40.0, 0.0]],
+            2.0,
+            2.0,
+            0.44,
+            false,
+        )
+        .unwrap();
         // the line face is inside the bend here: straight parts lose r each
         let ba = std::f64::consts::FRAC_PI_2 * (2.0 + 0.44 * 2.0);
         assert!((p.flat - (28.0 + 38.0 + ba)).abs() < 1e-9, "{}", p.flat);
         assert_eq!(p.bends.len(), 1);
         assert!((p.bends[0].angle - 90.0).abs() < 1e-9);
         // flipped, the line face is outside: the radius on it is r + t
-        let q = plan(&[[0.0, 30.0], [0.0, 0.0], [40.0, 0.0]], 2.0, 2.0, 0.44, true).unwrap();
+        let q = plan(
+            &[[0.0, 30.0], [0.0, 0.0], [40.0, 0.0]],
+            2.0,
+            2.0,
+            0.44,
+            true,
+        )
+        .unwrap();
         assert!((q.flat - (26.0 + 36.0 + ba)).abs() < 1e-9, "{}", q.flat);
-        assert!(plan(&[[0.0, 1.0], [0.0, 0.0], [40.0, 0.0]], 2.0, 2.0, 0.44, false).is_err());
+        assert!(plan(
+            &[[0.0, 1.0], [0.0, 0.0], [40.0, 0.0]],
+            2.0,
+            2.0,
+            0.44,
+            false
+        )
+        .is_err());
     }
     #[test]
     fn a_flange_section_closes_up_and_down() {
@@ -251,19 +396,30 @@ mod tests {
             for (_, c) in &l {
                 match c {
                     Curve::Line { a, b } => ends.extend([*a, *b]),
-                    Curve::Arc { c, r, a0, a1 } => ends.extend([[c[0] + r * a0.cos(), c[1] + r * a0.sin()], [c[0] + r * a1.cos(), c[1] + r * a1.sin()]]),
+                    Curve::Arc { c, r, a0, a1 } => ends.extend([
+                        [c[0] + r * a0.cos(), c[1] + r * a0.sin()],
+                        [c[0] + r * a1.cos(), c[1] + r * a1.sin()],
+                    ]),
                     _ => unreachable!(),
                 }
             }
             for p in &ends {
-                let n = ends.iter().filter(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 1e-9).count();
+                let n = ends
+                    .iter()
+                    .filter(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 1e-9)
+                    .count();
                 assert_eq!(n, 2, "angle {ang}: {p:?} in {ends:?}");
             }
         }
         // a 90 degree flange up ends at x = r + t, from y = r to y = r + 20
         let l = flange_section(2.0, 1.0, 90.0, 20.0).unwrap();
-        let Some((_, Curve::Line { a, b })) = l.iter().find(|x| x.0 == "outer") else { panic!() };
-        assert!((a[0] - 3.0).abs() < 1e-9 && (a[1] - 1.0).abs() < 1e-9 && (b[1] - 21.0).abs() < 1e-9, "{a:?} {b:?}");
+        let Some((_, Curve::Line { a, b })) = l.iter().find(|x| x.0 == "outer") else {
+            panic!()
+        };
+        assert!(
+            (a[0] - 3.0).abs() < 1e-9 && (a[1] - 1.0).abs() < 1e-9 && (b[1] - 21.0).abs() < 1e-9,
+            "{a:?} {b:?}"
+        );
         assert!(flange_section(2.0, 1.0, 180.0, 5.0).is_err());
     }
 }

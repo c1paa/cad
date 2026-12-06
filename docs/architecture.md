@@ -95,10 +95,11 @@ box selection, command search by their names and a guide for people coming from 
 more standard fasteners, and a first lesson inside the window. Then: sheet metal flanges on edges, exploded views kept as
 steps (played in the window, drawn on sheets), parts built against their neighbours in the assembly, and the browser test of
 the window passing end to end. Then: surfaces (extruded, revolved and lofted sheets, patches, trim and extend) stitched into solids
-or thickened.
+or thickened, and 2.5D milling: facing, pockets, profiles and drilling cut from sections of the part in the kernel
+(`cam.cpp`), linked into paths in `core/src/cam.rs` and written as G-code for GRBL, LinuxCNC or Fanuc.
 
 1. Try the Fusion add-in and the Onshape import on real projects and fix what they show.
 2. Run the release workflow once on GitHub and fix what the Linux and Windows builds show; sign with a Developer ID.
-3. Surfaces and sheet metal.
+3. Sheet metal corner reliefs; ramped entries and rest machining in milling.
 4. Contact between parts in strength analysis; forces in motion studies.
 5. Live presence in the web view (who looks where), comments there.

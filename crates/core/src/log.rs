@@ -37,11 +37,20 @@ pub fn init(role: &str, own_stderr: bool) {
     let p = path();
     if std::fs::metadata(&p).is_ok_and(|m| m.len() > LIMIT) {
         for i in (1..3).rev() {
-            let _ = std::fs::rename(d.join(format!("tenon.{i}.log")), d.join(format!("tenon.{}.log", i + 1)));
+            let _ = std::fs::rename(
+                d.join(format!("tenon.{i}.log")),
+                d.join(format!("tenon.{}.log", i + 1)),
+            );
         }
         let _ = std::fs::rename(&p, d.join("tenon.1.log"));
     }
-    let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) else { return };
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+    else {
+        return;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd;
@@ -55,14 +64,37 @@ pub fn init(role: &str, own_stderr: bool) {
     let _ = FILE.set(parking_lot::Mutex::new(f));
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let at = info.location().map(|l| format!(" at {}:{}", l.file(), l.line())).unwrap_or_default();
-        let msg = info.payload().downcast_ref::<String>().cloned().or_else(|| info.payload().downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-        let th = std::thread::current().name().unwrap_or("unnamed").to_string();
-        write("PANIC", &format!("in thread '{th}'{at}: {msg}\n{}", std::backtrace::Backtrace::force_capture()));
+        let at = info
+            .location()
+            .map(|l| format!(" at {}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| info.payload().downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        let th = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_string();
+        write(
+            "PANIC",
+            &format!(
+                "in thread '{th}'{at}: {msg}\n{}",
+                std::backtrace::Backtrace::force_capture()
+            ),
+        );
         prev(info);
     }));
     if role != "cli" {
-        info(&format!("start Tenon {} on {} {}, args: {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
+        info(&format!(
+            "start Tenon {} on {} {}, args: {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
+        ));
     }
 }
 
@@ -78,7 +110,14 @@ pub fn error(m: &str) {
 
 /// One line (or a block for a crash), with time, process and role. Without `init`, warnings and errors go to stderr.
 pub fn write(level: &str, m: &str) {
-    let line = format!("{} {:>6} {:<6} {:<5} {}\n", now(), std::process::id(), ROLE.get().map_or("-", |s| s.as_str()), level, m.trim_end());
+    let line = format!(
+        "{} {:>6} {:<6} {:<5} {}\n",
+        now(),
+        std::process::id(),
+        ROLE.get().map_or("-", |s| s.as_str()),
+        level,
+        m.trim_end()
+    );
     match FILE.get() {
         Some(f) => {
             let _ = f.lock().write_all(line.as_bytes());
@@ -114,8 +153,13 @@ pub fn window_opened() {
             return None;
         }
         let t = std::fs::read_to_string(path()).unwrap_or_default();
-        let last: Vec<&str> = t.lines().filter(|l| l.split_whitespace().nth(2) == Some(&pid.to_string())).collect();
-        warn(&format!("the window of the previous run (process {pid}) did not close normally"));
+        let last: Vec<&str> = t
+            .lines()
+            .filter(|l| l.split_whitespace().nth(2) == Some(&pid.to_string()))
+            .collect();
+        warn(&format!(
+            "the window of the previous run (process {pid}) did not close normally"
+        ));
         Some(last[last.len().saturating_sub(20)..].join("\n"))
     });
 }
@@ -124,10 +168,20 @@ pub fn window_opened() {
 pub fn reveal() {
     let d = dir();
     let _ = std::fs::create_dir_all(&d);
-    let open = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let open = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
     let p = path();
     let mut c = std::process::Command::new(open);
-    if cfg!(target_os = "macos") && p.exists() { c.arg("-R").arg(&p) } else { c.arg(&d) };
+    if cfg!(target_os = "macos") && p.exists() {
+        c.arg("-R").arg(&p)
+    } else {
+        c.arg(&d)
+    };
     let _ = c.spawn();
 }
 
@@ -147,14 +201,24 @@ fn alive(pid: u32) -> bool {
 }
 
 fn now() -> String {
-    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     let ms = d.subsec_millis();
     #[cfg(unix)]
     unsafe {
         let t = d.as_secs() as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        return format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{ms:03}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+        return format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{ms:03}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        );
     }
     #[cfg(not(unix))]
     {
@@ -170,7 +234,12 @@ fn now() -> String {
         let day = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-        format!("{y:04}-{m:02}-{day:02} {:02}:{:02}:{:02}.{ms:03}Z", s / 3600, s / 60 % 60, s % 60)
+        format!(
+            "{y:04}-{m:02}-{day:02} {:02}:{:02}:{:02}.{ms:03}Z",
+            s / 3600,
+            s / 60 % 60,
+            s % 60
+        )
     }
 }
 
@@ -180,8 +249,15 @@ fn now() -> String {
 mod crash {
     use std::sync::atomic::{AtomicI32, Ordering};
     static FD: AtomicI32 = AtomicI32::new(-1);
-    const SIGNALS: [libc::c_int; 5] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGABRT];
-    static mut OLD: [std::mem::MaybeUninit<libc::sigaction>; 5] = [std::mem::MaybeUninit::uninit(); 5];
+    const SIGNALS: [libc::c_int; 5] = [
+        libc::SIGSEGV,
+        libc::SIGBUS,
+        libc::SIGILL,
+        libc::SIGFPE,
+        libc::SIGABRT,
+    ];
+    static mut OLD: [std::mem::MaybeUninit<libc::sigaction>; 5] =
+        [std::mem::MaybeUninit::uninit(); 5];
 
     unsafe extern "C" {
         fn backtrace(buf: *mut *mut libc::c_void, size: libc::c_int) -> libc::c_int;

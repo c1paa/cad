@@ -42,7 +42,10 @@ pub struct SketchOut {
 
 impl SketchOut {
     pub fn regions(&self) -> Result<&(Shape, Vec<Region>), String> {
-        self.regions.get_or_init(|| Shape::regions(&self.frame, &self.solved.curves())).as_ref().map_err(|e| e.clone())
+        self.regions
+            .get_or_init(|| Shape::regions(&self.frame, &self.solved.curves()))
+            .as_ref()
+            .map_err(|e| e.clone())
     }
 }
 
@@ -113,15 +116,17 @@ pub fn vec3(v: &Value) -> Option<DVec3> {
 }
 
 pub fn named_dir(s: &str) -> Option<DVec3> {
-    Some(match s.trim_start_matches('+').to_ascii_uppercase().as_str() {
-        "X" | "RIGHT" => DVec3::X,
-        "Y" | "BACK" => DVec3::Y,
-        "Z" | "UP" | "TOP" => DVec3::Z,
-        "-X" | "LEFT" => -DVec3::X,
-        "-Y" | "FRONT" => -DVec3::Y,
-        "-Z" | "DOWN" | "BOTTOM" => -DVec3::Z,
-        _ => return None,
-    })
+    Some(
+        match s.trim_start_matches('+').to_ascii_uppercase().as_str() {
+            "X" | "RIGHT" => DVec3::X,
+            "Y" | "BACK" => DVec3::Y,
+            "Z" | "UP" | "TOP" => DVec3::Z,
+            "-X" | "LEFT" => -DVec3::X,
+            "-Y" | "FRONT" => -DVec3::Y,
+            "-Z" | "DOWN" | "BOTTOM" => -DVec3::Z,
+            _ => return None,
+        },
+    )
 }
 
 fn short(l: Vec<String>, n: usize) -> String {
@@ -170,11 +175,30 @@ impl State {
         if let Some(i) = self.bodies.iter().position(|b| b.id == r) {
             return Ok(i);
         }
-        let m: Vec<usize> = (0..self.bodies.len()).filter(|i| self.bodies[*i].name.eq_ignore_ascii_case(r) || self.bodies[*i].by == self.fid(r)).collect();
+        let m: Vec<usize> = (0..self.bodies.len())
+            .filter(|i| {
+                self.bodies[*i].name.eq_ignore_ascii_case(r) || self.bodies[*i].by == self.fid(r)
+            })
+            .collect();
         match m.len() {
             1 => Ok(m[0]),
-            0 => Err(format!("no body '{r}'. Bodies: {}", short(self.bodies.iter().map(|b| format!("{} ({})", b.id, b.name)).collect(), 20))),
-            _ => Err(format!("several bodies match '{r}': {}", m.iter().map(|i| self.bodies[*i].id.clone()).collect::<Vec<_>>().join(", "))),
+            0 => Err(format!(
+                "no body '{r}'. Bodies: {}",
+                short(
+                    self.bodies
+                        .iter()
+                        .map(|b| format!("{} ({})", b.id, b.name))
+                        .collect(),
+                    20
+                )
+            )),
+            _ => Err(format!(
+                "several bodies match '{r}': {}",
+                m.iter()
+                    .map(|i| self.bodies[*i].id.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
         }
     }
     pub fn bodies_of(&self, v: &Value) -> Result<Vec<usize>, String> {
@@ -198,7 +222,13 @@ impl State {
     }
 
     // --- faces and edges
-    fn by_name<T>(&self, r: &str, at: Option<DVec3>, kind: &str, get: impl Fn(&Topology) -> Vec<(String, DVec3)>) -> Result<Vec<At>, String>
+    fn by_name<T>(
+        &self,
+        r: &str,
+        at: Option<DVec3>,
+        kind: &str,
+        get: impl Fn(&Topology) -> Vec<(String, DVec3)>,
+    ) -> Result<Vec<At>, String>
     where
         T: Sized,
     {
@@ -219,7 +249,11 @@ impl State {
                 all.push((a, n, p));
             }
         }
-        let near = |l: &[(At, DVec3)], p: DVec3| l.iter().min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p))).map(|x| x.0);
+        let near = |l: &[(At, DVec3)], p: DVec3| {
+            l.iter()
+                .min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p)))
+                .map(|x| x.0)
+        };
         if let Some(p) = at {
             // numbering may shift when pieces appear or vanish: the position decides between equal names
             if exact.len() + same.len() > 1 {
@@ -244,24 +278,41 @@ impl State {
             }
         }
         let root = want.split(['.', '(', '|', '&']).next().unwrap_or("");
-        let mut sug: Vec<String> = all.iter().filter(|(_, n, _)| n.contains(root) && !root.is_empty()).map(|x| x.1.clone()).collect();
+        let mut sug: Vec<String> = all
+            .iter()
+            .filter(|(_, n, _)| n.contains(root) && !root.is_empty())
+            .map(|x| x.1.clone())
+            .collect();
         if sug.is_empty() {
             sug = all.iter().map(|x| x.1.clone()).collect();
         }
         if r.contains('{') {
-            return Err(format!("'{r}': names in braces are filled in only inside a batch. Put the id itself here"));
+            return Err(format!(
+                "'{r}': names in braces are filled in only inside a batch. Put the id itself here"
+            ));
         }
         let head = r.split(['.', '(', '|', '&']).next().unwrap_or("");
         if r.contains('.') && !self.names.contains_key(self.fid(head)) {
-            let l: Vec<String> = self.names.iter().map(|(i, n)| format!("{i} ({n})")).collect();
+            let l: Vec<String> = self
+                .names
+                .iter()
+                .map(|(i, n)| format!("{i} ({n})"))
+                .collect();
             return Err(format!("no {kind} '{r}', because this component has no feature '{head}'. Its features: {}. Names given by 'as' in a batch are gone when the batch ends", short(l, 16)));
         }
         // where it used to be tells which one most likely took its place
-        let nearest = at.and_then(|p| all.iter().min_by(|a, b| a.2.distance(p).total_cmp(&b.2.distance(p))).map(|x| (x.1.clone(), x.2.distance(p))));
+        let nearest = at.and_then(|p| {
+            all.iter()
+                .min_by(|a, b| a.2.distance(p).total_cmp(&b.2.distance(p)))
+                .map(|x| (x.1.clone(), x.2.distance(p)))
+        });
         if let Some((n, d)) = nearest {
             return Err(format!("no {kind} '{r}': it is gone after a change before this feature. The nearest one to where it was is '{n}', {} mm away: put that in its place if it is the right one. Candidates: {}", (d * 100.0).round() / 100.0, short(sug, 12)));
         }
-        Err(format!("no {kind} '{r}'. Candidates: {}. Use find_geometry to list them", short(sug, 12)))
+        Err(format!(
+            "no {kind} '{r}'. Candidates: {}. Use find_geometry to list them",
+            short(sug, 12)
+        ))
     }
 
     pub fn faces(&self, v: &Value) -> Result<Vec<At>, String> {
@@ -289,7 +340,12 @@ impl State {
             }
         };
         match v {
-            Value::Null => return Err(format!("no {} given", if faces { "faces" } else { "edges" })),
+            Value::Null => {
+                return Err(format!(
+                    "no {} given",
+                    if faces { "faces" } else { "edges" }
+                ))
+            }
             Value::Array(a) => {
                 for x in a {
                     push(self.pick(x, faces)?);
@@ -308,7 +364,11 @@ impl State {
                     }
                     push(self.select_edges(f)?);
                 } else {
-                    push(if faces { self.select_faces(v)? } else { self.select_edges(v)? });
+                    push(if faces {
+                        self.select_faces(v)?
+                    } else {
+                        self.select_edges(v)?
+                    });
                 }
             }
             _ => return Err(format!("'{v}' is not a reference")),
@@ -320,19 +380,31 @@ impl State {
         let mut r = vec![];
         for a in l {
             for e in &self.topo(a.body).faces[a.idx].edges {
-                let x = At { body: a.body, idx: *e };
+                let x = At {
+                    body: a.body,
+                    idx: *e,
+                };
                 if !r.contains(&x) {
                     r.push(x);
                 }
             }
         }
-        r.retain(|a| !matches!(self.topo(a.body).edges[a.idx].kind.as_str(), "seam" | "degenerate"));
+        r.retain(|a| {
+            !matches!(
+                self.topo(a.body).edges[a.idx].kind.as_str(),
+                "seam" | "degenerate"
+            )
+        });
         r
     }
 
     fn pick_name(&self, s: &str, at: Option<DVec3>, faces: bool) -> Result<Vec<At>, String> {
         let k = kind_of(s);
-        let face = |s: &str| self.by_name::<()>(s, at, "face", |t| t.faces.iter().map(|f| (f.name.clone(), f.center)).collect());
+        let face = |s: &str| {
+            self.by_name::<()>(s, at, "face", |t| {
+                t.faces.iter().map(|f| (f.name.clone(), f.center)).collect()
+            })
+        };
         if faces {
             if k != "face" {
                 return Err(format!("'{s}' is a {k}, a face is needed"));
@@ -340,12 +412,23 @@ impl State {
             return face(s);
         }
         match k {
-            "edge" => self.by_name::<()>(s, at, "edge", |t| t.edges.iter().map(|e| (e.name.clone(), e.mid)).collect()),
+            "edge" => self.by_name::<()>(s, at, "edge", |t| {
+                t.edges.iter().map(|e| (e.name.clone(), e.mid)).collect()
+            }),
             "face" => {
                 let l = self.edges_of(&face(s)?); // all edges around a face
-                // with a point: the edge of that face nearest to it
+                                                  // with a point: the edge of that face nearest to it
                 Ok(match at {
-                    Some(p) => l.into_iter().min_by(|a, b| self.topo(a.body).edges[a.idx].mid.distance(p).total_cmp(&self.topo(b.body).edges[b.idx].mid.distance(p))).into_iter().collect(),
+                    Some(p) => l
+                        .into_iter()
+                        .min_by(|a, b| {
+                            self.topo(a.body).edges[a.idx]
+                                .mid
+                                .distance(p)
+                                .total_cmp(&self.topo(b.body).edges[b.idx].mid.distance(p))
+                        })
+                        .into_iter()
+                        .collect(),
                     None => l,
                 })
             }
@@ -354,7 +437,9 @@ impl State {
     }
 
     pub fn vertex(&self, s: &str, at: Option<DVec3>) -> Result<DVec3, String> {
-        let l = self.by_name::<()>(s, at, "vertex", |t| t.verts.iter().map(|v| (v.name.clone(), v.pos)).collect())?;
+        let l = self.by_name::<()>(s, at, "vertex", |t| {
+            t.verts.iter().map(|v| (v.name.clone(), v.pos)).collect()
+        })?;
         Ok(self.topo(l[0].body).verts[l[0].idx].pos)
     }
 
@@ -364,14 +449,25 @@ impl State {
             return Ok(d);
         }
         if let Some(d) = vec3(v) {
-            return if d.length() > 1e-9 { Ok(d.normalize()) } else { Err("the direction is zero".into()) };
+            return if d.length() > 1e-9 {
+                Ok(d.normalize())
+            } else {
+                Err("the direction is zero".into())
+            };
         }
         self.axis(v).map(|x| x.1)
     }
 
     fn common(&self, q: &Value, used: &mut Vec<&'static str>) -> Result<Vec<usize>, String> {
-        used.extend(["body", "bodies", "feature", "of", "type", "nearest", "count", "max", "min", "limit", "radius", "parallel", "inside", "tol", "touching"]);
-        let b = if !q["body"].is_null() { &q["body"] } else { &q["bodies"] };
+        used.extend([
+            "body", "bodies", "feature", "of", "type", "nearest", "count", "max", "min", "limit",
+            "radius", "parallel", "inside", "tol", "touching",
+        ]);
+        let b = if !q["body"].is_null() {
+            &q["body"]
+        } else {
+            &q["bodies"]
+        };
         self.bodies_of(b)
     }
 
@@ -380,12 +476,18 @@ impl State {
         for (k, sign) in [("max", 1.0), ("min", -1.0)] {
             if !q[k].is_null() {
                 let d = self.dir(&q[k])? * sign;
-                let m = l.iter().map(|x| x.1.dot(d)).fold(f64::NEG_INFINITY, f64::max);
+                let m = l
+                    .iter()
+                    .map(|x| x.1.dot(d))
+                    .fold(f64::NEG_INFINITY, f64::max);
                 l.retain(|x| x.1.dot(d) > m - tol);
             }
         }
         if let Some(a) = q["inside"].as_array().filter(|a| a.len() == 2) {
-            let (lo, hi) = (vec3(&a[0]).ok_or("'inside' is [[x,y,z],[x,y,z]]")?, vec3(&a[1]).ok_or("'inside' is [[x,y,z],[x,y,z]]")?);
+            let (lo, hi) = (
+                vec3(&a[0]).ok_or("'inside' is [[x,y,z],[x,y,z]]")?,
+                vec3(&a[1]).ok_or("'inside' is [[x,y,z],[x,y,z]]")?,
+            );
             l.retain(|x| x.1.cmpge(lo - tol).all() && x.1.cmple(hi + tol).all());
         }
         if !q["nearest"].is_null() {
@@ -403,7 +505,10 @@ impl State {
         if let Some(o) = q.as_object() {
             for k in o.keys() {
                 if !used.contains(&k.as_str()) {
-                    return Err(format!("unknown selector key '{k}'. Known: {}", used.join(", ")));
+                    return Err(format!(
+                        "unknown selector key '{k}'. Known: {}",
+                        used.join(", ")
+                    ));
                 }
             }
         }
@@ -412,7 +517,9 @@ impl State {
 
     pub fn select_faces(&self, q: &Value) -> Result<Vec<At>, String> {
         if q.as_str() == Some("all") || q.is_null() {
-            return Ok((0..self.bodies.len()).flat_map(|b| (0..self.topo(b).faces.len()).map(move |idx| At { body: b, idx })).collect());
+            return Ok((0..self.bodies.len())
+                .flat_map(|b| (0..self.topo(b).faces.len()).map(move |idx| At { body: b, idx }))
+                .collect());
         }
         if !q.is_object() {
             return self.pick(q, true);
@@ -420,9 +527,21 @@ impl State {
         let mut used = vec!["normal", "area", "hole", "not"];
         let bodies = self.common(q, &mut used)?;
         Self::check_keys(q, &used)?;
-        let nrm = if q["normal"].is_null() { None } else { Some(self.dir(&q["normal"])?) };
-        let par = if q["parallel"].is_null() { None } else { Some(self.dir(&q["parallel"])?) };
-        let not = if q["not"].is_null() { vec![] } else { self.pick(&q["not"], true)? };
+        let nrm = if q["normal"].is_null() {
+            None
+        } else {
+            Some(self.dir(&q["normal"])?)
+        };
+        let par = if q["parallel"].is_null() {
+            None
+        } else {
+            Some(self.dir(&q["parallel"])?)
+        };
+        let not = if q["not"].is_null() {
+            vec![]
+        } else {
+            self.pick(&q["not"], true)?
+        };
         let mut l = vec![];
         for b in bodies {
             for (idx, f) in self.topo(b).faces.iter().enumerate() {
@@ -432,7 +551,13 @@ impl State {
                     && match_num(&q["area"], Some(f.area))?
                     && q["hole"].as_bool().is_none_or(|h| h == f.inner)
                     && nrm.is_none_or(|n| f.kind == "plane" && f.normal.dot(n) > 0.9999)
-                    && par.is_none_or(|n| if f.kind == "plane" { f.normal.dot(n).abs() < 1e-4 } else { f.axis.is_some_and(|a| a.dot(n).abs() > 0.9999) })
+                    && par.is_none_or(|n| {
+                        if f.kind == "plane" {
+                            f.normal.dot(n).abs() < 1e-4
+                        } else {
+                            f.axis.is_some_and(|a| a.dot(n).abs() > 0.9999)
+                        }
+                    })
                     && !not.contains(&At { body: b, idx });
                 if ok {
                     l.push((At { body: b, idx }, f.center));
@@ -449,35 +574,75 @@ impl State {
         if !q.is_object() {
             return self.pick(q, false);
         }
-        let mut used = vec!["convex", "concave", "length", "between", "perpendicular", "not", "smooth"];
+        let mut used = vec![
+            "convex",
+            "concave",
+            "length",
+            "between",
+            "perpendicular",
+            "not",
+            "smooth",
+        ];
         let bodies = self.common(q, &mut used)?;
         Self::check_keys(q, &used)?;
-        let par = if q["parallel"].is_null() { None } else { Some(self.dir(&q["parallel"])?) };
-        let perp = if q["perpendicular"].is_null() { None } else { Some(self.dir(&q["perpendicular"])?) };
-        let of = if q["of"].is_null() { None } else { Some(self.pick(&q["of"], true)?) };
+        let par = if q["parallel"].is_null() {
+            None
+        } else {
+            Some(self.dir(&q["parallel"])?)
+        };
+        let perp = if q["perpendicular"].is_null() {
+            None
+        } else {
+            Some(self.dir(&q["perpendicular"])?)
+        };
+        let of = if q["of"].is_null() {
+            None
+        } else {
+            Some(self.pick(&q["of"], true)?)
+        };
         let between = match q["between"].as_array() {
             Some(a) if a.len() == 2 => Some((self.pick(&a[0], true)?, self.pick(&a[1], true)?)),
             Some(_) => return Err("'between' needs two face references".into()),
             None => None,
         };
-        let not = if q["not"].is_null() { vec![] } else { self.pick(&q["not"], false)? };
+        let not = if q["not"].is_null() {
+            vec![]
+        } else {
+            self.pick(&q["not"], false)?
+        };
         let mut l = vec![];
         for b in bodies {
             for (idx, e) in self.topo(b).edges.iter().enumerate() {
                 if matches!(e.kind.as_str(), "seam" | "degenerate") {
                     continue;
                 }
-                let has = |fs: &Vec<At>| e.faces.iter().any(|f| fs.contains(&At { body: b, idx: *f }));
+                let has = |fs: &Vec<At>| {
+                    e.faces
+                        .iter()
+                        .any(|f| fs.contains(&At { body: b, idx: *f }))
+                };
                 let line = e.kind == "line";
                 let ok = match_feature(&e.name, q, self)
                     && match_str(&q["type"], &e.kind)
                     && match_num(&q["radius"], e.radius)?
                     && match_num(&q["length"], Some(e.length))?
-                    && q["convex"].as_bool().is_none_or(|c| c == (e.convexity == "convex"))
-                    && q["concave"].as_bool().is_none_or(|c| c == (e.convexity == "concave"))
+                    && q["convex"]
+                        .as_bool()
+                        .is_none_or(|c| c == (e.convexity == "convex"))
+                    && q["concave"]
+                        .as_bool()
+                        .is_none_or(|c| c == (e.convexity == "concave"))
                     && (q["smooth"].as_bool().unwrap_or(false) || e.convexity != "smooth")
                     && par.is_none_or(|d| line && e.dir.is_some_and(|x| x.dot(d).abs() > 0.9999))
-                    && perp.is_none_or(|d| e.dir.is_some_and(|x| if line { x.dot(d).abs() < 1e-4 } else { x.dot(d).abs() > 0.9999 }))
+                    && perp.is_none_or(|d| {
+                        e.dir.is_some_and(|x| {
+                            if line {
+                                x.dot(d).abs() < 1e-4
+                            } else {
+                                x.dot(d).abs() > 0.9999
+                            }
+                        })
+                    })
                     && of.as_ref().is_none_or(has)
                     && between.as_ref().is_none_or(|(x, y)| has(x) && has(y))
                     && !not.contains(&At { body: b, idx });
@@ -497,8 +662,22 @@ impl State {
                 "XZ" | "FRONT" => return Ok(Frame::XZ),
                 "YZ" | "RIGHT" => return Ok(Frame::YZ),
                 "YX" | "BOTTOM" | "-XY" => return Ok(Frame::XY.flipped()),
-                "ZX" | "BACK" | "-XZ" => return Ok(Frame { o: DVec3::ZERO, x: -DVec3::X, y: DVec3::Z, z: DVec3::Y }),
-                "ZY" | "LEFT" | "-YZ" => return Ok(Frame { o: DVec3::ZERO, x: -DVec3::Y, y: DVec3::Z, z: -DVec3::X }),
+                "ZX" | "BACK" | "-XZ" => {
+                    return Ok(Frame {
+                        o: DVec3::ZERO,
+                        x: -DVec3::X,
+                        y: DVec3::Z,
+                        z: DVec3::Y,
+                    })
+                }
+                "ZY" | "LEFT" | "-YZ" => {
+                    return Ok(Frame {
+                        o: DVec3::ZERO,
+                        x: -DVec3::Y,
+                        y: DVec3::Z,
+                        z: -DVec3::X,
+                    })
+                }
                 _ => {}
             }
             let id = self.fid(s);
@@ -524,7 +703,10 @@ impl State {
         let l = self.faces(v).map_err(|e| format!("plane: {e}"))?;
         let f = &self.topo(l[0].body).faces[l[0].idx];
         if f.kind != "plane" {
-            return Err(format!("face '{}' is a {}, a flat face is needed", f.name, f.kind));
+            return Err(format!(
+                "face '{}' is a {}, a flat face is needed",
+                f.name, f.kind
+            ));
         }
         // the origin is the projection of the model origin, so that coordinates on a face match the model
         let o = f.normal * f.center.dot(f.normal);
@@ -550,13 +732,19 @@ impl State {
                     if e == "y" {
                         return Ok((k.frame.o, k.frame.y));
                     }
-                    let en = k.solved.ent(e).ok_or_else(|| format!("sketch '{f}' has no entity '{e}'"))?;
+                    let en = k
+                        .solved
+                        .ent(e)
+                        .ok_or_else(|| format!("sketch '{f}' has no entity '{e}'"))?;
                     return match en.curves.first() {
                         Some(tenon_kernel::Curve::Line { a, b }) => {
                             let (p, q) = (k.frame.at(a[0], a[1]), k.frame.at(b[0], b[1]));
                             Ok((p, (q - p).normalize()))
                         }
-                        Some(tenon_kernel::Curve::Circle { c, .. } | tenon_kernel::Curve::Arc { c, .. }) => Ok((k.frame.at(c[0], c[1]), k.frame.z)),
+                        Some(
+                            tenon_kernel::Curve::Circle { c, .. }
+                            | tenon_kernel::Curve::Arc { c, .. },
+                        ) => Ok((k.frame.at(c[0], c[1]), k.frame.z)),
                         _ => Err(format!("'{s}' does not define an axis")),
                     };
                 }
@@ -584,7 +772,10 @@ impl State {
             if o.contains_key("edges") {
                 let l = self.edges(v)?;
                 let e = &self.topo(l[0].body).edges[l[0].idx];
-                return e.dir.map(|d| (e.origin.unwrap_or(e.start), d)).ok_or_else(|| "the selected edge does not define an axis".into());
+                return e
+                    .dir
+                    .map(|d| (e.origin.unwrap_or(e.start), d))
+                    .ok_or_else(|| "the selected edge does not define an axis".into());
             }
             return self.face_axis(self.faces(v)?[0]);
         }
@@ -599,7 +790,10 @@ impl State {
         match (f.axis, f.origin) {
             (Some(d), Some(o)) => Ok((o, d)),
             _ if f.kind == "plane" => Ok((f.center, f.normal)),
-            _ => Err(format!("face '{}' ({}) does not define an axis", f.name, f.kind)),
+            _ => Err(format!(
+                "face '{}' ({}) does not define an axis",
+                f.name, f.kind
+            )),
         }
     }
 
@@ -622,7 +816,10 @@ impl State {
         }
         if let Some((f, e)) = s.split_once('.') {
             if let Some(k) = self.sketches.get(self.fid(f)) {
-                let p = k.solved.point(e).ok_or_else(|| format!("sketch '{f}' has no point '{e}'"))?;
+                let p = k
+                    .solved
+                    .point(e)
+                    .ok_or_else(|| format!("sketch '{f}' has no point '{e}'"))?;
                 return Ok(k.frame.at(p[0], p[1]));
             }
         }
@@ -651,17 +848,29 @@ impl State {
                 Some(Datum::Point(p)) => return Ok(Frame { o: *p, ..Frame::XY }),
                 None => {}
             }
-            if matches!(s.to_ascii_uppercase().as_str(), "XY" | "XZ" | "YZ" | "TOP" | "FRONT" | "RIGHT" | "LEFT" | "BACK" | "BOTTOM") {
+            if matches!(
+                s.to_ascii_uppercase().as_str(),
+                "XY" | "XZ" | "YZ" | "TOP" | "FRONT" | "RIGHT" | "LEFT" | "BACK" | "BOTTOM"
+            ) {
                 return self.plane(v);
             }
             if let Some((f, e)) = s.split_once('.') {
                 if let Some(k) = self.sketches.get(self.fid(f)) {
-                    let p = k.solved.point(e).ok_or_else(|| format!("sketch '{f}' has no point '{e}'"))?;
-                    return Ok(Frame { o: k.frame.at(p[0], p[1]), ..k.frame });
+                    let p = k
+                        .solved
+                        .point(e)
+                        .ok_or_else(|| format!("sketch '{f}' has no point '{e}'"))?;
+                    return Ok(Frame {
+                        o: k.frame.at(p[0], p[1]),
+                        ..k.frame
+                    });
                 }
             }
             if kind_of(s) == "vertex" {
-                return Ok(Frame { o: self.vertex(s, v.get("at").and_then(vec3))?, ..Frame::XY });
+                return Ok(Frame {
+                    o: self.vertex(s, v.get("at").and_then(vec3))?,
+                    ..Frame::XY
+                });
             }
         }
         let is_edge = sref.is_some_and(|s| kind_of(s) == "edge") || v["edges"].is_object();
@@ -671,7 +880,12 @@ impl State {
             let e = &t.edges[l[0].idx];
             if let (Some(o), Some(d)) = (e.origin, e.dir) {
                 // circular edge: z points away from the material, along the flat neighbour
-                let z = e.faces.iter().map(|f| &t.faces[*f]).find(|f| f.kind == "plane" && f.normal.dot(d).abs() > 0.999).map_or(d, |f| f.normal);
+                let z = e
+                    .faces
+                    .iter()
+                    .map(|f| &t.faces[*f])
+                    .find(|f| f.kind == "plane" && f.normal.dot(d).abs() > 0.999)
+                    .map_or(d, |f| f.normal);
                 return Ok(Frame::from_normal(o, z));
             }
             return Ok(Frame::from_normal(e.mid, e.dir.unwrap_or(DVec3::Z)));
@@ -680,7 +894,9 @@ impl State {
         let t = self.topo(a.body);
         let f = &t.faces[a.idx];
         Ok(match (f.kind.as_str(), f.axis, f.origin) {
-            ("cylinder" | "cone", Some(d), Some(o)) => Frame::from_normal(o + d * (f.center - o).dot(d), d),
+            ("cylinder" | "cone", Some(d), Some(o)) => {
+                Frame::from_normal(o + d * (f.center - o).dot(d), d)
+            }
             ("sphere" | "torus", Some(d), Some(o)) => Frame::from_normal(o, d),
             _ => Frame::from_normal(f.center, f.normal),
         })
@@ -714,7 +930,8 @@ fn match_feature(name: &str, q: &Value, st: &State) -> bool {
     match q["feature"].as_str() {
         Some(f) => {
             let id = st.fid(f);
-            name.split(['|', '&']).any(|p| p.starts_with(&format!("{id}.")) || p.starts_with(&format!("{id}(")))
+            name.split(['|', '&'])
+                .any(|p| p.starts_with(&format!("{id}.")) || p.starts_with(&format!("{id}(")))
         }
         None => true,
     }

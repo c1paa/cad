@@ -47,7 +47,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Inspect: [
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection), A("study", "Strength", "stress", C.startStudy), A("check", "Check", "check", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 4],
-      ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("flat", "Flat Pattern", "sheet_metal", flatPattern), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
+      ["Export", [A("drawing", "Drawing", "drawing", () => S.exportAs("pdf")), A("flat", "Flat Pattern", "sheet_metal", flatPattern), A("cam", "Milling", "cam", () => (S.dialog.value = { kind: "cam" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
@@ -884,6 +884,44 @@ function Crash() {
     <textarea readOnly style={{ width: "100%", height: "220px", font: "11px ui-monospace, monospace" }} value={d.log} />
   </Win>;
 }
+/** 2.5D milling: operations in order, paths shown in the view, G-code for the machine. */
+const CAM_OPS = ["face", "pocket", "profile", "drill"];
+function Cam() {
+  const kept = S.doc.value?.cams?.[0];
+  const name = useSignal<string>(kept?.name ?? t("Milling"));
+  const post = useSignal<string>(kept?.setup?.post ?? "grbl");
+  const top = useSignal<number>(kept?.setup?.stock?.margin?.[2] ?? 1);
+  const ops = useSignal<any[]>(kept?.ops ?? [{ type: "face", tool: 20 }, { type: "profile", tool: 6 }, { type: "drill" }]);
+  const res = useSignal<any>(null);
+  useEffect(() => () => C.vp.value?.toolpaths(null), []);
+  const args = () => ({ component: S.active.value.comp, name: name.value, ops: ops.value, post: post.value, stock: { margin: [0, 0, +top.value || 0] } });
+  const put = (i: number, v: any) => { ops.value = ops.value.map((o, k) => (k === i ? { ...o, ...v } : o)); };
+  const fromSel = (i: number) => { const f = S.sel.value.filter(s => s.kind === "face"); if (!f.length) { S.toast(t("Select the floor faces first")); return; } put(i, { faces: f.map(S.asRef) }); };
+  const show = async () => { const r = await S.run("cam", { ...args(), preview: true }); if (r) { res.value = r; C.vp.value?.toolpaths(r.paths); } };
+  const save = async () => { const p = await api.pickSave(t("Save G-code"), `${name.value}.nc`, ["nc", "gcode", "ngc", "tap"]); if (p) { const r = await S.run("cam", { ...args(), path: p }); if (r) { res.value = r; S.toast(r.file); } } };
+  const keep = async () => { const r = await S.run("cam", { ...args(), action: "save" }); if (r) { res.value = r; S.toast(t("Kept in the document")); } };
+  const n = (i: number, k: string, def = "") => <input type="number" min="0" step="any" value={ops.value[i][k] ?? def} placeholder={def} onChange={e => put(i, { [k]: e.currentTarget.value === "" ? undefined : +e.currentTarget.value })} style={{ width: "64px" }} />;
+  return <Win title={t("Milling")} wide foot={<><button onClick={keep}>{t("Keep in document")}</button><span class="sp" /><button onClick={show}>{t("Show paths")}</button><button class="pri" onClick={save}>{t("Save G-code")}…</button></>}>
+    <div class="fld"><label>{t("Name")}</label><input value={name.value} onInput={e => (name.value = e.currentTarget.value)} /></div>
+    <div class="fld"><label>{t("Machine")}</label><select value={post.value} onChange={e => (post.value = e.currentTarget.value)}>{["grbl", "linuxcnc", "fanuc"].map(p => <option value={p}>{p === "grbl" ? "GRBL" : p === "linuxcnc" ? "LinuxCNC" : "Fanuc"}</option>)}</select></div>
+    <div class="fld"><label>{t("Stock on top")}, mm</label><input type="number" step="any" value={top.value} onChange={e => (top.value = +e.currentTarget.value)} /></div>
+    <table><thead><tr><th>{t("Operation")}</th><th>{t("Tool")}, mm</th><th>{t("Step down")}</th><th>{t("Feed")}</th><th>{t("Speed")}</th><th /></tr></thead><tbody>
+      {ops.value.map((o, i) => <tr>
+        <td><select value={o.type} onChange={e => put(i, { type: e.currentTarget.value })}>{CAM_OPS.map(k => <option value={k}>{t("cam_" + k)}</option>)}</select>{o.type === "pocket" && <button class="lnk" onClick={() => fromSel(i)}>{o.faces ? `${o.faces.length} ${t("floors")}` : t("Floors from selection")}</button>}</td>
+        <td>{n(i, "tool", o.type === "drill" ? "" : "6")}</td><td>{o.type === "drill" ? n(i, "peck", "0") : n(i, "stepdown")}</td><td>{n(i, "feed", o.type === "drill" ? "150" : "800")}</td><td>{n(i, "rpm", "12000")}</td>
+        <td><button class="ib" aria-label={t("Delete")} onClick={() => (ops.value = ops.value.filter((_, k) => k !== i))}><Icon n="close" size={14} /></button></td>
+      </tr>)}
+    </tbody></table>
+    <button class="lnk" onClick={() => (ops.value = [...ops.value, { type: "pocket" }])}>+ {t("Add operation")}</button>
+    {res.value && <>
+      <table><thead><tr><th>{t("Operation")}</th><th>{t("Tool")}</th><th style={{ textAlign: "right" }}>{t("Path")}, mm</th><th style={{ textAlign: "right" }}>{t("Time")}, min</th></tr></thead><tbody>
+        {res.value.ops.map((o: any) => <tr><td>{o.name}{o.note && <div class="dim">{o.note}</div>}</td><td>{o.tool}</td><td class="n">{num(o.cut_mm, 0)}</td><td class="n">{num(o.minutes, 1)}</td></tr>)}
+        <tr><td colspan={3} /><td class="n"><b>{num(res.value.minutes, 1)}</b></td></tr></tbody></table>
+      {(res.value.warnings ?? []).map((w: string) => <p style={{ color: "var(--warn)" }}>{w}</p>)}
+      <p class="dim">{t("Zero")}: {res.value.zero}</p>
+    </>}
+  </Win>;
+}
 function Bom() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
@@ -901,7 +939,7 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.kind) {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
-    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "cam": return <Cam />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
     case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }

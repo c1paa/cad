@@ -52,7 +52,10 @@ struct Measured<'a> {
 impl Measured<'_> {
     fn vis(&self) -> std::cell::Ref<'_, Vec<Vis>> {
         if self.vis.borrow().is_none() {
-            let l: Vec<Vis> = visible(self.snap, &self.comp).into_iter().filter(|v| !v.hidden).collect();
+            let l: Vec<Vis> = visible(self.snap, &self.comp)
+                .into_iter()
+                .filter(|v| !v.hidden)
+                .collect();
             *self.vis.borrow_mut() = Some(l);
         }
         std::cell::Ref::map(self.vis.borrow(), |v| v.as_ref().unwrap())
@@ -68,7 +71,8 @@ impl Measured<'_> {
             for v in l.iter() {
                 let p = crate::export::placed_props(v)?;
                 let c = &self.snap.view.comps[&v.comp];
-                let dn = crate::export::material_density(&c.material).filter(|_| !c.material.is_empty());
+                let dn =
+                    crate::export::material_density(&c.material).filter(|_| !c.material.is_empty());
                 known &= dn.is_some();
                 vol += p.volume;
                 area += p.area;
@@ -79,7 +83,17 @@ impl Measured<'_> {
             let size = if l.is_empty() { V3::ZERO } else { hi - lo };
             let mut s = [size.x, size.y, size.z];
             s.sort_by(f64::total_cmp);
-            let mut m = BTreeMap::from([("size_x", size.x), ("size_y", size.y), ("size_z", size.z), ("size_min", s[0]), ("size_mid", s[1]), ("size_max", s[2]), ("volume", vol), ("area", area), ("bodies", l.len() as f64)]);
+            let mut m = BTreeMap::from([
+                ("size_x", size.x),
+                ("size_y", size.y),
+                ("size_z", size.z),
+                ("size_min", s[0]),
+                ("size_mid", s[1]),
+                ("size_max", s[2]),
+                ("volume", vol),
+                ("area", area),
+                ("bodies", l.len() as f64),
+            ]);
             if known && !l.is_empty() {
                 m.insert("mass", mass);
             }
@@ -96,7 +110,9 @@ impl Measured<'_> {
         let mut found: Vec<(V3, V3, f64)> = vec![];
         for v in self.vis().iter() {
             for f in &v.body.shape.topo().faces {
-                let (Some(ax), Some(o), Some(r)) = (f.axis, f.origin, f.radius) else { continue };
+                let (Some(ax), Some(o), Some(r)) = (f.axis, f.origin, f.radius) else {
+                    continue;
+                };
                 if f.kind != "cylinder" {
                     continue;
                 }
@@ -105,7 +121,11 @@ impl Measured<'_> {
                     continue;
                 }
                 let (ax, o) = (v.xf.dir(ax).normalize(), v.xf.pt(o));
-                if found.iter().any(|(a, p, q)| (q - r).abs() < 1e-6 && a.cross(ax).length() < 1e-6 && (o - p).cross(*a).length() < 1e-4) {
+                if found.iter().any(|(a, p, q)| {
+                    (q - r).abs() < 1e-6
+                        && a.cross(ax).length() < 1e-6
+                        && (o - p).cross(*a).length() < 1e-4
+                }) {
                     continue;
                 }
                 found.push((ax, o, r));
@@ -121,36 +141,61 @@ impl Measured<'_> {
         }
         let r = (|| {
             if self.cheap {
-                return Err("the safety factor is computed by check, not after every change".to_string());
+                return Err(
+                    "the safety factor is computed by check, not after every change".to_string(),
+                );
             }
             let studies = &self.snap.view.studies;
             let st = match &self.study {
-                Some(n) => studies.iter().find(|s| s["name"] == n.as_str()).ok_or_else(|| format!("no study '{n}'"))?,
+                Some(n) => studies
+                    .iter()
+                    .find(|s| s["name"] == n.as_str())
+                    .ok_or_else(|| format!("no study '{n}'"))?,
                 None if studies.len() == 1 => &studies[0],
-                None if studies.is_empty() => return Err("'safety' needs a strength study: save one with analyze and 'save'".into()),
+                None if studies.is_empty() => {
+                    return Err(
+                        "'safety' needs a strength study: save one with analyze and 'save'".into(),
+                    )
+                }
                 None => return Err("several studies: say which one in 'study'".into()),
             };
             let mut a = st["p"].clone();
             a["picture"] = json!(false);
-            let top = a["component"].as_str().and_then(|c| self.snap.view.comp(c).ok()).map_or(self.comp.clone(), |c| c.id.clone());
+            let top = a["component"]
+                .as_str()
+                .and_then(|c| self.snap.view.comp(c).ok())
+                .map_or(self.comp.clone(), |c| c.id.clone());
             let (o, _) = crate::strength::run(self.snap, &self.snap.view.id, &top, &a)?;
-            o["safety_factor"].as_f64().ok_or_else(|| "the study gave no safety factor".to_string())
+            o["safety_factor"]
+                .as_f64()
+                .ok_or_else(|| "the study gave no safety factor".to_string())
         })();
         *self.safety.borrow_mut() = Some(r.clone());
         r
     }
     fn errors(&self) -> f64 {
-        crate::asm::occurrences(&self.snap.view, &self.snap.results, &self.comp, &self.snap.placed)
-            .into_iter()
-            .map(|o| o.comp)
-            .collect::<std::collections::BTreeSet<_>>()
-            .iter()
-            .filter_map(|c| self.snap.results.get(c))
-            .map(|r| r.status.iter().filter(|s| s.state == "error").count())
-            .sum::<usize>() as f64
+        crate::asm::occurrences(
+            &self.snap.view,
+            &self.snap.results,
+            &self.comp,
+            &self.snap.placed,
+        )
+        .into_iter()
+        .map(|o| o.comp)
+        .collect::<std::collections::BTreeSet<_>>()
+        .iter()
+        .filter_map(|c| self.snap.results.get(c))
+        .map(|r| r.status.iter().filter(|s| s.state == "error").count())
+        .sum::<usize>() as f64
     }
     fn dof(&self) -> f64 {
-        self.snap.results.get(&self.comp).map_or(0, |r| r.state.sketches.values().map(|k| k.solved.dof).sum::<usize>()) as f64
+        self.snap.results.get(&self.comp).map_or(0, |r| {
+            r.state
+                .sketches
+                .values()
+                .map(|k| k.solved.dof)
+                .sum::<usize>()
+        }) as f64
     }
     fn var(&self, n: &str) -> Result<f64, String> {
         // a parameter of the document wins over a measure of the same name
@@ -163,21 +208,45 @@ impl Measured<'_> {
             "dof" => Ok(self.dof()),
             "safety" => self.safety(),
             "gap" => {
-                let l: Vec<Vis> = self.vis().iter().filter(|v| v.body.solid()).cloned().collect();
-                crate::tools::query::min_gap(&l, 50.0)?.ok_or_else(|| "no two parts are within 50 mm of each other without touching".into())
+                let l: Vec<Vis> = self
+                    .vis()
+                    .iter()
+                    .filter(|v| v.body.solid())
+                    .cloned()
+                    .collect();
+                crate::tools::query::min_gap(&l, 50.0)?.ok_or_else(|| {
+                    "no two parts are within 50 mm of each other without touching".into()
+                })
             }
             "overhang" => {
-                let l: Vec<Vis> = self.vis().iter().filter(|v| v.body.solid()).cloned().collect();
+                let l: Vec<Vis> = self
+                    .vis()
+                    .iter()
+                    .filter(|v| v.body.solid())
+                    .cloned()
+                    .collect();
                 crate::tools::query::overhang_area(&l, V3::Z, 45.0)
             }
             "wall" => {
                 // fewer probes after every change, more when asked
                 let n = if self.cheap { 400 } else { 1500 };
-                let l: Vec<Vis> = self.vis().iter().filter(|v| v.body.solid()).cloned().collect();
-                crate::tools::query::min_wall(&l, n)?.ok_or_else(|| "no wall could be measured".into())
+                let l: Vec<Vis> = self
+                    .vis()
+                    .iter()
+                    .filter(|v| v.body.solid())
+                    .cloned()
+                    .collect();
+                crate::tools::query::min_wall(&l, n)?
+                    .ok_or_else(|| "no wall could be measured".into())
             }
-            "mass" => self.props()?.get("mass").copied().ok_or_else(|| "'mass' needs a material on every part: set one with component_edit".into()),
-            _ if MEASURES.iter().any(|m| m.0 == n) => self.props()?.get(n).copied().ok_or_else(|| format!("'{n}' is not known")),
+            "mass" => self.props()?.get("mass").copied().ok_or_else(|| {
+                "'mass' needs a material on every part: set one with component_edit".into()
+            }),
+            _ if MEASURES.iter().any(|m| m.0 == n) => self
+                .props()?
+                .get(n)
+                .copied()
+                .ok_or_else(|| format!("'{n}' is not known")),
             _ => self.snap.scope.get(n),
         }
     }
@@ -200,7 +269,16 @@ fn parts(e: &str) -> Vec<String> {
 
 /// Evaluates one condition against a component.
 pub fn evaluate(snap: &Snap, comp: &str, expr: &str, study: Option<&str>, cheap: bool) -> Outcome {
-    let m = Measured { snap, comp: comp.into(), cheap, study: study.map(String::from), vis: RefCell::new(None), props: RefCell::new(None), holes: RefCell::new(None), safety: RefCell::new(None) };
+    let m = Measured {
+        snap,
+        comp: comp.into(),
+        cheap,
+        study: study.map(String::from),
+        vis: RefCell::new(None),
+        props: RefCell::new(None),
+        holes: RefCell::new(None),
+        safety: RefCell::new(None),
+    };
     let used = RefCell::new(BTreeMap::new());
     let vars = |n: &str| {
         let v = m.var(n)?;
@@ -213,10 +291,30 @@ pub fn evaluate(snap: &Snap, comp: &str, expr: &str, study: Option<&str>, cheap:
             let k = match a {
                 [] => d.len(),
                 [x] => d.iter().filter(|h| (*h - x).abs() < 0.011).count(),
-                [lo, hi] => d.iter().filter(|h| **h >= lo - 1e-6 && **h <= hi + 1e-6).count(),
-                _ => return Err("holes() takes a diameter, or the smallest and largest diameter".into()),
+                [lo, hi] => d
+                    .iter()
+                    .filter(|h| **h >= lo - 1e-6 && **h <= hi + 1e-6)
+                    .count(),
+                _ => {
+                    return Err(
+                        "holes() takes a diameter, or the smallest and largest diameter".into(),
+                    )
+                }
             };
-            used.borrow_mut().insert(if a.is_empty() { "holes".into() } else { format!("holes({})", a.iter().map(|x| r4(*x).to_string()).collect::<Vec<_>>().join(", ")) }, k as f64);
+            used.borrow_mut().insert(
+                if a.is_empty() {
+                    "holes".into()
+                } else {
+                    format!(
+                        "holes({})",
+                        a.iter()
+                            .map(|x| r4(*x).to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
+                k as f64,
+            );
             Ok(k as f64)
         })
     };
@@ -240,7 +338,11 @@ pub fn evaluate(snap: &Snap, comp: &str, expr: &str, study: Option<&str>, cheap:
         ok = None;
         error = Some("empty condition".into());
     }
-    Outcome { ok, values: used.into_inner(), error }
+    Outcome {
+        ok,
+        values: used.into_inner(),
+        error,
+    }
 }
 
 /// All requirements of a document, each with its state: "pass", "fail" or "unknown".

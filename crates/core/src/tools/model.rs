@@ -9,7 +9,14 @@ use crate::spec;
 use tenon_kernel::Shape;
 
 /// Solves entities and constraints as the sketch would see them in a given model state.
-pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope, ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> R<Solved> {
+pub fn solve_for(
+    st: &State,
+    p: &Map<String, Value>,
+    scope: &crate::expr::Scope,
+    ents: &Items,
+    cons: &Items,
+    pull: Option<(&str, [f64; 2])>,
+) -> R<Solved> {
     let fr = sketch_frame(st, p, scope)?;
     Ok(solve(ents, cons, scope, &|v| external(st, &fr, v), pull))
 }
@@ -17,26 +24,64 @@ pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope,
 /// Constraints and dimensions that fix what is still free in a sketch, chosen so that nothing moves:
 /// first relations that already hold (coincident ends, horizontal and vertical lines), then sizes, then
 /// positions from the origin. Each one is kept only when it takes freedom away and the sketch still solves.
-pub fn define(st: &State, p: &Map<String, Value>, sc: &crate::expr::Scope, ents: &Items, cons: &Items, next: &mut dyn FnMut() -> String) -> R<(Items, usize)> {
+pub fn define(
+    st: &State,
+    p: &Map<String, Value>,
+    sc: &crate::expr::Scope,
+    ents: &Items,
+    cons: &Items,
+    next: &mut dyn FnMut() -> String,
+) -> R<(Items, usize)> {
     let mut cur = solve_for(st, p, sc, ents, cons, None)?;
     if !cur.solved {
-        return Err(format!("the sketch does not solve now: {}", cur.errors.join("; ")));
+        return Err(format!(
+            "the sketch does not solve now: {}",
+            cur.errors.join("; ")
+        ));
     }
     let mut cons = cons.clone();
     let mut added: Items = vec![];
     let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
-    let has = |cons: &Items, ty: &str, of: &[&str]| cons.iter().any(|(_, c)| c["type"] == ty && c["of"].as_array().is_some_and(|o| o.len() == of.len() && of.iter().all(|r| o.iter().any(|x| x == r))));
+    let has = |cons: &Items, ty: &str, of: &[&str]| {
+        cons.iter().any(|(_, c)| {
+            c["type"] == ty
+                && c["of"].as_array().is_some_and(|o| {
+                    o.len() == of.len() && of.iter().all(|r| o.iter().any(|x| x == r))
+                })
+        })
+    };
     let mut round = 0;
     while cur.dof > 0 && round < 2 {
         round += 1;
-        let free: Vec<&crate::sketch::SolvedEnt> = cur.ents.iter().filter(|e| !e.fixed && !e.external).collect();
-        let pts = |e: &crate::sketch::SolvedEnt| -> Vec<(String, [f64; 2])> { e.points.iter().filter(|(k, _)| k.as_str() != "at").map(|(k, v)| (if e.ty == "point" { e.id.clone() } else { format!("{}.{k}", e.id) }, *v)).collect() };
+        let free: Vec<&crate::sketch::SolvedEnt> = cur
+            .ents
+            .iter()
+            .filter(|e| !e.fixed && !e.external)
+            .collect();
+        let pts = |e: &crate::sketch::SolvedEnt| -> Vec<(String, [f64; 2])> {
+            e.points
+                .iter()
+                .filter(|(k, _)| k.as_str() != "at")
+                .map(|(k, v)| {
+                    (
+                        if e.ty == "point" {
+                            e.id.clone()
+                        } else {
+                            format!("{}.{k}", e.id)
+                        },
+                        *v,
+                    )
+                })
+                .collect()
+        };
         let all_pts: Vec<(String, [f64; 2])> = cur.ents.iter().flat_map(pts).collect();
         let mut cand: Vec<Value> = vec![];
         for e in &free {
             for (r, q) in pts(e) {
                 for (r2, q2) in &all_pts {
-                    if r2.split('.').next() != r.split('.').next() && (q[0] - q2[0]).hypot(q[1] - q2[1]) < 1e-6 {
+                    if r2.split('.').next() != r.split('.').next()
+                        && (q[0] - q2[0]).hypot(q[1] - q2[1]) < 1e-6
+                    {
                         cand.push(json!({"type": "coincident", "of": [r, r2]}));
                     }
                 }
@@ -45,7 +90,10 @@ pub fn define(st: &State, p: &Map<String, Value>, sc: &crate::expr::Scope, ents:
                 }
             }
             if e.ty == "line" {
-                let (a, b) = (e.points.get("a").copied().unwrap_or_default(), e.points.get("b").copied().unwrap_or_default());
+                let (a, b) = (
+                    e.points.get("a").copied().unwrap_or_default(),
+                    e.points.get("b").copied().unwrap_or_default(),
+                );
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 if dy.abs() < 1e-6 {
                     cand.push(json!({"type": "horizontal", "of": [e.id]}));
@@ -57,15 +105,32 @@ pub fn define(st: &State, p: &Map<String, Value>, sc: &crate::expr::Scope, ents:
         for e in &free {
             match e.ty.as_str() {
                 "line" => {
-                    let (a, b) = (e.points.get("a").copied().unwrap_or_default(), e.points.get("b").copied().unwrap_or_default());
+                    let (a, b) = (
+                        e.points.get("a").copied().unwrap_or_default(),
+                        e.points.get("b").copied().unwrap_or_default(),
+                    );
                     cand.push(json!({"type": "distance", "of": [e.id], "value": r3((b[0] - a[0]).hypot(b[1] - a[1]))}));
                 }
                 "circle" | "arc" => {
-                    let (c, a) = (e.points.get("c").copied().unwrap_or_default(), e.points.get("a").copied());
-                    let raw = |id: &str| ents.iter().find(|x| x.0 == id).and_then(|x| sc.num(&x.1["r"]).ok());
-                    let r = match a { Some(a) => (a[0] - c[0]).hypot(a[1] - c[1]), None => raw(&e.id).unwrap_or(0.0) };
+                    let (c, a) = (
+                        e.points.get("c").copied().unwrap_or_default(),
+                        e.points.get("a").copied(),
+                    );
+                    let raw = |id: &str| {
+                        ents.iter()
+                            .find(|x| x.0 == id)
+                            .and_then(|x| sc.num(&x.1["r"]).ok())
+                    };
+                    let r = match a {
+                        Some(a) => (a[0] - c[0]).hypot(a[1] - c[1]),
+                        None => raw(&e.id).unwrap_or(0.0),
+                    };
                     if r > 0.0 {
-                        cand.push(if e.ty == "circle" { json!({"type": "diameter", "of": [e.id], "value": r3(2.0 * r)}) } else { json!({"type": "radius", "of": [e.id], "value": r3(r)}) });
+                        cand.push(if e.ty == "circle" {
+                            json!({"type": "diameter", "of": [e.id], "value": r3(2.0 * r)})
+                        } else {
+                            json!({"type": "radius", "of": [e.id], "value": r3(r)})
+                        });
                     }
                 }
                 _ => {}
@@ -82,14 +147,23 @@ pub fn define(st: &State, p: &Map<String, Value>, sc: &crate::expr::Scope, ents:
             if cur.dof == 0 {
                 break;
             }
-            let of: Vec<&str> = c["of"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+            let of: Vec<&str> = c["of"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| x.as_str())
+                .collect();
             if has(&cons, c["type"].as_str().unwrap_or(""), &of) {
                 continue;
             }
             let id = next();
             cons.push((id.clone(), c.clone()));
             match solve_for(st, p, sc, ents, &cons, None) {
-                Ok(r) if r.solved && r.dof < cur.dof && r.cons.iter().all(|x| x.problem.is_none()) => {
+                Ok(r)
+                    if r.solved
+                        && r.dof < cur.dof
+                        && r.cons.iter().all(|x| x.problem.is_none()) =>
+                {
                     cur = r;
                     added.push((id, c));
                 }
@@ -104,18 +178,34 @@ pub fn define(st: &State, p: &Map<String, Value>, sc: &crate::expr::Scope, ents:
 
 /// State of a sketch for agents: freedom, problems, regions.
 pub fn sketch_info(st: &State, id: &str) -> Value {
-    let Ok(k) = st.sketch(id) else { return Value::Null };
+    let Ok(k) = st.sketch(id) else {
+        return Value::Null;
+    };
     let s = &k.solved;
     let mut o = json!({"fully_defined": s.dof == 0 && s.solved, "dof": s.dof});
     if !s.errors.is_empty() {
         o["errors"] = json!(s.errors);
     }
-    let odd: Vec<Value> = s.cons.iter().filter_map(|c| c.problem.as_ref().map(|p| json!({"id": c.id, "type": c.ty, "of": c.of, "problem": p}))).collect();
+    let odd: Vec<Value> = s
+        .cons
+        .iter()
+        .filter_map(|c| {
+            c.problem
+                .as_ref()
+                .map(|p| json!({"id": c.id, "type": c.ty, "of": c.of, "problem": p}))
+        })
+        .collect();
     if !odd.is_empty() {
         o["constraint_problems"] = json!(odd);
     }
     if s.dof > 0 {
-        o["free_entities"] = json!(s.ents.iter().filter(|e| !e.fixed).map(|e| e.id.clone()).take(30).collect::<Vec<_>>());
+        o["free_entities"] = json!(s
+            .ents
+            .iter()
+            .filter(|e| !e.fixed)
+            .map(|e| e.id.clone())
+            .take(30)
+            .collect::<Vec<_>>());
     }
     match k.regions() {
         Ok((_, r)) => {
@@ -134,13 +224,26 @@ fn next_pos(c: &Component, after: Option<&str>) -> R<String> {
         None => Ok(between(c.features.last().map_or("", |f| &f.pos), None)),
         Some("start") => Ok(between("", c.features.first().map(|f| f.pos.as_str()))),
         Some(a) => {
-            let i = c.features.iter().position(|f| f.id == a || f.name.eq_ignore_ascii_case(a)).ok_or_else(|| format!("no feature '{a}' in this component"))?;
-            Ok(between(&c.features[i].pos, c.features.get(i + 1).map(|f| f.pos.as_str())))
+            let i = c
+                .features
+                .iter()
+                .position(|f| f.id == a || f.name.eq_ignore_ascii_case(a))
+                .ok_or_else(|| format!("no feature '{a}' in this component"))?;
+            Ok(between(
+                &c.features[i].pos,
+                c.features.get(i + 1).map(|f| f.pos.as_str()),
+            ))
         }
     }
 }
 
-fn new_feature(s: &crate::doc::Store, c: &Component, ty: &str, a: &Value, by: &str) -> R<(String, Sets)> {
+fn new_feature(
+    s: &crate::doc::Store,
+    c: &Component,
+    ty: &str,
+    a: &Value,
+    by: &str,
+) -> R<(String, Sets)> {
     let id = s.new_id("f", &[]);
     let taken: Vec<&str> = c.features.iter().map(|f| f.name.as_str()).collect();
     let name = match a["name"].as_str().filter(|n| !n.is_empty()) {
@@ -152,12 +255,25 @@ fn new_feature(s: &crate::doc::Store, c: &Component, ty: &str, a: &Value, by: &s
         }
         None => {
             let l = spec::spec(ty).map_or(ty, |s| s.label);
-            let n = (1..).map(|i| format!("{l} {i}")).find(|n| !taken.contains(&n.as_str())).unwrap();
+            let n = (1..)
+                .map(|i| format!("{l} {i}"))
+                .find(|n| !taken.contains(&n.as_str()))
+                .unwrap();
             n
         }
     };
     let pos = next_pos(c, a["after"].as_str())?;
-    Ok((id.clone(), vec![set(&id, "kind", json!("feature")), set(&id, "component", json!(c.id)), set(&id, "type", json!(ty)), set(&id, "name", json!(name)), set(&id, "pos", json!(pos)), set(&id, "by", json!(by))]))
+    Ok((
+        id.clone(),
+        vec![
+            set(&id, "kind", json!("feature")),
+            set(&id, "component", json!(c.id)),
+            set(&id, "type", json!(ty)),
+            set(&id, "name", json!(name)),
+            set(&id, "pos", json!(pos)),
+            set(&id, "by", json!(by)),
+        ],
+    ))
 }
 
 fn shapes_of(v: &Value) -> Vec<Value> {
@@ -173,11 +289,22 @@ fn add_constraints(m: &mut Maker, list: &Value) -> R<Vec<String>> {
     for c in shapes_of(list) {
         let ty = c["type"].as_str().ok_or("a constraint needs a 'type'")?;
         let of: Vec<String> = match &c["of"] {
-            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            Value::Array(a) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect(),
             Value::String(s) => vec![s.clone()],
-            _ => return Err(format!("constraint '{ty}' needs 'of': a list such as [\"e1\", \"e2.a\"]")),
+            _ => {
+                return Err(format!(
+                    "constraint '{ty}' needs 'of': a list such as [\"e1\", \"e2.a\"]"
+                ))
+            }
         };
-        let id = m.con(ty, &of.iter().map(|s| s.as_str()).collect::<Vec<_>>(), c.get("value").filter(|v| !v.is_null()));
+        let id = m.con(
+            ty,
+            &of.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            c.get("value").filter(|v| !v.is_null()),
+        );
         if let Some(x) = m.cons.last_mut() {
             for k in ["driven", "at", "sense"] {
                 if !c[k].is_null() {
@@ -203,7 +330,14 @@ fn sketch(c: &Cx, a: &Value) -> R<Reply> {
         None => c.e.recompute(&d, Some(&comp)).result(&comp)?.state.clone(),
     };
     let mut p = Map::new();
-    p.insert("plane".into(), if a["plane"].is_null() { json!("XY") } else { a["plane"].clone() });
+    p.insert(
+        "plane".into(),
+        if a["plane"].is_null() {
+            json!("XY")
+        } else {
+            a["plane"].clone()
+        },
+    );
     if !a["offset"].is_null() {
         p.insert("offset".into(), a["offset"].clone());
     }
@@ -213,21 +347,36 @@ fn sketch(c: &Cx, a: &Value) -> R<Reply> {
         let sc = v.scope();
         let mut m = Maker::new(vec![], vec![], &sc, "");
         for (i, x) in shapes_of(&a["shapes"]).iter().enumerate() {
-            m.add(x).map_err(|e| format!("shape {} ({}): {e}", i + 1, x["type"].as_str().unwrap_or("?")))?;
+            m.add(x).map_err(|e| {
+                format!(
+                    "shape {} ({}): {e}",
+                    i + 1,
+                    x["type"].as_str().unwrap_or("?")
+                )
+            })?;
         }
         let cids = add_constraints(&mut m, &a["constraints"])?;
         let made = m.made.clone();
         let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, None)?;
         if !r.solved && a["force"].as_bool() != Some(true) {
-            return Err(format!("the sketch cannot be solved, nothing was added: {}", r.errors.join("; ")));
+            return Err(format!(
+                "the sketch cannot be solved, nothing was added: {}",
+                r.errors.join("; ")
+            ));
         }
         let (id, mut sets) = new_feature(s, cm, "sketch", a, c.by())?;
-        p.iter().for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v.clone())));
+        p.iter()
+            .for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v.clone())));
         store_sketch(&mut sets, &id, &m.ents, &m.cons, &r);
         Ok((sets, (id, made, cids)))
     })?;
     let r = snap.result(&comp)?;
-    if let Some(x) = r.status.iter().find(|x| x.id == id).filter(|x| x.state == "error" && a["force"].as_bool() != Some(true)) {
+    if let Some(x) = r
+        .status
+        .iter()
+        .find(|x| x.id == id)
+        .filter(|x| x.state == "error" && a["force"].as_bool() != Some(true))
+    {
         let m = x.messages.join("; ");
         if let Some(t) = tx {
             c.e.rollback(&d, c.by(), &t);
@@ -236,7 +385,12 @@ fn sketch(c: &Cx, a: &Value) -> R<Reply> {
     }
     let mut o = json!({"id": id, "name": snap.view.feature(&id, None)?.name});
     if !made.is_empty() {
-        o["entities"] = Value::Array(made.iter().zip(shapes_of(&a["shapes"])).map(|(e, s)| json!({"shape": s["type"], "ids": e})).collect());
+        o["entities"] = Value::Array(
+            made.iter()
+                .zip(shapes_of(&a["shapes"]))
+                .map(|(e, s)| json!({"shape": s["type"], "ids": e}))
+                .collect(),
+        );
     }
     if !cids.is_empty() {
         o["constraints"] = json!(cids);
@@ -249,7 +403,11 @@ fn sketch(c: &Cx, a: &Value) -> R<Reply> {
 
 fn store_sketch(sets: &mut Sets, id: &str, ents: &Items, cons: &Items, r: &Solved) {
     for (k, v) in ents {
-        let v = if r.solved { r.store.iter().find(|x| x.0 == *k).map_or(v, |x| &x.1) } else { v };
+        let v = if r.solved {
+            r.store.iter().find(|x| x.0 == *k).map_or(v, |x| &x.1)
+        } else {
+            v
+        };
         sets.push(set(id, &format!("e.{k}"), v.clone()));
     }
     for (k, v) in cons {
@@ -261,108 +419,201 @@ fn store_sketch(sets: &mut Sets, id: &str, ents: &Items, cons: &Items, r: &Solve
 fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let f0 = s0.view.feature(a["sketch"].as_str().unwrap_or(""), None)?.clone();
+    let f0 = s0
+        .view
+        .feature(a["sketch"].as_str().unwrap_or(""), None)?
+        .clone();
     if f0.ty != "sketch" {
         return Err(format!("'{}' is a {}, not a sketch", f0.name, f0.ty));
     }
     c.may_edit(&d, &f0.comp)?;
     let st = c.e.state_at(&d, &f0.comp, &f0.id, true)?.state;
-    let ((made, cids), snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", f0.name)), c.by(), |_, v| {
-        let f = v.feature(&f0.id, None)?;
-        let sc = v.scope();
-        let (mut ents, mut cons) = (f.ents.clone(), f.cons.clone());
-        let mut p = f.p.clone();
-        let mut sets: Sets = vec![];
-        for k in ["plane", "offset"] {
-            if !a[k].is_null() {
-                p.insert(k.into(), a[k].clone());
-                sets.push(set(&f.id, &format!("p.{k}"), a[k].clone()));
+    let ((made, cids), snap, tx) = c.e.edit(
+        &d,
+        a["label"].as_str().unwrap_or(&format!("edit {}", f0.name)),
+        c.by(),
+        |_, v| {
+            let f = v.feature(&f0.id, None)?;
+            let sc = v.scope();
+            let (mut ents, mut cons) = (f.ents.clone(), f.cons.clone());
+            let mut p = f.p.clone();
+            let mut sets: Sets = vec![];
+            for k in ["plane", "offset"] {
+                if !a[k].is_null() {
+                    p.insert(k.into(), a[k].clone());
+                    sets.push(set(&f.id, &format!("p.{k}"), a[k].clone()));
+                }
             }
-        }
-        for id in shapes_of(&a["remove"]) {
-            let id = id.as_str().ok_or("'remove' is a list of ids")?;
-            let n = ents.len() + cons.len();
-            ents.retain(|e| e.0 != id);
-            cons.retain(|e| e.0 != id);
-            if ents.len() + cons.len() == n {
-                return Err(format!("no entity or constraint '{id}' in {}", f.name));
+            for id in shapes_of(&a["remove"]) {
+                let id = id.as_str().ok_or("'remove' is a list of ids")?;
+                let n = ents.len() + cons.len();
+                ents.retain(|e| e.0 != id);
+                cons.retain(|e| e.0 != id);
+                if ents.len() + cons.len() == n {
+                    return Err(format!("no entity or constraint '{id}' in {}", f.name));
+                }
             }
-        }
-        // constraints on removed entities go with them
-        let live = |r: &str| matches!(r, "o" | "origin" | "x" | "y" | "X" | "Y") || ents.iter().any(|e| e.0 == r.split('.').next().unwrap_or(""));
-        cons.retain(|c| c.1["of"].as_array().is_none_or(|o| o.iter().all(|r| r.as_str().is_some_and(live))));
-        if let Some(m) = a["set"].as_object() {
-            for (id, ch) in m {
-                let it = ents.iter_mut().chain(cons.iter_mut()).find(|e| e.0 == *id).ok_or_else(|| format!("no entity or constraint '{id}' in {}", f.name))?;
-                for (k, x) in ch.as_object().ok_or("'set' maps ids to objects of changed fields")? {
-                    if x.is_null() {
-                        it.1.as_object_mut().unwrap().shift_remove(k);
-                    } else {
-                        it.1[k] = x.clone();
+            // constraints on removed entities go with them
+            let live = |r: &str| {
+                matches!(r, "o" | "origin" | "x" | "y" | "X" | "Y")
+                    || ents
+                        .iter()
+                        .any(|e| e.0 == r.split('.').next().unwrap_or(""))
+            };
+            cons.retain(|c| {
+                c.1["of"]
+                    .as_array()
+                    .is_none_or(|o| o.iter().all(|r| r.as_str().is_some_and(live)))
+            });
+            if let Some(m) = a["set"].as_object() {
+                for (id, ch) in m {
+                    let it = ents
+                        .iter_mut()
+                        .chain(cons.iter_mut())
+                        .find(|e| e.0 == *id)
+                        .ok_or_else(|| format!("no entity or constraint '{id}' in {}", f.name))?;
+                    for (k, x) in ch
+                        .as_object()
+                        .ok_or("'set' maps ids to objects of changed fields")?
+                    {
+                        if x.is_null() {
+                            it.1.as_object_mut().unwrap().shift_remove(k);
+                        } else {
+                            it.1[k] = x.clone();
+                        }
                     }
                 }
             }
-        }
-        let mut m = Maker::new(ents, cons, &sc, "");
-        for (i, x) in shapes_of(&a["add"]).iter().enumerate() {
-            m.add(x).map_err(|e| format!("shape {} ({}): {e}", i + 1, x["type"].as_str().unwrap_or("?")))?;
-        }
-        for x in shapes_of(&a["fillet"]) {
-            let l = x["lines"].as_array().filter(|l| l.len() == 2).ok_or("a sketch fillet needs 'lines': [e1, e2] and 'r'")?;
-            let id = m.fillet(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true)?;
-            m.made.push(vec![id]);
-        }
-        for x in shapes_of(&a["chamfer"]) {
-            let l = x["lines"].as_array().filter(|l| l.len() == 2).ok_or("a sketch chamfer needs 'lines': [e1, e2] and 'd'")?;
-            let id = m.chamfer(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["d"], x.get("d2").filter(|v| !v.is_null()))?;
-            m.made.push(vec![id]);
-        }
-        for x in shapes_of(&a["extend"]) {
-            let p = x["at"].as_array().filter(|p| p.len() == 2).ok_or("'extend' needs 'entity' and 'at': a point near the end to lengthen")?;
-            m.extend(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
-        }
-        if let Some(x) = a["mirror"].as_object() {
-            let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
-            let made = m.mirror(&ids, x.get("about").and_then(|v| v.as_str()).ok_or("'mirror' needs 'about': a line id, x or y")?)?;
-            m.made.push(made);
-        }
-        if let Some(x) = a["offset_curves"].as_object() {
-            let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
-            let made = m.offset(&ids, x.get("distance").ok_or("'offset_curves' needs 'distance'")?)?;
-            m.made.push(made);
-        }
-        for x in shapes_of(&a["trim"]) {
-            let p = x["at"].as_array().filter(|p| p.len() == 2).ok_or("'trim' needs 'entity' and 'at': a point on the piece to remove")?;
-            m.trim(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
-        }
-        let mut cids = add_constraints(&mut m, &a["constrain"])?;
-        if a["define"] == true {
-            let (ents, cons) = (m.ents.clone(), m.cons.clone());
-            let (added, _) = define(&st, &p, &sc, &ents, &cons, &mut || m.con("_", &[], None))?;
-            m.cons.retain(|c| c.1["type"] != "_");
-            cids.extend(added.iter().map(|x| x.0.clone()));
-            m.cons.extend(added);
-        }
-        let pull = match a["drag"].as_object() {
-            Some(q) => Some((q.get("point").and_then(|x| x.as_str()).ok_or("'drag' needs 'point'")?.to_string(), {
-                let t = q.get("to").and_then(|x| x.as_array()).filter(|t| t.len() == 2).ok_or("'drag' needs 'to': [x, y]")?;
-                [t[0].as_f64().unwrap_or(0.0), t[1].as_f64().unwrap_or(0.0)]
-            })),
-            None => None,
-        };
-        let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, pull.as_ref().map(|x| (x.0.as_str(), x.1)))?;
-        if !r.solved && a["force"].as_bool() != Some(true) {
-            return Err(format!("the change was not made, the sketch could not be solved: {}", r.errors.join("; ")));
-        }
-        for (k, _) in f.ents.iter().filter(|x| !m.ents.iter().any(|y| y.0 == x.0)) {
-            sets.push(set(&f.id, &format!("e.{k}"), Value::Null));
-        }
-        for (k, _) in f.cons.iter().filter(|x| !m.cons.iter().any(|y| y.0 == x.0)) {
-            sets.push(set(&f.id, &format!("c.{k}"), Value::Null));
-        }
-        store_sketch(&mut sets, &f.id, &m.ents, &m.cons, &r);
-        Ok((sets, (m.made.clone(), cids)))
-    })?;
+            let mut m = Maker::new(ents, cons, &sc, "");
+            for (i, x) in shapes_of(&a["add"]).iter().enumerate() {
+                m.add(x).map_err(|e| {
+                    format!(
+                        "shape {} ({}): {e}",
+                        i + 1,
+                        x["type"].as_str().unwrap_or("?")
+                    )
+                })?;
+            }
+            for x in shapes_of(&a["fillet"]) {
+                let l = x["lines"]
+                    .as_array()
+                    .filter(|l| l.len() == 2)
+                    .ok_or("a sketch fillet needs 'lines': [e1, e2] and 'r'")?;
+                let id = m.fillet(
+                    l[0].as_str().unwrap_or(""),
+                    l[1].as_str().unwrap_or(""),
+                    &x["r"],
+                    true,
+                )?;
+                m.made.push(vec![id]);
+            }
+            for x in shapes_of(&a["chamfer"]) {
+                let l = x["lines"]
+                    .as_array()
+                    .filter(|l| l.len() == 2)
+                    .ok_or("a sketch chamfer needs 'lines': [e1, e2] and 'd'")?;
+                let id = m.chamfer(
+                    l[0].as_str().unwrap_or(""),
+                    l[1].as_str().unwrap_or(""),
+                    &x["d"],
+                    x.get("d2").filter(|v| !v.is_null()),
+                )?;
+                m.made.push(vec![id]);
+            }
+            for x in shapes_of(&a["extend"]) {
+                let p = x["at"]
+                    .as_array()
+                    .filter(|p| p.len() == 2)
+                    .ok_or("'extend' needs 'entity' and 'at': a point near the end to lengthen")?;
+                m.extend(
+                    x["entity"].as_str().unwrap_or(""),
+                    [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)],
+                )?;
+            }
+            if let Some(x) = a["mirror"].as_object() {
+                let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null))
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect();
+                let made = m.mirror(
+                    &ids,
+                    x.get("about")
+                        .and_then(|v| v.as_str())
+                        .ok_or("'mirror' needs 'about': a line id, x or y")?,
+                )?;
+                m.made.push(made);
+            }
+            if let Some(x) = a["offset_curves"].as_object() {
+                let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null))
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect();
+                let made = m.offset(
+                    &ids,
+                    x.get("distance")
+                        .ok_or("'offset_curves' needs 'distance'")?,
+                )?;
+                m.made.push(made);
+            }
+            for x in shapes_of(&a["trim"]) {
+                let p = x["at"]
+                    .as_array()
+                    .filter(|p| p.len() == 2)
+                    .ok_or("'trim' needs 'entity' and 'at': a point on the piece to remove")?;
+                m.trim(
+                    x["entity"].as_str().unwrap_or(""),
+                    [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)],
+                )?;
+            }
+            let mut cids = add_constraints(&mut m, &a["constrain"])?;
+            if a["define"] == true {
+                let (ents, cons) = (m.ents.clone(), m.cons.clone());
+                let (added, _) = define(&st, &p, &sc, &ents, &cons, &mut || m.con("_", &[], None))?;
+                m.cons.retain(|c| c.1["type"] != "_");
+                cids.extend(added.iter().map(|x| x.0.clone()));
+                m.cons.extend(added);
+            }
+            let pull = match a["drag"].as_object() {
+                Some(q) => Some((
+                    q.get("point")
+                        .and_then(|x| x.as_str())
+                        .ok_or("'drag' needs 'point'")?
+                        .to_string(),
+                    {
+                        let t = q
+                            .get("to")
+                            .and_then(|x| x.as_array())
+                            .filter(|t| t.len() == 2)
+                            .ok_or("'drag' needs 'to': [x, y]")?;
+                        [t[0].as_f64().unwrap_or(0.0), t[1].as_f64().unwrap_or(0.0)]
+                    },
+                )),
+                None => None,
+            };
+            let r = solve_for(
+                &st,
+                &p,
+                &sc,
+                &m.ents,
+                &m.cons,
+                pull.as_ref().map(|x| (x.0.as_str(), x.1)),
+            )?;
+            if !r.solved && a["force"].as_bool() != Some(true) {
+                return Err(format!(
+                    "the change was not made, the sketch could not be solved: {}",
+                    r.errors.join("; ")
+                ));
+            }
+            for (k, _) in f.ents.iter().filter(|x| !m.ents.iter().any(|y| y.0 == x.0)) {
+                sets.push(set(&f.id, &format!("e.{k}"), Value::Null));
+            }
+            for (k, _) in f.cons.iter().filter(|x| !m.cons.iter().any(|y| y.0 == x.0)) {
+                sets.push(set(&f.id, &format!("c.{k}"), Value::Null));
+            }
+            store_sketch(&mut sets, &f.id, &m.ents, &m.cons, &r);
+            Ok((sets, (m.made.clone(), cids)))
+        },
+    )?;
     let _: Option<Tx> = tx;
     let r = snap.result(&f0.comp)?;
     let mut o = json!({"id": f0.id, "name": snap.view.feature(&f0.id, None)?.name});
@@ -375,7 +626,12 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     if let Value::Object(m) = sketch_info(&r.state, &f0.id) {
         m.into_iter().for_each(|(k, v)| o[k] = v);
     }
-    let broken: Vec<Value> = r.status.iter().filter(|s| s.state == "error" && s.id != f0.id).map(|s| json!({"id": s.id, "message": s.messages.first()})).collect();
+    let broken: Vec<Value> = r
+        .status
+        .iter()
+        .filter(|s| s.state == "error" && s.id != f0.id)
+        .map(|s| json!({"id": s.id, "message": s.messages.first()}))
+        .collect();
     if !broken.is_empty() {
         o["other_features_with_errors"] = json!(broken);
     }
@@ -401,8 +657,32 @@ fn sketch_get(c: &Cx, a: &Value) -> R<Reply> {
 
 /// Turns names of sketches and features in parameters into ids, so that renaming does not break references.
 fn stabilize(v: &View, comp: &str, ty: &str, p: &mut Map<String, Value>) {
-    let find = |s: &str| v.comps.get(comp).and_then(|c| { let mut i = c.features.iter().filter(|f| f.name.eq_ignore_ascii_case(s)); i.next().filter(|_| i.next().is_none()) }).map(|f| f.id.clone());
-    let keys: Vec<&str> = spec::spec(ty).map_or(vec![], |s| s.params.iter().filter(|q| !matches!(q.ty, spec::Ty::Text | spec::Ty::Enum | spec::Ty::Length | spec::Ty::Angle | spec::Ty::Number | spec::Ty::Int)).map(|q| q.name).collect());
+    let find = |s: &str| {
+        v.comps
+            .get(comp)
+            .and_then(|c| {
+                let mut i = c.features.iter().filter(|f| f.name.eq_ignore_ascii_case(s));
+                i.next().filter(|_| i.next().is_none())
+            })
+            .map(|f| f.id.clone())
+    };
+    let keys: Vec<&str> = spec::spec(ty).map_or(vec![], |s| {
+        s.params
+            .iter()
+            .filter(|q| {
+                !matches!(
+                    q.ty,
+                    spec::Ty::Text
+                        | spec::Ty::Enum
+                        | spec::Ty::Length
+                        | spec::Ty::Angle
+                        | spec::Ty::Number
+                        | spec::Ty::Int
+                )
+            })
+            .map(|q| q.name)
+            .collect()
+    });
     fn go(v: &mut Value, find: &dyn Fn(&str) -> Option<String>) {
         match v {
             Value::String(s) => {
@@ -427,22 +707,40 @@ fn stabilize(v: &View, comp: &str, ty: &str, p: &mut Map<String, Value>) {
 }
 
 /// Validated parameters of a feature from a call.
-pub fn feature_input(v: &View, comp: &str, ty: &str, p: &Value, partial: bool) -> R<Map<String, Value>> {
+pub fn feature_input(
+    v: &View,
+    comp: &str,
+    ty: &str,
+    p: &Value,
+    partial: bool,
+) -> R<Map<String, Value>> {
     let mut p = p.as_object().cloned().unwrap_or_default();
     spec::validate(ty, &p, partial)?;
     stabilize(v, comp, ty, &mut p);
     Ok(p)
 }
 
-fn embed_plugin(c: &Cx, s: &crate::doc::Store, v: &View, p: &Map<String, Value>, sets: &mut Sets) -> R<()> {
+fn embed_plugin(
+    c: &Cx,
+    s: &crate::doc::Store,
+    v: &View,
+    p: &Map<String, Value>,
+    sets: &mut Sets,
+) -> R<()> {
     let n = p.get("plugin").and_then(|x| x.as_str()).unwrap_or("");
     if v.plugins.contains_key(n) {
         return Ok(());
     }
-    let i = c.e.plugin(n, v).ok_or_else(|| format!("no plugin feature '{n}'. Use plugin_list to see what is installed"))?;
+    let i = c.e.plugin(n, v).ok_or_else(|| {
+        format!("no plugin feature '{n}'. Use plugin_list to see what is installed")
+    })?;
     // the document carries the source, so it opens the same everywhere
     let id = s.new_id("plug", &[]);
-    sets.extend([set(&id, "kind", json!("plugin")), set(&id, "name", json!(n)), set(&id, "source", json!(*i.source))]);
+    sets.extend([
+        set(&id, "kind", json!("plugin")),
+        set(&id, "name", json!(n)),
+        set(&id, "source", json!(*i.source)),
+    ]);
     Ok(())
 }
 
@@ -466,10 +764,16 @@ fn feature_add(c: &Cx, a: &Value) -> R<Reply> {
         if ty == "custom" {
             embed_plugin(c, s, v, &p, &mut sets)?;
         }
-        p.into_iter().for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v)));
+        p.into_iter()
+            .for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v)));
         Ok((sets, id))
     })?;
-    let bad = snap.result(&comp)?.status.iter().find(|s| s.id == id && s.state == "error").map(|s| s.messages.join("; "));
+    let bad = snap
+        .result(&comp)?
+        .status
+        .iter()
+        .find(|s| s.id == id && s.state == "error")
+        .map(|s| s.messages.join("; "));
     if let (Some(m), true, Some(t)) = (bad, a["force"].as_bool() != Some(true), tx) {
         c.e.rollback(&d, c.by(), &t);
         return Err(format!("{ty} was not added: {m}"));
@@ -480,10 +784,21 @@ fn feature_add(c: &Cx, a: &Value) -> R<Reply> {
 fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let of = if a["component"].is_null() { None } else { Some(comp_id(&s0.view, a)?) };
-    let f0 = s0.view.feature(a["feature"].as_str().unwrap_or(""), of.as_deref())?.clone();
+    let of = if a["component"].is_null() {
+        None
+    } else {
+        Some(comp_id(&s0.view, a)?)
+    };
+    let f0 = s0
+        .view
+        .feature(a["feature"].as_str().unwrap_or(""), of.as_deref())?
+        .clone();
     c.may_edit(&d, &f0.comp)?;
-    let was_bad = s0.result(&f0.comp)?.status.iter().any(|s| s.id == f0.id && s.state == "error");
+    let was_bad = s0
+        .result(&f0.comp)?
+        .status
+        .iter()
+        .any(|s| s.id == f0.id && s.state == "error");
     let (_, snap, tx) = c.e.edit(&d, &format!("edit {}", f0.name), c.by(), |s, v| {
         let f = v.feature(&f0.id, None)?;
         let cm = &v.comps[&f.comp];
@@ -496,7 +811,8 @@ fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
             if f.ty == "custom" {
                 embed_plugin(c, s, v, &whole, &mut sets)?;
             }
-            p.into_iter().for_each(|(k, v)| sets.push(set(&f.id, &format!("p.{k}"), v)));
+            p.into_iter()
+                .for_each(|(k, v)| sets.push(set(&f.id, &format!("p.{k}"), v)));
         }
         if let Some(n) = a["name"].as_str() {
             if n.is_empty() || n.contains(['.', '|', '&', '(', ')', '#', '/']) {
@@ -514,8 +830,14 @@ fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
         }
         Ok((sets, ()))
     })?;
-    let bad = snap.result(&f0.comp)?.status.iter().find(|s| s.id == f0.id && s.state == "error").map(|s| s.messages.join("; "));
-    if let (Some(m), false, true, Some(t)) = (bad, was_bad, a["force"].as_bool() != Some(true), tx) {
+    let bad = snap
+        .result(&f0.comp)?
+        .status
+        .iter()
+        .find(|s| s.id == f0.id && s.state == "error")
+        .map(|s| s.messages.join("; "));
+    if let (Some(m), false, true, Some(t)) = (bad, was_bad, a["force"].as_bool() != Some(true), tx)
+    {
         c.e.rollback(&d, c.by(), &t);
         return Err(format!("the change was not made: {m}"));
     }
@@ -534,8 +856,19 @@ fn uses(f: &Feature, id: &str) -> bool {
 fn feature_delete(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let of = if a["component"].is_null() { None } else { Some(comp_id(&s0.view, a)?) };
-    let list: Vec<std::sync::Arc<Feature>> = shapes_of(&a["features"]).iter().map(|x| s0.view.feature(x.as_str().unwrap_or(""), of.as_deref()).cloned()).collect::<R<_>>()?;
+    let of = if a["component"].is_null() {
+        None
+    } else {
+        Some(comp_id(&s0.view, a)?)
+    };
+    let list: Vec<std::sync::Arc<Feature>> = shapes_of(&a["features"])
+        .iter()
+        .map(|x| {
+            s0.view
+                .feature(x.as_str().unwrap_or(""), of.as_deref())
+                .cloned()
+        })
+        .collect::<R<_>>()?;
     if list.is_empty() {
         return Err("give the 'features' to delete".into());
     }
@@ -559,10 +892,34 @@ fn feature_delete(c: &Cx, a: &Value) -> R<Reply> {
         i += 1;
     }
     deps.dedup();
-    let (_, snap, _) = c.e.edit(&d, &format!("delete {}", del.iter().map(|f| f.name.clone()).take(3).collect::<Vec<_>>().join(", ")), c.by(), |_, _| Ok((del.iter().map(|f| set(&f.id, "_del", json!(true))).collect(), ())))?;
+    let (_, snap, _) = c.e.edit(
+        &d,
+        &format!(
+            "delete {}",
+            del.iter()
+                .map(|f| f.name.clone())
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        c.by(),
+        |_, _| {
+            Ok((
+                del.iter()
+                    .map(|f| set(&f.id, "_del", json!(true)))
+                    .collect(),
+                (),
+            ))
+        },
+    )?;
     let comp = &del[0].comp;
     let r = snap.result(comp)?;
-    let broken: Vec<Value> = r.status.iter().filter(|s| s.state == "error").map(|s| json!({"id": s.id, "message": s.messages.first()})).collect();
+    let broken: Vec<Value> = r
+        .status
+        .iter()
+        .filter(|s| s.state == "error")
+        .map(|s| json!({"id": s.id, "message": s.messages.first()}))
+        .collect();
     let mut o = json!({"deleted": del.iter().map(|f| f.name.clone()).collect::<Vec<_>>(), "bodies": r.state.bodies.iter().take(30).map(|b| body_info(&snap.view.comps[comp], b)).collect::<Vec<_>>()});
     if !deps.is_empty() {
         o["still_referred_to_by"] = json!(deps);
@@ -574,7 +931,10 @@ fn feature_delete(c: &Cx, a: &Value) -> R<Reply> {
 }
 
 fn feature_types(_: &Cx, a: &Value) -> R<Reply> {
-    let want: Vec<String> = shapes_of(&a["types"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    let want: Vec<String> = shapes_of(&a["types"])
+        .iter()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect();
     if want.is_empty() {
         let l: Vec<Value> = spec::SPECS.iter().filter(|s| s.ty != "import").map(|s| json!({"type": s.ty, "group": s.group, "doc": s.doc, "params": s.params.iter().map(|p| if p.required { format!("{}*", p.name) } else { p.name.to_string() }).collect::<Vec<_>>().join(" ")})).collect();
         return Ok(json!({"types": l, "hint": "params with * are required; pass types: [...] for full descriptions and examples"}).into());
@@ -586,27 +946,86 @@ fn feature_types(_: &Cx, a: &Value) -> R<Reply> {
 /// The geometry of a neighbour as this part sees it: the neighbour's solids moved into this part's coordinates.
 fn reference_shape(s: &Snap, asm_id: &str, at: &str, from: &str) -> R<(Shape, String)> {
     let occ = crate::asm::occurrences(&s.view, &s.results, asm_id, &s.placed);
-    let me = occ.iter().find(|o| o.path == at).ok_or("this part is no longer in the assembly where the reference was made")?;
-    let src = occ.iter().find(|o| o.path == from).ok_or("the part the reference comes from is no longer in the assembly")?;
+    let me = occ
+        .iter()
+        .find(|o| o.path == at)
+        .ok_or("this part is no longer in the assembly where the reference was made")?;
+    let src = occ
+        .iter()
+        .find(|o| o.path == from)
+        .ok_or("the part the reference comes from is no longer in the assembly")?;
     let r = s.result(&src.comp)?;
     let rel = me.xf.inv().mul(&src.xf);
-    let l: Vec<Shape> = r.state.bodies.iter().filter(|b| !b.mesh && !b.reference).map(|b| b.shape.transform(&rel)).collect::<Result<_, _>>()?;
+    let l: Vec<Shape> = r
+        .state
+        .bodies
+        .iter()
+        .filter(|b| !b.mesh && !b.reference)
+        .map(|b| b.shape.transform(&rel))
+        .collect::<Result<_, _>>()?;
     if l.is_empty() {
-        return Err(format!("'{}' has no solid to refer to", s.view.comps[&src.comp].name));
+        return Err(format!(
+            "'{}' has no solid to refer to",
+            s.view.comps[&src.comp].name
+        ));
     }
-    let name = from.split('/').map(|i| s.view.instance(i).map(|x| x.name.clone()).unwrap_or_default()).collect::<Vec<_>>().join(" ");
+    let name = from
+        .split('/')
+        .map(|i| {
+            s.view
+                .instance(i)
+                .map(|x| x.name.clone())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     Ok((Shape::compound(&l)?, name))
 }
 
 /// Finds an occurrence below an assembly by instance id, name, or a path of names joined with '/'.
 fn occurrence_path(s: &Snap, asm_id: &str, q: &str) -> R<String> {
     let occ = crate::asm::occurrences(&s.view, &s.results, asm_id, &s.placed);
-    let names = |p: &str| p.split('/').map(|i| s.view.instance(i).map(|x| x.name.clone()).unwrap_or_default()).collect::<Vec<_>>().join("/");
-    let hit: Vec<&crate::asm::Occ> = occ.iter().filter(|o| !o.path.is_empty() && (o.path == q || names(&o.path).eq_ignore_ascii_case(q) || o.path.rsplit('/').next().and_then(|i| s.view.instance(i).ok()).is_some_and(|i| i.name.eq_ignore_ascii_case(q)))).collect();
+    let names = |p: &str| {
+        p.split('/')
+            .map(|i| {
+                s.view
+                    .instance(i)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let hit: Vec<&crate::asm::Occ> = occ
+        .iter()
+        .filter(|o| {
+            !o.path.is_empty()
+                && (o.path == q
+                    || names(&o.path).eq_ignore_ascii_case(q)
+                    || o.path
+                        .rsplit('/')
+                        .next()
+                        .and_then(|i| s.view.instance(i).ok())
+                        .is_some_and(|i| i.name.eq_ignore_ascii_case(q)))
+        })
+        .collect();
     match hit.len() {
         1 => Ok(hit[0].path.clone()),
-        0 => Err(format!("no part '{q}' in the assembly. Parts: {}", occ.iter().filter(|o| !o.path.is_empty()).map(|o| names(&o.path)).collect::<Vec<_>>().join(", "))),
-        _ => Err(format!("'{q}' is there more than once, give the path: {}", hit.iter().map(|o| names(&o.path)).collect::<Vec<_>>().join(", "))),
+        0 => Err(format!(
+            "no part '{q}' in the assembly. Parts: {}",
+            occ.iter()
+                .filter(|o| !o.path.is_empty())
+                .map(|o| names(&o.path))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+        _ => Err(format!(
+            "'{q}' is there more than once, give the path: {}",
+            hit.iter()
+                .map(|o| names(&o.path))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
     }
 }
 
@@ -628,7 +1047,12 @@ fn reference(c: &Cx, a: &Value) -> R<Reply> {
             let at = match a["at"].as_str() {
                 Some(q) => occurrence_path(&s, &asm_id, q)?,
                 None => {
-                    let l: Vec<String> = crate::asm::occurrences(&s.view, &s.results, &asm_id, &s.placed).into_iter().filter(|o| o.comp == comp).map(|o| o.path).collect();
+                    let l: Vec<String> =
+                        crate::asm::occurrences(&s.view, &s.results, &asm_id, &s.placed)
+                            .into_iter()
+                            .filter(|o| o.comp == comp)
+                            .map(|o| o.path)
+                            .collect();
                     match l.len() {
                         1 => l[0].clone(),
                         0 => return Err(format!("'{}' is not placed in that assembly", s.view.comps[&comp].name)),
@@ -636,34 +1060,77 @@ fn reference(c: &Cx, a: &Value) -> R<Reply> {
                     }
                 }
             };
-            let from = occurrence_path(&s, &asm_id, a["from"].as_str().ok_or("say in 'from' which neighbour to refer to")?)?;
-            if from == at || at.starts_with(&format!("{from}/")) || from.starts_with(&format!("{at}/")) {
+            let from = occurrence_path(
+                &s,
+                &asm_id,
+                a["from"]
+                    .as_str()
+                    .ok_or("say in 'from' which neighbour to refer to")?,
+            )?;
+            if from == at
+                || at.starts_with(&format!("{from}/"))
+                || from.starts_with(&format!("{at}/"))
+            {
                 return Err("a part cannot refer to itself or to an assembly it is in".into());
             }
             let (shape, name) = reference_shape(&s, &asm_id, &at, &from)?;
             let bytes = shape.to_brep()?;
             let mut a2 = a.clone();
             if a2["name"].is_null() {
-                a2["name"] = json!(format!("Ref {name}").replace(['.', '|', '&', '(', ')', '#', '/'], " "));
+                a2["name"] =
+                    json!(format!("Ref {name}").replace(['.', '|', '&', '(', ')', '#', '/'], " "));
             }
-            let (id, snap, _) = c.e.edit(&d, &format!("reference to {name}"), c.by(), |st, v| {
-                let h = st.add_blob(bytes.clone());
-                let (id, mut sets) = new_feature(st, &v.comps[&comp], "reference", &a2, c.by())?;
-                for (k, x) in [("blob", json!(h)), ("from", json!(from)), ("assembly", json!(asm_id)), ("at", json!(at))] {
-                    sets.push(set(&id, &format!("p.{k}"), x));
-                }
-                Ok((sets, id))
-            })?;
+            let (id, snap, _) =
+                c.e.edit(&d, &format!("reference to {name}"), c.by(), |st, v| {
+                    let h = st.add_blob(bytes.clone());
+                    let (id, mut sets) =
+                        new_feature(st, &v.comps[&comp], "reference", &a2, c.by())?;
+                    for (k, x) in [
+                        ("blob", json!(h)),
+                        ("from", json!(from)),
+                        ("assembly", json!(asm_id)),
+                        ("at", json!(at)),
+                    ] {
+                        sets.push(set(&id, &format!("p.{k}"), x));
+                    }
+                    Ok((sets, id))
+                })?;
             Ok(report(&snap, &comp, &id).into())
         }
         "update" | "list" => {
-            let of = if a["component"].is_null() { None } else { Some(comp_id(&s.view, a)?) };
-            let refs: Vec<Feature> = s.view.comps.values().filter(|cm| of.as_ref().is_none_or(|o| *o == cm.id)).flat_map(|cm| cm.features.iter().filter(|f| f.ty == "reference").map(|f| (**f).clone())).filter(|f| a["feature"].as_str().is_none_or(|n| n == f.name || n == f.id)).collect();
+            let of = if a["component"].is_null() {
+                None
+            } else {
+                Some(comp_id(&s.view, a)?)
+            };
+            let refs: Vec<Feature> = s
+                .view
+                .comps
+                .values()
+                .filter(|cm| of.as_ref().is_none_or(|o| *o == cm.id))
+                .flat_map(|cm| {
+                    cm.features
+                        .iter()
+                        .filter(|f| f.ty == "reference")
+                        .map(|f| (**f).clone())
+                })
+                .filter(|f| {
+                    a["feature"]
+                        .as_str()
+                        .is_none_or(|n| n == f.name || n == f.id)
+                })
+                .collect();
             let mut out = vec![];
             let mut sets_all: Vec<(String, Vec<u8>)> = vec![];
             for f in &refs {
-                let g = |k: &str| f.p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let now: R<Vec<u8>> = reference_shape(&s, &g("assembly"), &g("at"), &g("from")).and_then(|(x, _)| x.to_brep().map_err(|e| e.to_string()));
+                let g = |k: &str| {
+                    f.p.get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let now: R<Vec<u8>> = reference_shape(&s, &g("assembly"), &g("at"), &g("from"))
+                    .and_then(|(x, _)| x.to_brep().map_err(|e| e.to_string()));
                 let row = match now {
                     Ok(b) => {
                         let same = crate::doc::hash_bytes(&b) == g("blob");
@@ -672,7 +1139,9 @@ fn reference(c: &Cx, a: &Value) -> R<Reply> {
                         }
                         json!({"feature": f.name, "component": s.view.comps[&f.comp].name, "up_to_date": same})
                     }
-                    Err(e) => json!({"feature": f.name, "component": s.view.comps[&f.comp].name, "error": e}),
+                    Err(e) => {
+                        json!({"feature": f.name, "component": s.view.comps[&f.comp].name, "error": e})
+                    }
                 };
                 out.push(row);
             }

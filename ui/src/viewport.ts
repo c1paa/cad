@@ -38,7 +38,7 @@ export class Viewport {
   q = new THREE.Quaternion();
   half = 60; // half of the visible height
   w = 1; h = 1;
-  bodies = new THREE.Group(); flats = new THREE.Group(); marks = new THREE.Group(); hov = new THREE.Group(); datums = new THREE.Group();
+  bodies = new THREE.Group(); flats = new THREE.Group(); marks = new THREE.Group(); hov = new THREE.Group(); datums = new THREE.Group(); paths = new THREE.Group();
   items: Item[] = []; fl: Flat[] = [];
   cache = new Map<number, Geo>(); loading = new Map<number, Promise<Geo | null>>();
   mats = new Map<string, THREE.Material>();
@@ -65,7 +65,7 @@ export class Viewport {
     this.r.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.r.localClippingEnabled = true;
     el.appendChild(this.r.domElement);
-    this.scene.add(this.bodies, this.flats, this.datums, this.marks, this.hov, this.light);
+    this.scene.add(this.bodies, this.flats, this.datums, this.marks, this.hov, this.paths, this.light);
     this.light.add(new THREE.HemisphereLight(0xffffff, 0x8d95a3, 1.7));
     for (const [x, y, z, i] of [[-0.5, 0.8, 1, 1.5], [0.9, -0.2, 0.7, 0.55]]) { const d = new THREE.DirectionalLight(0xffffff, i); d.position.set(x, y, z); this.light.add(d); }
     this.grid = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -352,6 +352,21 @@ export class Viewport {
     this.invalidate();
   }
   /** Moves whole parts by kept offsets, keyed by instance id anywhere in their path. null puts them back. */
+  /** Milling paths: cutting moves solid, rapid moves dashed; null hides them. */
+  toolpaths(p: { cut: number[][]; rapid: number[][] } | null) {
+    for (const o of [...this.paths.children]) { this.paths.remove(o); (o as THREE.Line).geometry.dispose(); }
+    if (p) {
+      const cut = new THREE.LineBasicMaterial({ color: 0x1f7ae0 }), fast = new THREE.LineDashedMaterial({ color: 0xd9534f, dashSize: 2, gapSize: 1.5, transparent: true, opacity: 0.7 });
+      for (const [l, m] of [[p.cut, cut], [p.rapid, fast]] as const) for (const c of l) {
+        if (c.length < 6) continue;
+        const line = new THREE.Line(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(c, 3)), m);
+        if (m === fast) line.computeLineDistances();
+        line.renderOrder = 3;
+        this.paths.add(line);
+      }
+    }
+    this.invalidate();
+  }
   explodeBy(off: Record<string, number[]> | null) {
     this.exploded = 0;
     for (const it of this.items) {

@@ -31,7 +31,10 @@ impl D {
         for i in 0..W {
             d[i] = (x.v * self.d[i] - self.v * x.d[i]) / q;
         }
-        D { v: self.v.atan2(x.v), d }
+        D {
+            v: self.v.atan2(x.v),
+            d,
+        }
     }
 }
 impl Add for D {
@@ -273,24 +276,43 @@ impl System {
             Res::EqX(p, q) => out[0] = self.d(p, l) - self.d(q, l),
             Res::EqY(p, q) => out[0] = self.d(p + 1, l) - self.d(q + 1, l),
             Res::OnLine(p, a, b) => out[0] = dist_line(self, p, a, b, l),
-            Res::OnCircle(p, c, r) => out[0] = self.v2(p, l).sub(self.v2(c, l)).len() - self.r(r, l),
+            Res::OnCircle(p, c, r) => {
+                out[0] = self.v2(p, l).sub(self.v2(c, l)).len() - self.r(r, l)
+            }
             Res::Parallel(a, b, c, d) | Res::Perp(a, b, c, d) => {
                 let u = self.v2(b, l).sub(self.v2(a, l));
                 let v = self.v2(d, l).sub(self.v2(c, l));
                 let k = u.len() * v.len();
                 // scaled to the size of the geometry, so that the error is a length
                 let s = D::c(u.len().v.max(v.len().v).clamp(1.0, 1e4));
-                out[0] = if matches!(r, Res::Parallel(..)) { u.cross(v) / k * s } else { u.dot(v) / k * s };
+                out[0] = if matches!(r, Res::Parallel(..)) {
+                    u.cross(v) / k * s
+                } else {
+                    u.dot(v) / k * s
+                };
             }
-            Res::TangentLine(a, b, c, r, s) => out[0] = dist_line(self, c, a, b, l) * D::c(s) - self.r(r, l),
+            Res::TangentLine(a, b, c, r, s) => {
+                out[0] = dist_line(self, c, a, b, l) * D::c(s) - self.r(r, l)
+            }
             Res::TangentCircles(c1, r1, c2, r2, s) => {
                 let d = self.v2(c1, l).sub(self.v2(c2, l)).len();
                 let (a, b) = (self.r(r1, l), self.r(r2, l));
-                out[0] = if s > 0.0 { d - (a + b) } else if a.v > b.v { d - (a - b) } else { d - (b - a) };
+                out[0] = if s > 0.0 {
+                    d - (a + b)
+                } else if a.v > b.v {
+                    d - (a - b)
+                } else {
+                    d - (b - a)
+                };
             }
-            Res::EqLen(a, b, c, d) => out[0] = self.v2(a, l).sub(self.v2(b, l)).len() - self.v2(c, l).sub(self.v2(d, l)).len(),
+            Res::EqLen(a, b, c, d) => {
+                out[0] =
+                    self.v2(a, l).sub(self.v2(b, l)).len() - self.v2(c, l).sub(self.v2(d, l)).len()
+            }
             Res::EqRad(a, b) => out[0] = self.r(a, l) - self.r(b, l),
-            Res::EqLenRad(a, b, r) => out[0] = self.v2(a, l).sub(self.v2(b, l)).len() - self.r(r, l),
+            Res::EqLenRad(a, b, r) => {
+                out[0] = self.v2(a, l).sub(self.v2(b, l)).len() - self.r(r, l)
+            }
             Res::Mid(p, a, b) => {
                 let (p, a, b) = (self.v2(p, l), self.v2(a, l), self.v2(b, l));
                 out[0] = p.0 - (a.0 + b.0) * D::c(0.5);
@@ -309,13 +331,18 @@ impl System {
             Res::DistX(p, q, d) => out[0] = self.d(q, l) - self.d(p, l) - D::c(d),
             Res::DistY(p, q, d) => out[0] = self.d(q + 1, l) - self.d(p + 1, l) - D::c(d),
             Res::DistLine(p, a, b, d) => out[0] = dist_line(self, p, a, b, l) - D::c(d),
-            Res::DistCircle(p, c, r, d) => out[0] = self.v2(p, l).sub(self.v2(c, l)).len() - self.r(r, l) - D::c(d),
+            Res::DistCircle(p, c, r, d) => {
+                out[0] = self.v2(p, l).sub(self.v2(c, l)).len() - self.r(r, l) - D::c(d)
+            }
             Res::Angle(a, b, c, d, deg) => {
                 let u = self.v2(b, l).sub(self.v2(a, l));
                 let v = self.v2(d, l).sub(self.v2(c, l));
                 let (s, co) = deg.to_radians().sin_cos();
                 // rotate v back by the target angle; then u and v have to be aligned
-                let w = V2(v.0 * D::c(co) + v.1 * D::c(s), v.1 * D::c(co) - v.0 * D::c(s));
+                let w = V2(
+                    v.0 * D::c(co) + v.1 * D::c(s),
+                    v.1 * D::c(co) - v.0 * D::c(s),
+                );
                 let k = D::c(u.len().v.max(v.len().v).clamp(1.0, 1e4));
                 out[0] = u.cross(w).atan2(u.dot(w)) * k;
             }
@@ -352,7 +379,11 @@ impl System {
     /// Solves everything and analyses freedom and redundancy.
     pub fn solve(&mut self) -> Report {
         let nv = self.x.len();
-        let mut rep = Report { solved: true, determined: vec![true; nv], ..Default::default() };
+        let mut rep = Report {
+            solved: true,
+            determined: vec![true; nv],
+            ..Default::default()
+        };
         // connected components over free variables
         let mut comp: Vec<usize> = (0..nv).collect();
         fn find(c: &mut Vec<usize>, mut a: usize) -> usize {
@@ -372,7 +403,8 @@ impl System {
             }
             touch.push((l.n > 0).then(|| l.vars[0]));
         }
-        let mut groups: std::collections::BTreeMap<usize, (Vec<usize>, Vec<usize>)> = Default::default();
+        let mut groups: std::collections::BTreeMap<usize, (Vec<usize>, Vec<usize>)> =
+            Default::default();
         for v in 0..nv {
             if self.root(v) == v && !self.fixed[v] {
                 groups.entry(find(&mut comp, v)).or_default().0.push(v);
@@ -532,7 +564,11 @@ fn step(j: &[f64], r: &[f64], n: usize, lam: f64) -> Vec<f64> {
         let mut a = vec![0.0; m * m];
         for p in 0..m {
             for q in 0..=p {
-                let s: f64 = j[p * n..(p + 1) * n].iter().zip(&j[q * n..(q + 1) * n]).map(|(a, b)| a * b).sum();
+                let s: f64 = j[p * n..(p + 1) * n]
+                    .iter()
+                    .zip(&j[q * n..(q + 1) * n])
+                    .map(|(a, b)| a * b)
+                    .sum();
                 a[p * m + q] = s;
                 a[q * m + p] = s;
             }
@@ -606,7 +642,10 @@ mod tests {
     #[test]
     fn rectangle_with_dimensions() {
         let mut s = System::default();
-        let p: Vec<Pt> = [[0.1, 0.2], [9.0, -0.3], [11.0, 6.0], [-1.0, 5.0]].iter().map(|p| s.point(*p)).collect();
+        let p: Vec<Pt> = [[0.1, 0.2], [9.0, -0.3], [11.0, 6.0], [-1.0, 5.0]]
+            .iter()
+            .map(|p| s.point(*p))
+            .collect();
         s.x[p[0]] = 0.0;
         s.x[p[0] + 1] = 0.0;
         s.fix(p[0]);
@@ -663,6 +702,10 @@ mod tests {
         s.add(Res::Dist(o, b, 10.0), 1);
         let rep = s.solve();
         assert!(rep.solved, "{rep:?}");
-        assert!((s.pt(b)[0] + 5.0).abs() < 1e-7 && s.pt(b)[1] > 8.0, "{:?}", s.pt(b));
+        assert!(
+            (s.pt(b)[0] + 5.0).abs() < 1e-7 && s.pt(b)[1] > 8.0,
+            "{:?}",
+            s.pt(b)
+        );
     }
 }

@@ -18,7 +18,12 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let mut files: Vec<_> = std::fs::read_dir(&tasks).expect("tasks folder").filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    let mut files: Vec<_> = std::fs::read_dir(&tasks)
+        .expect("tasks folder")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
     files.sort();
     let tmp = std::env::temp_dir().join(format!("tenon-bench-check-{}", std::process::id()));
     let e = Engine::new(tmp.join("home"));
@@ -40,15 +45,31 @@ fn main() {
             let doc = d.value["id"].as_str().unwrap_or("").to_string();
             let mut notes = vec![];
             for c in t["checks"].as_array().into_iter().flatten() {
-                call(&e, &s, "require", &json!({"doc": doc, "expr": c})).map_err(|e| e.to_string())?;
+                call(&e, &s, "require", &json!({"doc": doc, "expr": c}))
+                    .map_err(|e| e.to_string())?;
             }
-            let r = call(&e, &s, "require", &json!({"doc": doc})).map_err(|e| e.to_string())?.value;
+            let r = call(&e, &s, "require", &json!({"doc": doc}))
+                .map_err(|e| e.to_string())?
+                .value;
             let l = r["requirements"].as_array().cloned().unwrap_or_default();
             // the model's own requirements count too: only the task's checks decide
-            let mine: Vec<&Value> = l.iter().filter(|q| t["checks"].as_array().is_some_and(|c| c.iter().any(|x| *x == q["expr"]))).collect();
+            let mine: Vec<&Value> = l
+                .iter()
+                .filter(|q| {
+                    t["checks"]
+                        .as_array()
+                        .is_some_and(|c| c.iter().any(|x| *x == q["expr"]))
+                })
+                .collect();
             let pass = mine.iter().filter(|q| q["state"] == "pass").count();
             for q in mine.iter().filter(|q| q["state"] != "pass") {
-                notes.push(format!("{} -> {} {}", q["expr"].as_str().unwrap_or(""), q["state"].as_str().unwrap_or(""), q.get("error").map_or_else(|| q["values"].to_string(), |e| e.to_string())));
+                notes.push(format!(
+                    "{} -> {} {}",
+                    q["expr"].as_str().unwrap_or(""),
+                    q["state"].as_str().unwrap_or(""),
+                    q.get("error")
+                        .map_or_else(|| q["values"].to_string(), |e| e.to_string())
+                ));
             }
             let _ = call(&e, &s, "doc_close", &json!({"doc": doc}));
             Ok((pass, mine.len(), notes))
@@ -70,5 +91,8 @@ fn main() {
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
-    println!("{}", json!({"solved": solved, "tasks": total, "share": if total > 0 { solved as f64 / total as f64 } else { 0.0 }, "results": rows}));
+    println!(
+        "{}",
+        json!({"solved": solved, "tasks": total, "share": if total > 0 { solved as f64 / total as f64 } else { 0.0 }, "results": rows})
+    );
 }

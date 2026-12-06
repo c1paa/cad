@@ -20,19 +20,34 @@ pub const VERSION: u64 = 2;
 
 /// Blobs that operations refer to.
 pub fn blob_refs(ops: &[Op]) -> Vec<&str> {
-    ops.iter().filter(|o| tenon_doc::doc::is_blob_key(&o.k)).filter_map(|o| o.v.as_str()).collect()
+    ops.iter()
+        .filter(|o| tenon_doc::doc::is_blob_key(&o.k))
+        .filter_map(|o| o.v.as_str())
+        .collect()
 }
 pub fn pack_blobs(s: &Store, want: impl Fn(&str) -> bool) -> Map<String, Value> {
-    s.blobs.iter().filter(|(h, _)| want(h)).map(|(h, b)| (h.clone(), json!(B64.encode(&**b)))).collect()
+    s.blobs
+        .iter()
+        .filter(|(h, _)| want(h))
+        .map(|(h, b)| (h.clone(), json!(B64.encode(&**b))))
+        .collect()
 }
 pub fn unpack_blobs(v: &Value) -> Vec<(String, Vec<u8>)> {
-    v.as_object().into_iter().flatten().filter_map(|(h, b)| Some((h.clone(), B64.decode(b.as_str()?).ok()?))).collect()
+    v.as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(h, b)| Some((h.clone(), B64.decode(b.as_str()?).ok()?)))
+        .collect()
 }
 pub fn state_msg(s: &Store, have: &[String]) -> Value {
     json!({"t": "state", "doc": s.id, "ops": s.all_ops(), "blobs": pack_blobs(s, |h| !have.iter().any(|x| x == h)), "have": s.blobs.keys().collect::<Vec<_>>()})
 }
 fn strings(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect()
 }
 
 /// Where a shared document lives: in a running engine, or in a file of the server.
@@ -65,8 +80,18 @@ pub struct Plain {
 }
 impl Plain {
     fn new(s: Store, file: PathBuf) -> Plain {
-        let time = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(now_ms(), |d| d.as_millis() as u64);
-        Plain { s: Mutex::new(s), models: file.with_extension("model"), file, dirty: AtomicBool::new(false), time: AtomicU64::new(time) }
+        let time = std::fs::metadata(&file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(now_ms(), |d| d.as_millis() as u64);
+        Plain {
+            s: Mutex::new(s),
+            models: file.with_extension("model"),
+            file,
+            dirty: AtomicBool::new(false),
+            time: AtomicU64::new(time),
+        }
     }
 }
 fn hash_ok(h: &str) -> bool {
@@ -96,11 +121,18 @@ impl Back for Plain {
         if want.iter().any(|h| !hash_ok(h)) {
             return Err("bad mesh name".into());
         }
-        let miss: Vec<String> = want.iter().filter(|h| !self.models.join(h).exists()).cloned().collect();
+        let miss: Vec<String> = want
+            .iter()
+            .filter(|h| !self.models.join(h).exists())
+            .cloned()
+            .collect();
         if miss.is_empty() {
             crate::write_atomic(&self.models.join("scene.json"), v.to_string().as_bytes())?;
             // what no picture uses any more
-            for f in std::fs::read_dir(&self.models).map_err(|e| e.to_string())?.flatten() {
+            for f in std::fs::read_dir(&self.models)
+                .map_err(|e| e.to_string())?
+                .flatten()
+            {
                 let n = f.file_name().to_string_lossy().into_owned();
                 if n != "scene.json" && !want.contains(&n) {
                     let _ = std::fs::remove_file(f.path());
@@ -113,7 +145,14 @@ impl Back for Plain {
         if !hash_ok(h) {
             return Err("bad mesh name".into());
         }
-        let used: u64 = std::fs::read_dir(&self.models).map(|d| d.flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0);
+        let used: u64 = std::fs::read_dir(&self.models)
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|f| f.metadata().ok())
+                    .map(|m| m.len())
+                    .sum()
+            })
+            .unwrap_or(0);
         if used + b.len() as u64 > MODEL_LIMIT {
             return Err("the model is too large for the web view".into());
         }
@@ -154,27 +193,57 @@ pub struct Room {
 
 impl Room {
     pub fn new(doc: &str, access: Access, file: Option<PathBuf>, back: Box<dyn Back>) -> Arc<Room> {
-        Arc::new(Room { doc: doc.into(), access: Mutex::new(access), file, back, peers: Default::default(), presence: Default::default() })
+        Arc::new(Room {
+            doc: doc.into(),
+            access: Mutex::new(access),
+            file,
+            back,
+            peers: Default::default(),
+            presence: Default::default(),
+        })
     }
     /// Sends to everybody with at least this role, except one.
     pub fn send(&self, m: &str, except: u64, role: Role) {
-        for (_, p) in self.peers.lock().iter().filter(|(i, p)| **i != except && p.role >= role) {
-            if !p.web || ["model", "role", "error"].iter().any(|t| m.starts_with(&format!(r#"{{"t":"{t}""#))) {
+        for (_, p) in self
+            .peers
+            .lock()
+            .iter()
+            .filter(|(i, p)| **i != except && p.role >= role)
+        {
+            if !p.web
+                || ["model", "role", "error"]
+                    .iter()
+                    .any(|t| m.starts_with(&format!(r#"{{"t":"{t}""#)))
+            {
                 let _ = p.tx.send(m.to_string());
-            } else if m.starts_with(r#"{"t":"ops""#) && (m.contains("\"comment\"") || m.contains("\"resolved\"")) {
+            } else if m.starts_with(r#"{"t":"ops""#)
+                && (m.contains("\"comment\"") || m.contains("\"resolved\""))
+            {
                 let _ = p.tx.send(r#"{"t":"note"}"#.into());
             }
         }
     }
     pub fn people(&self) -> Vec<Value> {
-        self.peers.lock().iter().map(|(i, p)| json!({"peer": i, "name": p.name, "role": p.role})).collect()
+        self.peers
+            .lock()
+            .iter()
+            .map(|(i, p)| json!({"peer": i, "name": p.name, "role": p.role}))
+            .collect()
     }
     fn tell_people(&self) {
-        self.send(&json!({"t": "people", "people": self.people()}).to_string(), 0, Role::View);
+        self.send(
+            &json!({"t": "people", "people": self.people()}).to_string(),
+            0,
+            Role::View,
+        );
     }
     pub fn with<T>(&self, f: impl FnOnce(&Store) -> T) -> T {
         let (mut f, mut r) = (Some(f), None);
-        self.back.store(&mut |s| if let Some(f) = f.take() { r = Some(f(s)) });
+        self.back.store(&mut |s| {
+            if let Some(f) = f.take() {
+                r = Some(f(s))
+            }
+        });
         r.expect("the store was shown")
     }
     /// Changes rights, keeps them, and lets everybody who is here feel it.
@@ -190,7 +259,12 @@ impl Room {
         let a = self.access.lock().clone();
         for p in self.peers.lock().values_mut() {
             match a.role(&p.pass) {
-                None => drop(p.tx.send(json!({"t": "error", "text": "your access to this document has ended"}).to_string())),
+                None => drop(
+                    p.tx.send(
+                        json!({"t": "error", "text": "your access to this document has ended"})
+                            .to_string(),
+                    ),
+                ),
                 Some(r) if r != p.role => {
                     p.role = r;
                     let _ = p.tx.send(json!({"t": "role", "role": r}).to_string());
@@ -208,7 +282,13 @@ impl Room {
 
 /// May somebody with this role make this change?
 fn allowed(role: Role, s: &Store, ops: &[Op], o: &Op) -> bool {
-    role >= Role::Edit || (role == Role::Comment && (s.kind(&o.o) == "comment" || (!s.objs.contains_key(&o.o) && ops.iter().any(|q| q.o == o.o && q.k == "kind" && q.v == "comment"))))
+    role >= Role::Edit
+        || (role == Role::Comment
+            && (s.kind(&o.o) == "comment"
+                || (!s.objs.contains_key(&o.o)
+                    && ops
+                        .iter()
+                        .any(|q| q.o == o.o && q.k == "kind" && q.v == "comment"))))
 }
 
 #[derive(Default)]
@@ -236,7 +316,14 @@ pub struct Rooms {
 impl Rooms {
     pub fn new(cfg: Config, news: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Rooms> {
         let accounts = cfg.data.as_ref().map(|d| Accounts::open(d));
-        Arc::new(Rooms { cfg, accounts, rooms: Default::default(), next: AtomicU64::new(1), news, knocks: Default::default() })
+        Arc::new(Rooms {
+            cfg,
+            accounts,
+            rooms: Default::default(),
+            next: AtomicU64::new(1),
+            news,
+            knocks: Default::default(),
+        })
     }
     pub fn get(&self, doc: &str) -> Option<Arc<Room>> {
         let mut m = self.rooms.lock();
@@ -257,28 +344,44 @@ impl Rooms {
     }
     /// A new document on the server. Its first owner is an account or whoever holds the key.
     fn create(&self, doc: &str, pass: &Pass, secret: &str) -> Result<Arc<Room>, String> {
-        let Some(dir) = &self.cfg.data else { return Err("this document is not shared any more".into()) };
+        let Some(dir) = &self.cfg.data else {
+            return Err("this document is not shared any more".into());
+        };
         if doc.is_empty() || doc.len() > 64 || !doc.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err("bad document id".into());
         }
-        if pass.user.is_none() && !self.cfg.open && (self.cfg.secret.is_empty() || self.cfg.secret != secret) {
+        if pass.user.is_none()
+            && !self.cfg.open
+            && (self.cfg.secret.is_empty() || self.cfg.secret != secret)
+        {
             return Err("sign in to put documents on this server".into());
         }
         if pass.user.is_none() && pass.key.len() < 16 {
             return Err("the key is too short".into());
         }
-        let mut a = Access { on: true, ..Default::default() };
+        let mut a = Access {
+            on: true,
+            ..Default::default()
+        };
         match &pass.user {
             Some(u) => drop(a.members.insert(u.clone(), Role::Owner)),
             None => {
                 let l = a.add(Role::Owner, "", None);
-                a.links.iter_mut().filter(|x| x.id == l.id).for_each(|x| x.key = pass.key.clone());
+                a.links
+                    .iter_mut()
+                    .filter(|x| x.id == l.id)
+                    .for_each(|x| x.key = pass.key.clone());
             }
         }
         let f = dir.join(format!("{doc}.tenon"));
         let af = f.with_extension("access");
         a.save(&af)?;
-        let r = Room::new(doc, a, Some(af), Box::new(Plain::new(Store::empty(doc, "relay"), f)));
+        let r = Room::new(
+            doc,
+            a,
+            Some(af),
+            Box::new(Plain::new(Store::empty(doc, "relay"), f)),
+        );
         self.rooms.lock().insert(doc.into(), r.clone());
         Ok(r)
     }
@@ -342,27 +445,38 @@ impl Rooms {
         if let (None, Some(t), Some(a)) = (&pass.user, hi["token"].as_str(), &self.accounts) {
             pass.user = a.who(t).map(|u| u.0);
         }
-        let mut name: String = hi["name"].as_str().unwrap_or("guest").chars().filter(|c| !c.is_control()).take(60).collect();
+        let mut name: String = hi["name"]
+            .as_str()
+            .unwrap_or("guest")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(60)
+            .collect();
         if let (Some(u), Some(a)) = (&pass.user, &self.accounts) {
             name = a.name_of(u);
         }
         let room = match self.get(&doc) {
             Some(r) => r,
-            None if hi["create"] == true => match self.create(&doc, &pass, hi["secret"].as_str().unwrap_or("")) {
-                Ok(r) => r,
-                Err(e) => {
-                    refuse(&e);
-                    let _ = pump.await;
-                    return;
+            None if hi["create"] == true => {
+                match self.create(&doc, &pass, hi["secret"].as_str().unwrap_or("")) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        refuse(&e);
+                        let _ = pump.await;
+                        return;
+                    }
                 }
-            },
+            }
             None => {
                 refuse("there is no such document here, or it is not shared any more");
                 let _ = pump.await;
                 return;
             }
         };
-        if hi["knock"] == true && room.access.lock().role(&pass).is_none() && self.cfg.data.is_none() {
+        if hi["knock"] == true
+            && room.access.lock().role(&pass).is_none()
+            && self.cfg.data.is_none()
+        {
             let (a, b) = tokio::sync::oneshot::channel();
             let who = json!({"t": "knock", "knock": id, "name": name, "doc": doc, "document": room.name()});
             self.knocks.lock().insert(id, (who.clone(), a));
@@ -393,14 +507,26 @@ impl Rooms {
         };
         let web = hi["web"] == true;
         // registered before the state is read, so that no operation falls between
-        room.peers.lock().insert(id, Peer { name: name.clone(), pass, role, web, tx: tx.clone() });
+        room.peers.lock().insert(
+            id,
+            Peer {
+                name: name.clone(),
+                pass,
+                role,
+                web,
+                tx: tx.clone(),
+            },
+        );
         if role >= Role::View && !web {
             let have = strings(&hi["have"]);
             let mut m = room.with(|s| state_msg(s, &have));
             m["role"] = json!(role);
             m["peer"] = json!(id);
             let _ = tx.send(m.to_string());
-            room.presence.lock().values().for_each(|p| drop(tx.send(json!({"t": "presence", "who": p}).to_string())));
+            room.presence
+                .lock()
+                .values()
+                .for_each(|p| drop(tx.send(json!({"t": "presence", "who": p}).to_string())));
         } else {
             let _ = tx.send(json!({"t": "hi", "role": role}).to_string());
         }
@@ -413,15 +539,25 @@ impl Rooms {
                 Message::Close(_) => break,
                 _ => continue,
             };
-            let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-            let Some(role) = room.peers.lock().get(&id).map(|p| p.role) else { break };
+            let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                continue;
+            };
+            let Some(role) = room.peers.lock().get(&id).map(|p| p.role) else {
+                break;
+            };
             match v["t"].as_str() {
                 Some("state") | Some("ops") if role >= Role::Comment => {
-                    let mut ops: Vec<Op> = serde_json::from_value(v["ops"].clone()).unwrap_or_default();
+                    let mut ops: Vec<Op> =
+                        serde_json::from_value(v["ops"].clone()).unwrap_or_default();
                     let n = ops.len();
                     if role < Role::Edit {
                         let all = ops.clone();
-                        ops = room.with(|s| all.iter().filter(|o| allowed(role, s, &all, o)).cloned().collect());
+                        ops = room.with(|s| {
+                            all.iter()
+                                .filter(|o| allowed(role, s, &all, o))
+                                .cloned()
+                                .collect()
+                        });
                     }
                     // clocks far in the future would win over everybody for ever
                     let late = (now_ms() + 86_400_000) * 1000;
@@ -432,10 +568,17 @@ impl Rooms {
                         }
                         continue;
                     }
-                    let blobs = if role >= Role::Edit { v["blobs"].clone() } else { json!({}) };
+                    let blobs = if role >= Role::Edit {
+                        v["blobs"].clone()
+                    } else {
+                        json!({})
+                    };
                     let fwd = json!({"t": "ops", "ops": ops, "blobs": blobs}).to_string();
                     let (r2, n2) = (room.clone(), name.clone());
-                    let _ = tokio::task::spawn_blocking(move || r2.back.apply(&ops, unpack_blobs(&blobs), &n2)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        r2.back.apply(&ops, unpack_blobs(&blobs), &n2)
+                    })
+                    .await;
                     room.send(&fwd, id, Role::View);
                 }
                 Some("presence") if role >= Role::View => {
@@ -445,7 +588,11 @@ impl Rooms {
                         who["remote"] = json!(true);
                         who["name"] = json!(name);
                         room.presence.lock().insert(id, who.clone());
-                        room.send(&json!({"t": "presence", "who": who}).to_string(), id, Role::View);
+                        room.send(
+                            &json!({"t": "presence", "who": who}).to_string(),
+                            id,
+                            Role::View,
+                        );
                         (self.news)(json!({"t": "presence", "doc": doc, "who": who}));
                     }
                 }
@@ -462,11 +609,25 @@ impl Rooms {
 
     /// Documents that an account may open.
     pub fn docs_of(&self, user: &str) -> Vec<Value> {
-        let Some(dir) = &self.cfg.data else { return vec![] };
+        let Some(dir) = &self.cfg.data else {
+            return vec![];
+        };
         let mut l = vec![];
-        for f in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "access")) {
-            let Some(role) = Access::load(&f).members.get(user).copied() else { continue };
-            let id = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        for f in std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "access"))
+        {
+            let Some(role) = Access::load(&f).members.get(user).copied() else {
+                continue;
+            };
+            let id = f
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             if let Some(r) = self.get(&id) {
                 l.push(json!({"doc": id, "name": r.name(), "role": role, "updated": r.back.updated(), "people": r.people().len()}));
             }
@@ -478,7 +639,12 @@ impl Rooms {
         let dir = self.cfg.data.as_ref().ok_or("only on a server")?;
         let r = self.rooms.lock().remove(doc);
         if let Some(r) = r {
-            r.send(&json!({"t": "error", "text": "the document was removed from the server"}).to_string(), 0, Role::Look);
+            r.send(
+                &json!({"t": "error", "text": "the document was removed from the server"})
+                    .to_string(),
+                0,
+                Role::Look,
+            );
         }
         let f = dir.join(format!("{doc}.tenon"));
         let _ = std::fs::remove_dir_all(f.with_extension("model"));

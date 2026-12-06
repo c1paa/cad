@@ -6,25 +6,77 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const GUIDE: &[(&str, &str, &str)] = &[
-    ("start", "how to work here, in one page", include_str!("../../../../docs/guide/start.md")),
-    ("references", "naming faces and edges, selectors", include_str!("../../../../docs/guide/references.md")),
-    ("sketches", "shapes, constraints, expressions, regions", include_str!("../../../../docs/guide/sketches.md")),
-    ("assemblies", "components, joints, couplings, motion, linked parts, configurations", include_str!("../../../../docs/guide/assemblies.md")),
-    ("teamwork", "several agents and people, sharing, versions and branches", include_str!("../../../../docs/guide/teamwork.md")),
-    ("strength", "supports, loads, safety factor", include_str!("../../../../docs/guide/strength.md")),
-    ("checking", "requirements, measuring walls and gaps, comparing versions", include_str!("../../../../docs/guide/checking.md")),
-    ("coming_from", "names and habits from Fusion, Onshape and SolidWorks, and how to bring models along", include_str!("../../../../docs/guide/coming-from.md")),
-    ("plugins", "writing custom features in JavaScript", include_str!("../../../../docs/guide/plugins.md")),
-    ("import", "what comes in from other programs", include_str!("../../../../docs/guide/import.md")),
-    ("api", "MCP, HTTP, command line, file format, sync protocol", include_str!("../../../../docs/guide/api.md")),
+    (
+        "start",
+        "how to work here, in one page",
+        include_str!("../../../../docs/guide/start.md"),
+    ),
+    (
+        "references",
+        "naming faces and edges, selectors",
+        include_str!("../../../../docs/guide/references.md"),
+    ),
+    (
+        "sketches",
+        "shapes, constraints, expressions, regions",
+        include_str!("../../../../docs/guide/sketches.md"),
+    ),
+    (
+        "assemblies",
+        "components, joints, couplings, motion, linked parts, configurations",
+        include_str!("../../../../docs/guide/assemblies.md"),
+    ),
+    (
+        "teamwork",
+        "several agents and people, sharing, versions and branches",
+        include_str!("../../../../docs/guide/teamwork.md"),
+    ),
+    (
+        "strength",
+        "supports, loads, safety factor",
+        include_str!("../../../../docs/guide/strength.md"),
+    ),
+    (
+        "checking",
+        "requirements, measuring walls and gaps, comparing versions",
+        include_str!("../../../../docs/guide/checking.md"),
+    ),
+    (
+        "coming_from",
+        "names and habits from Fusion, Onshape and SolidWorks, and how to bring models along",
+        include_str!("../../../../docs/guide/coming-from.md"),
+    ),
+    (
+        "plugins",
+        "writing custom features in JavaScript",
+        include_str!("../../../../docs/guide/plugins.md"),
+    ),
+    (
+        "import",
+        "what comes in from other programs",
+        include_str!("../../../../docs/guide/import.md"),
+    ),
+    (
+        "api",
+        "MCP, HTTP, command line, file format, sync protocol",
+        include_str!("../../../../docs/guide/api.md"),
+    ),
 ];
 
 fn guide(_: &Cx, a: &Value) -> R<Reply> {
     let t = a["topic"].as_str().unwrap_or("start");
-    let g = GUIDE.iter().find(|g| g.0 == t).ok_or_else(|| format!("no topic '{t}'. Topics: {}", GUIDE.iter().map(|g| g.0).collect::<Vec<_>>().join(", ")))?;
+    let g = GUIDE.iter().find(|g| g.0 == t).ok_or_else(|| {
+        format!(
+            "no topic '{t}'. Topics: {}",
+            GUIDE.iter().map(|g| g.0).collect::<Vec<_>>().join(", ")
+        )
+    })?;
     let mut v = json!({"topic": t, "text": g.2});
     if t == "start" {
-        v["topics"] = json!(GUIDE.iter().map(|g| (g.0.to_string(), json!(g.1))).collect::<Map<_, _>>());
+        v["topics"] = json!(GUIDE
+            .iter()
+            .map(|g| (g.0.to_string(), json!(g.1)))
+            .collect::<Map<_, _>>());
     }
     Ok(v.into())
 }
@@ -43,7 +95,14 @@ fn fill(v: &Value, env: &Map<String, Value>) -> R<Value> {
                         _ => &cur[k],
                     };
                     if cur.is_null() {
-                        return Some(Err(format!("'{{{p}}}' has no value: the result of '{head}' is {}", serde_json::to_string(&env[head]).unwrap_or_default().chars().take(300).collect::<String>())));
+                        return Some(Err(format!(
+                            "'{{{p}}}' has no value: the result of '{head}' is {}",
+                            serde_json::to_string(&env[head])
+                                .unwrap_or_default()
+                                .chars()
+                                .take(300)
+                                .collect::<String>()
+                        )));
                     }
                 }
                 Some(Ok(cur.clone()))
@@ -56,7 +115,10 @@ fn fill(v: &Value, env: &Map<String, Value>) -> R<Value> {
             let (mut out, mut rest) = (String::new(), s.as_str());
             while let Some(i) = rest.find('{') {
                 out += &rest[..i];
-                match rest[i..].find('}').and_then(|e| look(&rest[i + 1..i + e]).map(|x| (e, x))) {
+                match rest[i..]
+                    .find('}')
+                    .and_then(|e| look(&rest[i + 1..i + e]).map(|x| (e, x)))
+                {
                     Some((e, x)) => {
                         let x = x?;
                         out += &x.as_str().map_or_else(|| x.to_string(), String::from);
@@ -71,19 +133,31 @@ fn fill(v: &Value, env: &Map<String, Value>) -> R<Value> {
             Value::String(out + rest)
         }
         Value::Array(a) => Value::Array(a.iter().map(|x| fill(x, env)).collect::<R<_>>()?),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| Ok((k.clone(), fill(x, env)?))).collect::<R<_>>()?),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| Ok((k.clone(), fill(x, env)?)))
+                .collect::<R<_>>()?,
+        ),
         v => v.clone(),
     })
 }
 
-fn run_steps(c: &Cx, steps: &[Value], all: &Map<String, Value>, go_on: bool) -> (Vec<Value>, Vec<Vec<u8>>, bool) {
+fn run_steps(
+    c: &Cx,
+    steps: &[Value],
+    all: &Map<String, Value>,
+    go_on: bool,
+) -> (Vec<Value>, Vec<Vec<u8>>, bool) {
     let (mut out, mut images, mut ok, mut env) = (vec![], vec![], true, Map::new());
     // 'doc' and 'component' of the batch hold for every step that takes them and does not say otherwise
     let with = |t: &str, mut a: Value| {
         if a.is_null() {
             a = json!({});
         }
-        if let (Some(o), Some(t)) = (a.as_object_mut(), super::all().into_iter().find(|x| x.name == t)) {
+        if let (Some(o), Some(t)) = (
+            a.as_object_mut(),
+            super::all().into_iter().find(|x| x.name == t),
+        ) {
             let sc = super::schema(t);
             for (k, v) in all {
                 if sc["properties"].get(k).is_some() && !o.contains_key(k) {
@@ -94,9 +168,15 @@ fn run_steps(c: &Cx, steps: &[Value], all: &Map<String, Value>, go_on: bool) -> 
         a
     };
     for (i, s) in steps.iter().enumerate() {
-        let n = s["as"].as_str().map_or_else(|| (i + 1).to_string(), String::from);
+        let n = s["as"]
+            .as_str()
+            .map_or_else(|| (i + 1).to_string(), String::from);
         let t = s["tool"].as_str().unwrap_or("");
-        let r = if t == "batch" || t == "script" { Err(format!("'{t}' cannot be used inside a batch")) } else { fill(&s["args"], &env).and_then(|a| call(c.e, c.s, t, &with(t, a))) };
+        let r = if t == "batch" || t == "script" {
+            Err(format!("'{t}' cannot be used inside a batch"))
+        } else {
+            fill(&s["args"], &env).and_then(|a| call(c.e, c.s, t, &with(t, a)))
+        };
         match r {
             Ok(r) => {
                 out.push(json!({"step": n, "tool": t, "result": r.value}));
@@ -120,10 +200,21 @@ fn run_steps(c: &Cx, steps: &[Value], all: &Map<String, Value>, go_on: bool) -> 
 
 fn batch(c: &Cx, a: &Value) -> R<Reply> {
     let go_on = a["continue_on_error"].as_bool().unwrap_or(false);
-    let common: Map<String, Value> = ["doc", "component"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
+    let common: Map<String, Value> = ["doc", "component"]
+        .iter()
+        .filter(|k| !a[**k].is_null())
+        .map(|k| (k.to_string(), a[*k].clone()))
+        .collect();
     let common = &common;
     if let Some(g) = a["parallel"].as_array() {
-        let groups: Vec<Vec<Value>> = g.iter().map(|x| x.as_array().cloned().ok_or("'parallel' is a list of step lists")).collect::<Result<_, _>>()?;
+        let groups: Vec<Vec<Value>> = g
+            .iter()
+            .map(|x| {
+                x.as_array()
+                    .cloned()
+                    .ok_or("'parallel' is a list of step lists")
+            })
+            .collect::<Result<_, _>>()?;
         let agent = c.s.agent.clone();
         let cur = c.s.doc.lock().clone();
         let res: Vec<_> = std::thread::scope(|sc| {
@@ -134,10 +225,21 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
                     let s = Session::new(&agent);
                     *s.doc.lock() = cur.clone();
                     let e = c.e.clone();
-                    std::thread::Builder::new().stack_size(32 << 20).spawn_scoped(sc, move || run_steps(&Cx { e: &e, s: &s }, steps, common, go_on)).expect("thread")
+                    std::thread::Builder::new()
+                        .stack_size(32 << 20)
+                        .spawn_scoped(sc, move || {
+                            run_steps(&Cx { e: &e, s: &s }, steps, common, go_on)
+                        })
+                        .expect("thread")
                 })
                 .collect();
-            h.into_iter().map(|h| h.join().unwrap_or_else(|_| (vec![json!({"error": "internal error"})], vec![], false))).collect()
+            h.into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        (vec![json!({"error": "internal error"})], vec![], false)
+                    })
+                })
+                .collect()
         });
         let ok = res.iter().all(|r| r.2);
         let mut images = vec![];
@@ -146,7 +248,10 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
             v.push(Value::Array(o));
             images.extend(i);
         }
-        return Ok(Reply { value: json!({"ok": ok, "groups": v}), images });
+        return Ok(Reply {
+            value: json!({"ok": ok, "groups": v}),
+            images,
+        });
     }
     let steps = a["steps"].as_array().ok_or("give 'steps' or 'parallel'")?;
     let atomic = a["atomic"].as_bool().unwrap_or(false);
@@ -154,7 +259,15 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
         return Err("'atomic' and 'continue_on_error' contradict each other".into());
     }
     // where every open document stands, to come back to when a step fails
-    let marks: Vec<(Arc<crate::engine::Doc>, usize)> = if atomic { c.e.docs.read().values().map(|d| (d.clone(), c.e.undo_depth(d, c.by()))).collect() } else { vec![] };
+    let marks: Vec<(Arc<crate::engine::Doc>, usize)> = if atomic {
+        c.e.docs
+            .read()
+            .values()
+            .map(|d| (d.clone(), c.e.undo_depth(d, c.by())))
+            .collect()
+    } else {
+        vec![]
+    };
     let (mut o, images, ok) = run_steps(c, steps, common, go_on);
     if atomic && !ok {
         let n: usize = marks.iter().map(|(d, m)| c.e.back_to(d, c.by(), *m)).sum();
@@ -163,14 +276,18 @@ fn batch(c: &Cx, a: &Value) -> R<Reply> {
         }
         o.push(json!({"rolled_back": n, "note": "the batch was atomic: every change it made is taken back, documents look as before it"}));
     }
-    Ok(Reply { value: json!({"ok": ok, "steps": o}), images })
+    Ok(Reply {
+        value: json!({"ok": ok, "steps": o}),
+        images,
+    })
 }
 
 fn script(c: &Cx, a: &Value) -> R<Reply> {
     let code = a["code"].as_str().unwrap_or("");
     let rt = Runtime::new().map_err(|e| e.to_string())?;
     rt.set_memory_limit(256 << 20);
-    let end = Instant::now() + Duration::from_secs(a["timeout_s"].as_u64().unwrap_or(120).clamp(1, 900));
+    let end =
+        Instant::now() + Duration::from_secs(a["timeout_s"].as_u64().unwrap_or(120).clamp(1, 900));
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > end)));
     let cx = Context::full(&rt).map_err(|e| e.to_string())?;
     let log: Rc<RefCell<Vec<String>>> = Default::default();
@@ -218,7 +335,14 @@ fn script(c: &Cx, a: &Value) -> R<Reply> {
         Ok(v) => o["result"] = v,
         Err(e) => {
             let l = log.borrow();
-            return Err(format!("{e}{}", if l.is_empty() { String::new() } else { format!("\nlog:\n{}", l.join("\n")) }));
+            return Err(format!(
+                "{e}{}",
+                if l.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nlog:\n{}", l.join("\n"))
+                }
+            ));
         }
     }
     if !log.borrow().is_empty() {
@@ -233,7 +357,12 @@ fn plugin_list(c: &Cx, a: &Value) -> R<Reply> {
     let bad = c.e.reload_library();
     let m = c.e.plugins(view.as_ref().map(|s| &s.view));
     if let Some(n) = a["name"].as_str() {
-        let p = m.get(n).ok_or_else(|| format!("no plugin feature '{n}'. Installed: {}", m.keys().cloned().collect::<Vec<_>>().join(", ")))?;
+        let p = m.get(n).ok_or_else(|| {
+            format!(
+                "no plugin feature '{n}'. Installed: {}",
+                m.keys().cloned().collect::<Vec<_>>().join(", ")
+            )
+        })?;
         let mut o = p.meta.clone();
         o["origin"] = json!(p.origin);
         if a["source"].as_bool() == Some(true) {
@@ -265,16 +394,49 @@ fn plugin_save(c: &Cx, a: &Value) -> R<Reply> {
     if a["test"].as_bool() != Some(false) {
         for m in &metas {
             let n = m["name"].as_str().unwrap_or("");
-            if m["params"].as_object().is_some_and(|p| p.values().any(|d| matches!(d["type"].as_str(), Some("face" | "edge")))) {
-                tried.push(json!({"name": n, "test": "skipped: it needs a face or edge of a model"}));
+            if m["params"].as_object().is_some_and(|p| {
+                p.values()
+                    .any(|d| matches!(d["type"].as_str(), Some("face" | "edge")))
+            }) {
+                tried.push(
+                    json!({"name": n, "test": "skipped: it needs a face or edge of a model"}),
+                );
                 continue;
             }
-            let pl: std::collections::BTreeMap<String, (String, String)> = metas.iter().map(|m| (m["name"].as_str().unwrap_or("").to_string(), (String::new(), src.to_string()))).chain(c.e.plugins(None).into_iter().map(|(k, p)| (k, (String::new(), p.source.to_string())))).collect();
+            let pl: std::collections::BTreeMap<String, (String, String)> = metas
+                .iter()
+                .map(|m| {
+                    (
+                        m["name"].as_str().unwrap_or("").to_string(),
+                        (String::new(), src.to_string()),
+                    )
+                })
+                .chain(
+                    c.e.plugins(None)
+                        .into_iter()
+                        .map(|(k, p)| (k, (String::new(), p.source.to_string()))),
+                )
+                .collect();
             let sc = crate::expr::Scope::default();
             let blobs = Default::default();
-            let args = if m["example"].is_null() { json!({}) } else { m["example"].clone() };
+            let args = if m["example"].is_null() {
+                json!({})
+            } else {
+                m["example"].clone()
+            };
             let t = Instant::now();
-            let o = crate::plugin::build(n, &args, &Default::default(), &crate::feature::Ctx { scope: &sc, blobs: &blobs, plugins: &pl, depth: 0 }).map_err(|e| format!("'{n}' fails with its example arguments: {e}"))?;
+            let o = crate::plugin::build(
+                n,
+                &args,
+                &Default::default(),
+                &crate::feature::Ctx {
+                    scope: &sc,
+                    blobs: &blobs,
+                    plugins: &pl,
+                    depth: 0,
+                },
+            )
+            .map_err(|e| format!("'{n}' fails with its example arguments: {e}"))?;
             tried.push(json!({"name": n, "bodies": o.shapes.iter().map(|s| { let p = s.props(); json!({"size": v3(p.max - p.min), "volume": r4(p.volume), "valid": s.check().is_none()}) }).collect::<Vec<_>>(), "ms": t.elapsed().as_millis()}));
         }
     }
@@ -286,18 +448,34 @@ fn plugin_save(c: &Cx, a: &Value) -> R<Reply> {
             let mut taken = vec![];
             for m in &metas {
                 let n = m["name"].as_str().unwrap_or("");
-                let id = v.plugins.get(n).map_or_else(|| s.new_id("plug", &taken), |p| p.0.clone());
+                let id = v
+                    .plugins
+                    .get(n)
+                    .map_or_else(|| s.new_id("plug", &taken), |p| p.0.clone());
                 taken.push(id.clone());
-                sets.extend([set(&id, "kind", json!("plugin")), set(&id, "name", json!(n)), set(&id, "source", json!(src))]);
+                sets.extend([
+                    set(&id, "kind", json!("plugin")),
+                    set(&id, "name", json!(n)),
+                    set(&id, "source", json!(src)),
+                ]);
             }
             Ok((sets, ()))
         })?;
     } else {
-        let f = a["file"].as_str().map_or_else(|| metas[0]["name"].as_str().unwrap_or("plugin").to_string(), String::from);
-        let f = f.trim_end_matches(".js").replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_") + ".js";
+        let f = a["file"].as_str().map_or_else(
+            || metas[0]["name"].as_str().unwrap_or("plugin").to_string(),
+            String::from,
+        );
+        let f = f
+            .trim_end_matches(".js")
+            .replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_")
+            + ".js";
         let p = c.e.dir.join("plugins").join(&f);
         if p.exists() && a["overwrite"].as_bool() != Some(true) {
-            return Err(format!("{} already exists; pass overwrite: true to replace it", p.display()));
+            return Err(format!(
+                "{} already exists; pass overwrite: true to replace it",
+                p.display()
+            ));
         }
         crate::engine::write_atomic(&p, src.as_bytes())?;
         c.e.reload_library();
@@ -315,7 +493,9 @@ fn recognize(c: &Cx, a: &Value) -> R<Reply> {
 
 fn share(c: &Cx, a: &Value) -> R<Reply> {
     let h = c.e.net.read();
-    let f = h.as_ref().ok_or("sharing is available in the application and in 'tenon serve'")?;
+    let f = h
+        .as_ref()
+        .ok_or("sharing is available in the application and in 'tenon serve'")?;
     let d = c.doc(a).ok().map(|d| d.id.clone());
     f(a["action"].as_str().unwrap_or("status"), d.as_deref(), a).map(Into::into)
 }
