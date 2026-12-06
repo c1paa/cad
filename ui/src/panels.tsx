@@ -45,42 +45,42 @@ function bar(): Record<string, [string, Act[], number][]> {
     Surfaces: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
       ["Modify", [F("trim_surface"), F("extend_surface"), F("offset_surface"), F("stitch"), F("thicken")], 5],
-      ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "check", continuity)], 3],
+      ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
     ],
     "Sheet Metal": [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("sheet_metal"), F("flange")], 3],
       ["Modify", [F("hole", "h"), F("chamfer"), F("split"), F("mirror")], 4],
-      ["Flat Pattern", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
+      ["Flat Pattern", [A("flat", "Flat Pattern", "flat", flatPattern)], 1],
     ],
     Assemble: [
       ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
-      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m"), A("coupling", "Coupling", "gear", () => (S.dialog.value = { kind: "coupling" })), A("motion", "Motion Study", "motion", C.startMotion)], 4],
+      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m"), A("coupling", "Coupling", "coupling", () => (S.dialog.value = { kind: "coupling" })), A("motion", "Motion Study", "motion", C.startMotion)], 4],
       ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
     ],
     Inspect: [
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection)], 3],
-      ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "check", continuity)], 3],
+      ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
       ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 3],
     ],
     Simulation: [
       ["Strength", [A("study", "Strength", "stress", C.startStudy)], 1],
-      ["Motion", [A("motion", "Motion Study", "motion", C.startMotion), A("coupling", "Coupling", "gear", () => (S.dialog.value = { kind: "coupling" }))], 2],
+      ["Motion", [A("motion", "Motion Study", "motion", C.startMotion), A("coupling", "Coupling", "coupling", () => (S.dialog.value = { kind: "coupling" }))], 2],
     ],
     Manufacture: [
       ["Milling", [A("cam", "Milling", "cam", () => (S.dialog.value = { kind: "cam" }))], 1],
-      ["Cutting", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
+      ["Cutting", [A("flat", "Flat Pattern", "flat", flatPattern)], 1],
     ],
     Render: [
       ["Picture", [A("photo", "Photo render", "render", Studio.togglePhoto, "shift+r")], 1],
-      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion", "motion", () => Studio.openAnim("motion"))], 4],
+      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion", "motion_anim", () => Studio.openAnim("motion"))], 4],
     ],
     Drawings: [
       ["Document", [A("drawing", "Drawing", "drawing", () => (S.dialog.value = { kind: "drawing" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
-      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), { id: "skoffset", label: "Offset curves", icon: "offset_face", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
       ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
     ],
   };
@@ -121,7 +121,18 @@ export function toggleSection() {
   S.section.value = { f: s ?? { o: [c.x, c.y, c.z], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] }, off: 0, flip: false };
 }
 
-const tip = (a: Act) => t(a.label) + (a.key ? `  (${a.key.toUpperCase()})` : "");
+const toolHelp: Record<string, string> = {
+  newsketch: "Draw a 2D profile on a plane or flat face.",
+  extrude: "Give a profile depth in a straight line.",
+  revolve: "Spin a profile around an axis.",
+  sweep: "Carry a profile along a path.",
+  loft: "Blend between two or more profiles.",
+  hole: "Drill into a flat face. Choose the diameter and depth.",
+  shell: "Hollow out a solid and set the wall thickness.",
+  fillet: "Round an edge with a radius.",
+  chamfer: "Cut a straight bevel along an edge.",
+};
+const tip = (a: Act) => [t(a.label) + (a.key ? "  (" + a.key.toUpperCase() + ")" : ""), toolHelp[a.id] && t(toolHelp[a.id])].filter(Boolean).join("\n");
 export function Toolbar() {
   const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : TABS.includes(S.tab.value) ? S.tab.value : "Solid";
   const c = S.cmd.value;
@@ -144,7 +155,7 @@ export function Toolbar() {
                 {acts.slice(0, n).map(a => {
                   const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
                   return <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}>
-                    <Icon n={a.icon} size={22} /><span class="tb-label" aria-hidden="true">{t(a.id === "recognize" ? "Recognize" : a.label)}</span>
+                    <Icon n={a.icon} size={25} /><span class="tb-label" aria-hidden="true">{t(a.id === "recognize" ? "Recognize" : a.label)}</span>
                   </button>;
                 })}
               </div>
@@ -420,13 +431,13 @@ export function Nav() {
       <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => { const v = C.vp.value!; v.look([1, -1, 0.8], [0, 0, 1], false); v.fit(); }}><Icon n="home" size={17} /></button>
       <button class="ib" title={t("Fit") + "  (F6)"} aria-label={t("Fit")} onClick={() => C.vp.value!.fit()}><Icon n="fit" size={17} /></button>
       <button class={"ib" + (o.wire ? " on" : "")} title={t(o.wire ? "Wireframe" : o.edges ? "Shaded" : "No edges")} aria-label={t("Shaded")} onClick={() => set(o.wire ? { wire: false, edges: true } : o.edges ? { edges: false } : { wire: true })}><Icon n="shade" size={17} /></button>
-      <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} onClick={toggleSection}><Icon n="section" size={17} /></button>
+      <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} aria-pressed={!!S.section.value} onClick={toggleSection}><Icon n="section" size={17} /></button>
       {(S.doc.value?.components[S.active.value.comp]?.instances.length ?? 0) > 1 && <button class={"ib" + (S.explode.value || S.explodeView.value ? " on" : "")} title={t("Take apart")} aria-label={t("Take apart")} onClick={() => setExplode(S.explode.value || S.explodeView.value ? 0 : 0.8)}><Icon n="explode" size={17} /></button>}
       {S.explode.value > 0 && !S.explodeView.value && <><input class="explode" type="range" min="0.05" max="2" step="0.05" value={S.explode.value} title={t("Take apart")} onInput={e => setExplode(+e.currentTarget.value)} />
         <button class="ib" title={t("Keep as steps")} aria-label={t("Keep as steps")} onClick={keepExplode}><Icon n="save" size={17} /></button></>}
       {(S.explode.value > 0 || S.explodeView.value) && (S.doc.value?.explodes?.length ?? 0) > 0 && <ExplodeSteps />}
-      <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
-      <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
+      <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} aria-pressed={!!o.persp} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
+      <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} aria-pressed={!!o.grid} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
     </div>
   );
 }
@@ -1228,7 +1239,7 @@ export function Welcome() {
   useEffect(() => { api.tool("doc_list").then(r => (drafts.value = r.unsaved_drafts)).catch(() => {}); }, []);
   const ru = lang.value === "ru";
   return <div class="empty"><div class="in">
-    <div class="welcome-head"><div class="welcome-mark"><Icon n="bodies" size={25} /></div><div><h1>Tenon</h1><p>{t("Sketch, build and assemble in 3D.")}</p></div></div>
+    <div class="welcome-head"><div class="welcome-mark"><Icon n="tenon_mark" size={26} /></div><div><h1>Tenon</h1><p>{t("Sketch, build and assemble in 3D.")}</p></div></div>
     <div class="welcome-actions">
       <button class="card welcome-new" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New design")}</b><small>{t("Start with an empty model")}</small></button>
       <button class="card" onClick={S.openDoc}><Icon n="folder" size={22} /><b>{t("Open a file")}</b><small>.tenon, STEP, FreeCAD, Fusion, Onshape, STL…</small></button>
