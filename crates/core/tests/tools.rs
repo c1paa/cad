@@ -947,3 +947,34 @@ fn an_exploded_view_is_kept_and_drawn() {
     a.ok("explode", json!({"action": "delete", "name": "lift"}));
     assert_eq!(a.ok("explode", json!({"action": "list"}))["explodes"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_part_is_built_against_its_neighbour_in_the_assembly() {
+    let a = A::new("context");
+    a.ok("doc_new", json!({"name": "Case"}));
+    a.ok("component_add", json!({"name": "base"}));
+    a.ok("feature_add", json!({"component": "base", "type": "box", "params": {"size": [40, 40, 10]}}));
+    a.ok("component_add", json!({"name": "lid", "at": [0, 0, 30]}));
+    a.ok("feature_add", json!({"component": "lid", "type": "box", "params": {"size": [10, 10, 2]}}));
+    // the base, seen from the lid: 30 below its origin
+    let r = a.ok("reference", json!({"component": "lid", "from": "base"}));
+    assert_eq!(r["state"], "ok", "{r}");
+    // the lid's own mass leaves the copy out
+    near(&a.ok("measure", json!({"component": "lid"}))["volume_mm3"], 200.0);
+    let top = a.ok("find_geometry", json!({"component": "lid", "query": {"faces": {"normal": "-Z", "min": "Z"}}}))["found"][0].clone();
+    near(&top["center"][2], -30.0);
+    // a sketch on the base's top face, as the lid sees it, works like any other face
+    let up = a.ok("find_geometry", json!({"component": "lid", "query": {"faces": {"normal": "Z", "max": "Z", "body": "Ref base"}}}))["found"][0]["ref"].clone();
+    let k = a.ok("sketch", json!({"component": "lid", "plane": up, "name": "On base", "shapes": [{"type": "circle", "center": [0, 0], "d": 6}]}));
+    assert!(k.to_string().contains("On base"), "{k}");
+    // the copy cannot be changed here
+    let e = a.err("feature_add", json!({"component": "lid", "type": "fillet", "params": {"edges": {"edges": {"body": "Ref base"}}, "r": 1}}));
+    assert!(e.contains("reference copied from the assembly"), "{e}");
+    // when the base changes, the reference says so and follows on update
+    a.ok("instance_edit", json!({"instance": "base", "move": [5, 0, 0]}));
+    let l = a.ok("reference", json!({"action": "list"}));
+    assert_eq!(l["references"][0]["up_to_date"], false, "{l}");
+    assert_eq!(a.ok("reference", json!({"action": "update"}))["updated"], 1);
+    assert_eq!(a.ok("reference", json!({"action": "list"}))["references"][0]["up_to_date"], true);
+    assert!(a.err("reference", json!({"component": "lid", "from": "lid"})).contains("itself"));
+}

@@ -20,6 +20,8 @@ pub struct Body {
     pub by: String,
     /// triangles only: can be shown, measured and exported, but not modelled
     pub mesh: bool,
+    /// a copy of a neighbour in the assembly to build against: not part of this part's mass, drawings or exports
+    pub reference: bool,
 }
 
 #[derive(Debug)]

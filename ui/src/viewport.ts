@@ -262,7 +262,7 @@ export class Viewport {
       const ov = o.override && o.override.comp === cid ? o.override : null, st = ov ? { ...c, ...ov.state } : c, bs = ov?.base ? { ...c, ...ov.base } : st;
       const inside = o.active.path === "" || path === o.active.path || path.startsWith(o.active.path + "/");
       const vis = (b: BodyInfo) => !b.hidden && !o.hidden[`b:${path}:${b.id}`] && !o.hidden["c:" + path];
-      const put = (b: BodyInfo, show: boolean, pick: boolean) => want.push({ slot: `${path}|${cid}|${b.id}`, comp: cid, path, body: b, xf, ghost: !inside, show, pick });
+      const put = (b: BodyInfo, show: boolean, pick: boolean) => want.push({ slot: `${path}|${cid}|${b.id}`, comp: cid, path, body: b, xf, ghost: !inside || !!b.reference, show, pick });
       if (bs === st) st.bodies.filter(vis).forEach((b: BodyInfo) => put(b, true, true));
       else { st.bodies.filter(vis).forEach((b: BodyInfo) => put(b, true, false)); bs.bodies.filter(vis).forEach((b: BodyInfo) => put(b, false, true)); }
       if (path === o.active.path) {

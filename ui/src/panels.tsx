@@ -183,6 +183,8 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
           { label: t(inst.fixed ? "Unground" : "Ground"), icon: "anchor", run: () => S.run("instance_edit", { instance: inst.id, fixed: !inst.fixed }) },
           { label: t("Copy"), icon: "instance", run: () => S.run("instance_add", { component: c.id, parent: parentOf(inst.id), at: [inst.at[0] + 10, inst.at[1] + 10, inst.at[2]] }) },
           { label: t("Isolate"), icon: "eye", run: () => isolate(path) },
+          // while editing another part in place: copy this one in as something to build against
+          ...(a.comp !== "root" && a.path && a.path !== path && !a.path.startsWith(path + "/") && !path.startsWith(a.path + "/") ? [{ label: t("Use as reference"), icon: "reference", run: () => S.run("reference", { component: a.comp, at: a.path, from: path }) }] : []),
         ] : [{ label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) }]),
         { label: t("Colour"), icon: "shade", run: () => color(c.color || c.bodies[0]?.color, v => S.run("component_edit", { component: c.id, color: v })) },
         { label: t("Material") + "…", icon: "properties", run: async () => { const v = await S.ask(t("Material") + " (steel, aluminium, PLA, PETG, oak…)", c.material, t("Material")); if (v != null) S.run("component_edit", { component: c.id, material: v }); } },

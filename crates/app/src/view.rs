@@ -56,7 +56,7 @@ pub fn result(snap: &Snap, comp: &str, r: &CompResult) -> Value {
         .map(|b| {
             let p = b.shape.props();
             let m = c.and_then(|c| c.bodies.get(&b.id));
-            json!({"id": b.id, "name": m.and_then(|m| m["name"].as_str()).unwrap_or(&b.name), "mesh": b.shape.uid(), "color": hex(export::body_color(snap, comp, &b.id)), "hidden": m.is_some_and(|m| m["hidden"] == true), "min": p.min, "max": p.max, "volume": p.volume, "by": b.by, "is_mesh": b.mesh})
+            json!({"id": b.id, "name": m.and_then(|m| m["name"].as_str()).unwrap_or(&b.name), "mesh": b.shape.uid(), "color": hex(export::body_color(snap, comp, &b.id)), "hidden": m.is_some_and(|m| m["hidden"] == true), "min": p.min, "max": p.max, "volume": p.volume, "by": b.by, "is_mesh": b.mesh, "reference": b.reference})
         })
         .collect();
     let sk: Map<String, Value> = r.state.sketches.iter().map(|(k, s)| (k.clone(), sketch(s))).collect();

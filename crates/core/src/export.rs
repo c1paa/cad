@@ -41,13 +41,13 @@ pub fn visible(snap: &Snap, top: &str) -> Vec<Vis> {
     for o in asm::occurrences(&snap.view, &snap.results, top, &snap.placed) {
         let (Some(r), Some(c)) = (snap.results.get(&o.comp), snap.view.comps.get(&o.comp)) else { continue };
         let iname = o.path.split('/').map(|i| snap.view.instance(i).map(|x| x.name.clone()).unwrap_or_default()).collect::<Vec<_>>().join("/");
-        for b in &r.state.bodies {
+        for b in r.state.bodies.iter().filter(|b| !b.reference) {
             let meta = c.bodies.get(&b.id);
             let mut body = b.clone();
             if let Some(n) = meta.and_then(|m| m["name"].as_str()) {
                 body.name = n.into();
             }
-            let single = r.state.bodies.len() == 1;
+            let single = r.state.bodies.iter().filter(|b| !b.reference).count() == 1;
             let name = if o.path.is_empty() { body.name.clone() } else if single { iname.clone() } else { format!("{iname}/{}", body.name) };
             out.push(Vis { comp: o.comp.clone(), path: o.path.clone(), xf: o.xf, color: body_color(snap, &o.comp, &b.id), hidden: meta.is_some_and(|m| m["hidden"].as_bool() == Some(true)), name, body });
         }
