@@ -18,32 +18,16 @@ pub struct Step {
 
 fn v3(v: &Value) -> Option<DVec3> {
     let a = v.as_array()?;
-    (a.len() == 3).then(|| {
-        DVec3::new(
-            a[0].as_f64().unwrap_or(0.0),
-            a[1].as_f64().unwrap_or(0.0),
-            a[2].as_f64().unwrap_or(0.0),
-        )
-    })
+    (a.len() == 3).then(|| DVec3::new(a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)))
 }
 
 /// The steps of a kept view as stored.
 pub fn steps(e: &Value) -> Vec<Step> {
-    e["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|s| Step {
-            parts: s["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|p| p.as_str().map(String::from))
-                .collect(),
-            mv: v3(&s["move"]).unwrap_or(DVec3::ZERO),
-            note: s["note"].as_str().unwrap_or("").into(),
-        })
-        .collect()
+    e["steps"].as_array().into_iter().flatten().map(|s| Step {
+        parts: s["parts"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect(),
+        mv: v3(&s["move"]).unwrap_or(DVec3::ZERO),
+        note: s["note"].as_str().unwrap_or("").into(),
+    }).collect()
 }
 
 /// How far each instance has moved after 'upto' steps (all when None); a fraction plays a step part way.
@@ -64,25 +48,10 @@ pub fn offsets(l: &[Step], upto: Option<f64>) -> HashMap<String, DVec3> {
 
 /// A kept view by name.
 pub fn find<'a>(snap: &'a Snap, name: &str) -> R<&'a Value> {
-    snap.view
-        .explodes
-        .iter()
-        .find(|e| e["name"] == name)
-        .ok_or_else(|| {
-            let l: Vec<&str> = snap
-                .view
-                .explodes
-                .iter()
-                .filter_map(|e| e["name"].as_str())
-                .collect();
-            if l.is_empty() {
-                format!(
-                    "no exploded view '{name}': there are none yet, make one with the tool explode"
-                )
-            } else {
-                format!("no exploded view '{name}'. Kept: {}", l.join(", "))
-            }
-        })
+    snap.view.explodes.iter().find(|e| e["name"] == name).ok_or_else(|| {
+        let l: Vec<&str> = snap.view.explodes.iter().filter_map(|e| e["name"].as_str()).collect();
+        if l.is_empty() { format!("no exploded view '{name}': there are none yet, make one with the tool explode") } else { format!("no exploded view '{name}'. Kept: {}", l.join(", ")) }
+    })
 }
 
 /// Moves the bodies of the parts as the view leaves them.
@@ -110,23 +79,12 @@ pub fn auto(l: &[Vis], k: f64) -> Vec<Value> {
             None => boxes.push((top, p.min, p.max)),
         }
     }
-    let (lo, hi) = boxes.iter().fold(
-        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
-        |a, b| (a.0.min(b.1), a.1.max(b.2)),
-    );
+    let (lo, hi) = boxes.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |a, b| (a.0.min(b.1), a.1.max(b.2)));
     let c = (lo + hi) / 2.0;
-    let mut out: Vec<(f64, Value)> = boxes
-        .iter()
-        .filter_map(|(id, a, b)| {
-            let d = ((*a + *b) / 2.0 - c) * k;
-            (d.length() > 1e-6).then(|| {
-                (
-                    d.length(),
-                    json!({"parts": [id], "move": [r3(d.x), r3(d.y), r3(d.z)]}),
-                )
-            })
-        })
-        .collect();
+    let mut out: Vec<(f64, Value)> = boxes.iter().filter_map(|(id, a, b)| {
+        let d = ((*a + *b) / 2.0 - c) * k;
+        (d.length() > 1e-6).then(|| (d.length(), json!({"parts": [id], "move": [r3(d.x), r3(d.y), r3(d.z)]})))
+    }).collect();
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.into_iter().map(|x| x.1).collect()
 }

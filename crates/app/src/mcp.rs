@@ -18,68 +18,24 @@ Check what you built against what was asked, not only that it built: first write
 Standard parts (screws, nuts, bearings, gears, profiles) come from plugin_list via component_add. Several agents can work at the same time on different components: claim yours with component_claim. Tools that are needed less often are behind `more`. Read guide('start') for more.";
 
 /// Listed for every client. The others are one step away, so that the list stays short.
-const CORE: &[&str] = &[
-    "guide",
-    "doc_list",
-    "doc_new",
-    "doc_open",
-    "params_set",
-    "describe",
-    "sketch",
-    "feature_types",
-    "feature_add",
-    "feature_edit",
-    "feature_delete",
-    "component_add",
-    "instance_add",
-    "joint_add",
-    "find_geometry",
-    "measure",
-    "render",
-    "check",
-    "require",
-    "query",
-    "undo",
-    "batch",
-    "script",
-    "export_file",
-];
+const CORE: &[&str] = &["guide", "doc_list", "doc_new", "doc_open", "params_set", "describe", "sketch", "feature_types", "feature_add", "feature_edit", "feature_delete", "component_add", "instance_add", "joint_add", "find_geometry", "measure", "render", "check", "require", "query", "undo", "batch", "script", "export_file"];
 
 /// JSON in fewer words: no quotes and braces where none are needed, lists of like things as tables.
 pub fn terse(v: &Value) -> String {
     fn word(v: &Value) -> String {
         match v {
             Value::String(s) if s.is_empty() => "\"\"".into(),
-            Value::String(s) if s.contains(['\n', '|']) => {
-                serde_json::to_string(s).unwrap_or_default()
-            }
+            Value::String(s) if s.contains(['\n', '|']) => serde_json::to_string(s).unwrap_or_default(),
             Value::String(s) => s.clone(),
-            Value::Number(n) => n
-                .as_f64()
-                .filter(|f| f.fract() == 0.0 && f.abs() < 1e15)
-                .map_or_else(|| n.to_string(), |f| format!("{}", f as i64)),
+            Value::Number(n) => n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e15).map_or_else(|| n.to_string(), |f| format!("{}", f as i64)),
             Value::Array(a) => format!("[{}]", a.iter().map(word).collect::<Vec<_>>().join(",")),
-            Value::Object(o) => format!(
-                "{{{}}}",
-                o.iter()
-                    .filter(|x| !x.1.is_null())
-                    .map(|(k, v)| format!("{k}:{}", word(v)))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
+            Value::Object(o) => format!("{{{}}}", o.iter().filter(|x| !x.1.is_null()).map(|(k, v)| format!("{k}:{}", word(v))).collect::<Vec<_>>().join(" ")),
             Value::Null => "-".into(),
             v => v.to_string(),
         }
     }
     let flat = |v: &Value| match v {
-        Value::Array(a) => {
-            a.iter().all(|x| !x.is_object() && !x.is_array())
-                || (a.len() < 5
-                    && a.iter().all(|x| {
-                        x.as_array()
-                            .is_some_and(|a| a.iter().all(|y| y.is_number()))
-                    }))
-        }
+        Value::Array(a) => a.iter().all(|x| !x.is_object() && !x.is_array()) || (a.len() < 5 && a.iter().all(|x| x.as_array().is_some_and(|a| a.iter().all(|y| y.is_number())))),
         Value::Object(o) => o.len() <= 4 && o.values().all(|x| !x.is_object() && !x.is_array()),
         _ => true,
     };
@@ -94,57 +50,15 @@ pub fn terse(v: &Value) -> String {
                 *out += &format!("{pad}{k}: {}\n", word(x));
             } else if let Some(a) = x.as_array() {
                 let mut cols: Vec<&String> = vec![];
-                a.iter().filter_map(|r| r.as_object()).for_each(|r| {
-                    r.iter().filter(|c| !c.1.is_null()).for_each(|(c, _)| {
-                        if !cols.contains(&c) {
-                            cols.push(c)
-                        }
-                    })
-                });
-                if a.len() > 1
-                    && cols.len() <= 9
-                    && a.iter()
-                        .all(|r| r.as_object().is_some_and(|r| r.values().all(flat)))
-                {
+                a.iter().filter_map(|r| r.as_object()).for_each(|r| r.iter().filter(|c| !c.1.is_null()).for_each(|(c, _)| if !cols.contains(&c) { cols.push(c) }));
+                if a.len() > 1 && cols.len() <= 9 && a.iter().all(|r| r.as_object().is_some_and(|r| r.values().all(flat))) {
                     // what is the same everywhere is said once
-                    let same: Vec<&String> = if a.len() > 3 {
-                        cols.iter()
-                            .copied()
-                            .filter(|c| {
-                                !a[0][c.as_str()].is_null()
-                                    && a.iter().all(|r| r[c.as_str()] == a[0][c.as_str()])
-                            })
-                            .collect()
-                    } else {
-                        vec![]
-                    };
+                    let same: Vec<&String> = if a.len() > 3 { cols.iter().copied().filter(|c| !a[0][c.as_str()].is_null() && a.iter().all(|r| r[c.as_str()] == a[0][c.as_str()])).collect() } else { vec![] };
                     cols.retain(|c| !same.contains(c));
-                    let all = same
-                        .iter()
-                        .map(|c| format!("{c} {}", word(&a[0][c.as_str()])))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    *out += &format!(
-                        "{pad}{k} ({}{}): {}\n",
-                        a.len(),
-                        if all.is_empty() {
-                            String::new()
-                        } else {
-                            format!(", all {all}")
-                        },
-                        cols.iter()
-                            .map(|c| c.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" | ")
-                    );
+                    let all = same.iter().map(|c| format!("{c} {}", word(&a[0][c.as_str()]))).collect::<Vec<_>>().join(", ");
+                    *out += &format!("{pad}{k} ({}{}): {}\n", a.len(), if all.is_empty() { String::new() } else { format!(", all {all}") }, cols.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(" | "));
                     for r in a {
-                        *out += &format!(
-                            "{pad} {}\n",
-                            cols.iter()
-                                .map(|c| word(&r[c.as_str()]))
-                                .collect::<Vec<_>>()
-                                .join(" | ")
-                        );
+                        *out += &format!("{pad} {}\n", cols.iter().map(|c| word(&r[c.as_str()])).collect::<Vec<_>>().join(" | "));
                     }
                 } else {
                     *out += &format!("{pad}{k}:\n");
@@ -171,11 +85,7 @@ pub struct Sessions(pub Mutex<HashMap<String, Arc<Session>>>);
 
 impl Sessions {
     pub fn get(&self, id: &str, name: &str) -> Arc<Session> {
-        self.0
-            .lock()
-            .entry(id.to_string())
-            .or_insert_with(|| Session::new(name))
-            .clone()
+        self.0.lock().entry(id.to_string()).or_insert_with(|| Session::new(name)).clone()
     }
     /// A readable name that no other session has.
     pub fn unique(&self, want: &str) -> String {
@@ -184,10 +94,7 @@ impl Sessions {
         if !taken(want) {
             return want.into();
         }
-        (2..)
-            .map(|i| format!("{want}-{i}"))
-            .find(|n| !taken(n))
-            .unwrap()
+        (2..).map(|i| format!("{want}-{i}")).find(|n| !taken(n)).unwrap()
     }
 }
 
@@ -201,20 +108,10 @@ pub fn tool_list() -> Vec<Value> {
     if std::env::var("TENON_MCP_ALL").is_ok() {
         return all_tools();
     }
-    let (core, rest): (Vec<_>, Vec<_>) = tools::all()
-        .into_iter()
-        .partition(|t| CORE.contains(&t.name));
-    let mut l: Vec<Value> = CORE
-        .iter()
-        .filter_map(|n| core.iter().find(|t| t.name == *n))
-        .map(|t| entry(t))
-        .collect();
+    let (core, rest): (Vec<_>, Vec<_>) = tools::all().into_iter().partition(|t| CORE.contains(&t.name));
+    let mut l: Vec<Value> = CORE.iter().filter_map(|n| core.iter().find(|t| t.name == *n)).map(|t| entry(t)).collect();
     let short = |d: &str| d.split(['.', ':']).next().unwrap_or("").to_string();
-    let names = rest
-        .iter()
-        .map(|t| format!("{}: {}", t.name, short(t.doc)))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let names = rest.iter().map(|t| format!("{}: {}", t.name, short(t.doc))).collect::<Vec<_>>().join("\n");
     l.push(json!({"name": "more", "description": format!("Runs one of the less used tools. With only 'tool' it explains the arguments. Available:\n{names}"), "inputSchema": {"type": "object", "properties": {"tool": {"type": "string", "enum": rest.iter().map(|t| t.name).collect::<Vec<_>>()}, "args": {"type": "object", "description": "arguments of that tool", "additionalProperties": true}}, "required": ["tool"], "additionalProperties": false}, "annotations": {"title": "more tools", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}}));
     l
 }
@@ -225,16 +122,7 @@ fn brief(v: &mut Value) {
         let n = l.len();
         for s in l.iter_mut().take(n.saturating_sub(1)) {
             if let Some(r) = s["result"].as_object_mut() {
-                for k in [
-                    "new_faces",
-                    "more_faces",
-                    "regions",
-                    "entities",
-                    "bodies",
-                    "instances",
-                    "joints",
-                    "params",
-                ] {
+                for k in ["new_faces", "more_faces", "regions", "entities", "bodies", "instances", "joints", "params"] {
                     r.shift_remove(k);
                 }
             }
@@ -248,33 +136,18 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
     let method = m["method"].as_str().unwrap_or("");
     let p = &m["params"];
     let ok = |r: Value| Some(json!({"jsonrpc": "2.0", "id": id, "result": r}));
-    let fail = |c: i32, t: String| {
-        Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": c, "message": t}}))
-    };
+    let fail = |c: i32, t: String| Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": c, "message": t}}));
     if id.is_none() {
         return None;
     }
     match method {
         "initialize" => {
-            let want = std::env::var("TENON_AGENT")
-                .ok()
-                .or_else(|| p["_agent"].as_str().map(String::from))
-                .unwrap_or_else(|| {
-                    p["clientInfo"]["name"]
-                        .as_str()
-                        .unwrap_or("agent")
-                        .to_string()
-                });
+            let want = std::env::var("TENON_AGENT").ok().or_else(|| p["_agent"].as_str().map(String::from)).unwrap_or_else(|| p["clientInfo"]["name"].as_str().unwrap_or("agent").to_string());
             let name = ss.unique(&want);
             ss.get(sid, &name);
             // the client's version when we speak it, otherwise the newest we do; the client then decides
-            let v = p["protocolVersion"]
-                .as_str()
-                .filter(|v| VERSIONS.contains(v))
-                .unwrap_or(VERSIONS[0]);
-            ok(
-                json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}),
-            )
+            let v = p["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
+            ok(json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}))
         }
         "ping" => ok(json!({})),
         "tools/list" => ok(json!({"tools": tool_list()})),
@@ -287,41 +160,12 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
             if n == "more" {
                 n = args["tool"].as_str().unwrap_or("");
                 args = &args["args"];
-                if let (true, Some(t)) = (
-                    args.is_null(),
-                    tools::all().into_iter().find(|t| t.name == n),
-                ) {
+                if let (true, Some(t)) = (args.is_null(), tools::all().into_iter().find(|t| t.name == n)) {
                     let sc = tools::schema(t);
                     let all_optional = t.required.is_empty() && t.read;
                     if !all_optional {
-                        let l: Vec<String> = sc["properties"]
-                            .as_object()
-                            .into_iter()
-                            .flatten()
-                            .map(|(k, v)| {
-                                format!(
-                                    "{k}{}: {}{}",
-                                    if t.required.contains(&k.as_str()) {
-                                        " (required)"
-                                    } else {
-                                        ""
-                                    },
-                                    v["description"]
-                                        .as_str()
-                                        .unwrap_or(v["type"].as_str().unwrap_or("")),
-                                    v["enum"].as_array().map_or(String::new(), |e| format!(
-                                        " [{}]",
-                                        e.iter()
-                                            .filter_map(|x| x.as_str())
-                                            .collect::<Vec<_>>()
-                                            .join(", ")
-                                    ))
-                                )
-                            })
-                            .collect();
-                        return ok(
-                            json!({"content": [{"type": "text", "text": format!("{}: {}\n{}", t.name, t.doc, l.join("\n"))}], "isError": false}),
-                        );
+                        let l: Vec<String> = sc["properties"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}{}: {}{}", if t.required.contains(&k.as_str()) { " (required)" } else { "" }, v["description"].as_str().unwrap_or(v["type"].as_str().unwrap_or("")), v["enum"].as_array().map_or(String::new(), |e| format!(" [{}]", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))))).collect();
+                        return ok(json!({"content": [{"type": "text", "text": format!("{}: {}\n{}", t.name, t.doc, l.join("\n"))}], "isError": false}));
                     }
                 }
             }
@@ -344,9 +188,7 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
                     c.extend(r.images.iter().map(|i| json!({"type": "image", "mimeType": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(i)})));
                     ok(json!({"content": c, "isError": false}))
                 }
-                Err(e) => ok(
-                    json!({"content": [{"type": "text", "text": format!("Error: {e}")}], "isError": true}),
-                ),
+                Err(e) => ok(json!({"content": [{"type": "text", "text": format!("Error: {e}")}], "isError": true})),
             }
         }
         _ => fail(-32601, format!("unknown method '{method}'")),
@@ -363,9 +205,7 @@ pub fn stdio(name: Option<String>) {
         if l.trim().is_empty() {
             continue;
         }
-        let Ok(mut m) = serde_json::from_str::<Value>(&l) else {
-            continue;
-        };
+        let Ok(mut m) = serde_json::from_str::<Value>(&l) else { continue };
         if m["method"] == "initialize" {
             if let Some(n) = &name {
                 m["params"]["_agent"] = json!(n);
@@ -378,9 +218,7 @@ pub fn stdio(name: Option<String>) {
             let v = match r {
                 Ok(v) if v.is_null() => return,
                 Ok(v) => v,
-                Err(e) if m.get("id").is_some() => {
-                    json!({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32000, "message": format!("Tenon is not reachable: {e}")}})
-                }
+                Err(e) if m.get("id").is_some() => json!({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32000, "message": format!("Tenon is not reachable: {e}")}}),
                 Err(_) => return,
             };
             let mut o = out.lock();
@@ -410,18 +248,7 @@ mod tests {
     fn the_list_is_short_and_complete() {
         let (a, b) = (all_tools(), tool_list());
         let more = b.last().unwrap();
-        assert_eq!(
-            b.len() - 1
-                + more["inputSchema"]["properties"]["tool"]["enum"]
-                    .as_array()
-                    .unwrap()
-                    .len(),
-            a.len()
-        );
-        assert!(
-            serde_json::to_string(&b).unwrap().len() < 32_000,
-            "{}",
-            serde_json::to_string(&b).unwrap().len()
-        );
+        assert_eq!(b.len() - 1 + more["inputSchema"]["properties"]["tool"]["enum"].as_array().unwrap().len(), a.len());
+        assert!(serde_json::to_string(&b).unwrap().len() < 32_000, "{}", serde_json::to_string(&b).unwrap().len());
     }
 }

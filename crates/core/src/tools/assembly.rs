@@ -9,30 +9,14 @@ fn vec_arg(snap: &Snap, v: &Value, what: &str) -> R<Option<[f64; 3]>> {
     if v.is_null() {
         return Ok(None);
     }
-    nums3(&snap.scope, v)
-        .map(|p| Some(p.to_array()))
-        .map_err(|e| format!("{what}: {e}"))
+    nums3(&snap.scope, v).map(|p| Some(p.to_array())).map_err(|e| format!("{what}: {e}"))
 }
 
-pub fn new_instance(
-    s: &crate::doc::Store,
-    v: &View,
-    parent: &str,
-    comp: &str,
-    name: &str,
-    at: [f64; 3],
-    rot: [f64; 3],
-    taken: &mut Vec<String>,
-) -> Sets {
+pub fn new_instance(s: &crate::doc::Store, v: &View, parent: &str, comp: &str, name: &str, at: [f64; 3], rot: [f64; 3], taken: &mut Vec<String>) -> Sets {
     let id = s.new_id("i", taken);
     taken.push(id.clone());
     let cp = &v.comps[parent];
-    let names: Vec<&str> = cp
-        .instances
-        .iter()
-        .map(|i| i.name.as_str())
-        .chain(taken.iter().map(|t| t.as_str()))
-        .collect();
+    let names: Vec<&str> = cp.instances.iter().map(|i| i.name.as_str()).chain(taken.iter().map(|t| t.as_str())).collect();
     let name = free_name(name, &names);
     taken.push(name.clone());
     let pos = between(cp.instances.last().map_or("", |i| &i.pos), None);
@@ -50,16 +34,9 @@ pub fn new_instance(
 fn component_add(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let (at, rot) = (
-        vec_arg(&s0, &a["at"], "at")?.unwrap_or_default(),
-        vec_arg(&s0, &a["rot"], "rot")?.unwrap_or_default(),
-    );
+    let (at, rot) = (vec_arg(&s0, &a["at"], "at")?.unwrap_or_default(), vec_arg(&s0, &a["rot"], "rot")?.unwrap_or_default());
     let plugin = a["plugin"].as_str();
-    let args = if a["args"].is_null() {
-        json!({})
-    } else {
-        a["args"].clone()
-    };
+    let args = if a["args"].is_null() { json!({}) } else { a["args"].clone() };
     let ((cid, iid, fid), snap, tx) = c.e.edit(&d, &format!("component {}", a["name"].as_str().or(plugin).unwrap_or("")), c.by(), |s, v| {
         let parent = root_or(v, a["parent"].as_str().unwrap_or(""))?;
         let mut sets = vec![];
@@ -128,12 +105,7 @@ fn component_add(c: &Cx, a: &Value) -> R<Reply> {
         Ok((sets, (cid, iid, fid)))
     })?;
     if let (Some(f), Some(t)) = (&fid, tx) {
-        if let Some(s) = snap
-            .result(&cid)?
-            .status
-            .iter()
-            .find(|s| s.id == *f && s.state == "error")
-        {
+        if let Some(s) = snap.result(&cid)?.status.iter().find(|s| s.id == *f && s.state == "error") {
             let m = s.messages.join("; ");
             c.e.rollback(&d, c.by(), &t);
             return Err(m);
@@ -163,33 +135,16 @@ fn component_edit(c: &Cx, a: &Value) -> R<Reply> {
             }
             sets.push(set(&id, "_del", json!(true)));
             for cm in v.comps.values() {
-                let gone: Vec<&str> = cm
-                    .instances
-                    .iter()
-                    .filter(|i| i.comp == id || cm.id == id)
-                    .map(|i| i.id.as_str())
-                    .collect();
-                gone.iter()
-                    .for_each(|i| sets.push(set(i, "_del", json!(true))));
+                let gone: Vec<&str> = cm.instances.iter().filter(|i| i.comp == id || cm.id == id).map(|i| i.id.as_str()).collect();
+                gone.iter().for_each(|i| sets.push(set(i, "_del", json!(true))));
                 for j in &cm.joints {
-                    let on = |k: &str| {
-                        j.p.get(k)
-                            .and_then(|s| s["on"].as_str())
-                            .map(|s| s.split('/').next().unwrap_or("").to_string())
-                            .unwrap_or_default()
-                    };
-                    if cm.id == id
-                        || gone.contains(&on("a").as_str())
-                        || gone.contains(&on("b").as_str())
-                    {
+                    let on = |k: &str| j.p.get(k).and_then(|s| s["on"].as_str()).map(|s| s.split('/').next().unwrap_or("").to_string()).unwrap_or_default();
+                    if cm.id == id || gone.contains(&on("a").as_str()) || gone.contains(&on("b").as_str()) {
                         sets.push(set(&j.id, "_del", json!(true)));
                     }
                 }
             }
-            v.comps[&id]
-                .features
-                .iter()
-                .for_each(|f| sets.push(set(&f.id, "_del", json!(true))));
+            v.comps[&id].features.iter().for_each(|f| sets.push(set(&f.id, "_del", json!(true))));
             return Ok((sets, ()));
         }
         for k in ["name", "color", "material", "note"] {
@@ -202,15 +157,8 @@ fn component_edit(c: &Cx, a: &Value) -> R<Reply> {
         }
         if let Some(m) = a["bodies"].as_object() {
             for (b, ch) in m {
-                let mut cur = v.comps[&id]
-                    .bodies
-                    .get(b)
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                for (k, x) in ch
-                    .as_object()
-                    .ok_or("'bodies' maps body ids to {name, color, hidden}")?
-                {
+                let mut cur = v.comps[&id].bodies.get(b).cloned().unwrap_or_else(|| json!({}));
+                for (k, x) in ch.as_object().ok_or("'bodies' maps body ids to {name, color, hidden}")? {
                     if !["name", "color", "hidden"].contains(&k.as_str()) {
                         return Err(format!("a body has no '{k}' (name, color, hidden)"));
                     }
@@ -225,9 +173,7 @@ fn component_edit(c: &Cx, a: &Value) -> R<Reply> {
     if !s.view.comps.contains_key(&id) {
         return Ok(json!({"deleted": id}).into());
     }
-    Ok(docs::overview(&s, &d, false, Some(&id))["components"][0]
-        .clone()
-        .into())
+    Ok(docs::overview(&s, &d, false, Some(&id))["components"][0].clone().into())
 }
 
 fn component_claim(c: &Cx, a: &Value) -> R<Reply> {
@@ -236,33 +182,17 @@ fn component_claim(c: &Cx, a: &Value) -> R<Reply> {
     let id = comp_id(&s.view, a)?;
     let mut m = d.claims.lock();
     if a["release"].as_bool() == Some(true) {
-        if m.get(&id)
-            .is_some_and(|x| x.0 != c.by() && c.e.agents.lock().contains_key(&x.0))
-            && a["force"].as_bool() != Some(true)
-        {
+        if m.get(&id).is_some_and(|x| x.0 != c.by() && c.e.agents.lock().contains_key(&x.0)) && a["force"].as_bool() != Some(true) {
             return Err(format!("it belongs to '{}'", m[&id].0));
         }
         m.remove(&id);
     } else {
         if let Some((w, n)) = m.get(&id) {
             if w != c.by() && c.e.agents.lock().contains_key(w) {
-                return Err(format!(
-                    "already claimed by '{w}'{}",
-                    if n.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {n}")
-                    }
-                ));
+                return Err(format!("already claimed by '{w}'{}", if n.is_empty() { String::new() } else { format!(": {n}") }));
             }
         }
-        m.insert(
-            id.clone(),
-            (
-                c.by().to_string(),
-                a["note"].as_str().unwrap_or("").to_string(),
-            ),
-        );
+        m.insert(id.clone(), (c.by().to_string(), a["note"].as_str().unwrap_or("").to_string()));
     }
     let l: Value = m.iter().map(|(k, (w, n))| json!({"component": k, "name": s.view.comps.get(k).map(|c| &c.name), "by": w, "note": n})).collect();
     drop(m);
@@ -273,12 +203,10 @@ fn component_claim(c: &Cx, a: &Value) -> R<Reply> {
 fn instance_add(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let (at, rot) = (
-        vec_arg(&s0, &a["at"], "at")?.unwrap_or_default(),
-        vec_arg(&s0, &a["rot"], "rot")?.unwrap_or_default(),
-    );
-    let ids =
-        c.e.edit(&d, "add instance", c.by(), |s, v| {
+    let (at, rot) = (vec_arg(&s0, &a["at"], "at")?.unwrap_or_default(), vec_arg(&s0, &a["rot"], "rot")?.unwrap_or_default());
+    let ids = c
+        .e
+        .edit(&d, "add instance", c.by(), |s, v| {
             let parent = root_or(v, a["parent"].as_str().unwrap_or(""))?;
             let comp = v.comp(a["component"].as_str().unwrap_or(""))?;
             if v.would_cycle(&parent, &comp.id) {
@@ -286,32 +214,12 @@ fn instance_add(c: &Cx, a: &Value) -> R<Reply> {
             }
             let (mut sets, mut ids, mut taken) = (vec![], vec![], vec![]);
             let places: Vec<([f64; 3], [f64; 3])> = match a["places"].as_array() {
-                Some(l) => l
-                    .iter()
-                    .map(|p| {
-                        Ok((
-                            vec_arg(&s0, &p["at"], "at")?.unwrap_or_default(),
-                            vec_arg(&s0, &p["rot"], "rot")?.unwrap_or_default(),
-                        ))
-                    })
-                    .collect::<R<_>>()?,
+                Some(l) => l.iter().map(|p| Ok((vec_arg(&s0, &p["at"], "at")?.unwrap_or_default(), vec_arg(&s0, &p["rot"], "rot")?.unwrap_or_default()))).collect::<R<_>>()?,
                 None => vec![(at, rot)],
             };
-            let mut pos = v.comps[&parent]
-                .instances
-                .last()
-                .map_or(String::new(), |i| i.pos.clone());
+            let mut pos = v.comps[&parent].instances.last().map_or(String::new(), |i| i.pos.clone());
             for (at, rot) in places {
-                let mut i = new_instance(
-                    s,
-                    v,
-                    &parent,
-                    &comp.id,
-                    a["name"].as_str().unwrap_or(&comp.name),
-                    at,
-                    rot,
-                    &mut taken,
-                );
+                let mut i = new_instance(s, v, &parent, &comp.id, a["name"].as_str().unwrap_or(&comp.name), at, rot, &mut taken);
                 pos = between(&pos, None);
                 i.last_mut().unwrap().2 = json!(pos);
                 if a["fixed"].as_bool() == Some(true) {
@@ -329,85 +237,56 @@ fn instance_add(c: &Cx, a: &Value) -> R<Reply> {
 fn instance_edit(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s0 = d.snap();
-    let i = s0
-        .view
-        .instance(a["instance"].as_str().unwrap_or(""))?
-        .clone();
-    let (at, rot, by) = (
-        vec_arg(&s0, &a["at"], "at")?,
-        vec_arg(&s0, &a["rot"], "rot")?,
-        vec_arg(&s0, &a["move"], "move")?,
-    );
-    let pl = s0
-        .placed
-        .get(&i.parent)
-        .and_then(|p| p.xf.get(&i.id))
-        .map_or((i.at, i.rot), asm::xf_euler);
-    let (_, snap, _) = c.e.edit(
-        &d,
-        a["label"].as_str().unwrap_or(&format!("edit {}", i.name)),
-        c.by(),
-        |_, v| {
-            let mut sets = vec![];
-            if a["delete"].as_bool() == Some(true) {
-                sets.push(set(&i.id, "_del", json!(true)));
-                for j in &v.comps[&i.parent].joints {
-                    if ["a", "b"].iter().any(|k| {
-                        j.p.get(*k)
-                            .and_then(|s| s["on"].as_str())
-                            .is_some_and(|s| s.split('/').next() == Some(i.id.as_str()))
-                    }) {
-                        sets.push(set(&j.id, "_del", json!(true)));
-                    }
-                }
-                return Ok((sets, ()));
-            }
-            if at.is_some() || by.is_some() {
-                let mut p = at.unwrap_or(pl.0);
-                if let Some(b) = by {
-                    (0..3).for_each(|k| p[k] += b[k]);
-                }
-                sets.push(set(&i.id, "at", json!(p)));
-                if rot.is_none() {
-                    sets.push(set(&i.id, "rot", json!(pl.1)));
+    let i = s0.view.instance(a["instance"].as_str().unwrap_or(""))?.clone();
+    let (at, rot, by) = (vec_arg(&s0, &a["at"], "at")?, vec_arg(&s0, &a["rot"], "rot")?, vec_arg(&s0, &a["move"], "move")?);
+    let pl = s0.placed.get(&i.parent).and_then(|p| p.xf.get(&i.id)).map_or((i.at, i.rot), asm::xf_euler);
+    let (_, snap, _) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", i.name)), c.by(), |_, v| {
+        let mut sets = vec![];
+        if a["delete"].as_bool() == Some(true) {
+            sets.push(set(&i.id, "_del", json!(true)));
+            for j in &v.comps[&i.parent].joints {
+                if ["a", "b"].iter().any(|k| j.p.get(*k).and_then(|s| s["on"].as_str()).is_some_and(|s| s.split('/').next() == Some(i.id.as_str()))) {
+                    sets.push(set(&j.id, "_del", json!(true)));
                 }
             }
-            if let Some(r) = rot {
-                sets.push(set(&i.id, "rot", json!(r)));
-                if at.is_none() && by.is_none() {
-                    sets.push(set(&i.id, "at", json!(pl.0)));
-                }
+            return Ok((sets, ()));
+        }
+        if at.is_some() || by.is_some() {
+            let mut p = at.unwrap_or(pl.0);
+            if let Some(b) = by {
+                (0..3).for_each(|k| p[k] += b[k]);
             }
-            for k in ["fixed", "hidden"] {
-                if let Some(x) = a[k].as_bool() {
-                    sets.push(set(&i.id, k, json!(x)));
-                }
+            sets.push(set(&i.id, "at", json!(p)));
+            if rot.is_none() {
+                sets.push(set(&i.id, "rot", json!(pl.1)));
             }
-            if let Some(n) = a["name"].as_str() {
-                sets.push(set(&i.id, "name", json!(n)));
+        }
+        if let Some(r) = rot {
+            sets.push(set(&i.id, "rot", json!(r)));
+            if at.is_none() && by.is_none() {
+                sets.push(set(&i.id, "at", json!(pl.0)));
             }
-            if let Some(n) = a["component"].as_str() {
-                let cid = v.comp(n)?.id.clone();
-                if v.would_cycle(&i.parent, &cid) {
-                    return Err("a component cannot contain itself".into());
-                }
-                sets.push(set(&i.id, "component", json!(cid)));
+        }
+        for k in ["fixed", "hidden"] {
+            if let Some(x) = a[k].as_bool() {
+                sets.push(set(&i.id, k, json!(x)));
             }
-            Ok((sets, ()))
-        },
-    )?;
+        }
+        if let Some(n) = a["name"].as_str() {
+            sets.push(set(&i.id, "name", json!(n)));
+        }
+        if let Some(n) = a["component"].as_str() {
+            let cid = v.comp(n)?.id.clone();
+            if v.would_cycle(&i.parent, &cid) {
+                return Err("a component cannot contain itself".into());
+            }
+            sets.push(set(&i.id, "component", json!(cid)));
+        }
+        Ok((sets, ()))
+    })?;
     let mut o = docs::overview(&snap, &d, false, Some(&i.parent))["components"][0].clone();
-    let mine = o["instances"]
-        .as_array()
-        .and_then(|l| l.iter().find(|x| x["id"] == i.id.as_str()))
-        .cloned()
-        .unwrap_or(json!({"deleted": i.name}));
-    let tied = (at.is_some() || rot.is_some() || by.is_some())
-        && snap.view.comps[&i.parent].joints.iter().any(|j| {
-            ["a", "b"]
-                .iter()
-                .any(|k| j.p.get(*k).and_then(|s| s["on"].as_str()) == Some(i.id.as_str()))
-        });
+    let mine = o["instances"].as_array().and_then(|l| l.iter().find(|x| x["id"] == i.id.as_str())).cloned().unwrap_or(json!({"deleted": i.name}));
+    let tied = (at.is_some() || rot.is_some() || by.is_some()) && snap.view.comps[&i.parent].joints.iter().any(|j| ["a", "b"].iter().any(|k| j.p.get(*k).and_then(|s| s["on"].as_str()) == Some(i.id.as_str())));
     o = json!({"instance": mine});
     if tied {
         o["note"] = json!("this instance is held by a joint, which decides its final position");
@@ -423,22 +302,9 @@ fn joint_side(v: &View, asm: &str, s: &Value) -> R<Value> {
     let mut ids = vec![];
     let mut cur = asm.to_string();
     for p in on.split('/').filter(|p| !p.is_empty()) {
-        let i = v.comps[&cur]
-            .instances
-            .iter()
-            .find(|i| i.id == p || i.name.eq_ignore_ascii_case(p))
-            .ok_or_else(|| {
-                format!(
-                    "no instance '{p}' in '{}'. Instances: {}",
-                    v.comps[&cur].name,
-                    v.comps[&cur]
-                        .instances
-                        .iter()
-                        .map(|i| format!("{} ({})", i.name, i.id))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
+        let i = v.comps[&cur].instances.iter().find(|i| i.id == p || i.name.eq_ignore_ascii_case(p)).ok_or_else(|| {
+            format!("no instance '{p}' in '{}'. Instances: {}", v.comps[&cur].name, v.comps[&cur].instances.iter().map(|i| format!("{} ({})", i.name, i.id)).collect::<Vec<_>>().join(", "))
+        })?;
         ids.push(i.id.clone());
         cur = i.comp.clone();
     }
@@ -449,9 +315,7 @@ fn joint_side(v: &View, asm: &str, s: &Value) -> R<Value> {
     Ok(o)
 }
 
-const JOINT_KEYS: [&str; 11] = [
-    "offset", "angle", "flip", "rot", "x", "y", "z", "rx", "ry", "limits", "locked",
-];
+const JOINT_KEYS: [&str; 11] = ["offset", "angle", "flip", "rot", "x", "y", "z", "rx", "ry", "limits", "locked"];
 
 fn joint_result(snap: &Snap, asm_id: &str, id: &str) -> Value {
     let cm = &snap.view.comps[asm_id];
@@ -461,16 +325,7 @@ fn joint_result(snap: &Snap, asm_id: &str, id: &str) -> Value {
     if let Some(p) = pl.problems.get(id) {
         o["problem"] = json!(p);
     }
-    o["instances"] = cm
-        .instances
-        .iter()
-        .filter_map(|i| {
-            pl.xf.get(&i.id).map(|x| {
-                let (a, r) = asm::xf_euler(x);
-                json!({"id": i.id, "name": i.name, "at": a.map(r4), "rot": r.map(r4)})
-            })
-        })
-        .collect();
+    o["instances"] = cm.instances.iter().filter_map(|i| pl.xf.get(&i.id).map(|x| { let (a, r) = asm::xf_euler(x); json!({"id": i.id, "name": i.name, "at": a.map(r4), "rot": r.map(r4)}) })).collect();
     if !pl.loose.is_empty() {
         o["not_tied_to_anything_fixed"] = json!(pl.loose);
     }
@@ -480,23 +335,9 @@ fn joint_result(snap: &Snap, asm_id: &str, id: &str) -> Value {
 /// Values that a closed loop of joints forced are written back, so that everybody sees them.
 fn settle(c: &Cx, d: &std::sync::Arc<Doc>, asm_id: &str) -> std::sync::Arc<Snap> {
     let s = d.snap();
-    let Some(p) = s
-        .placed
-        .get(asm_id)
-        .filter(|p| !p.values.is_empty() && p.problems.is_empty())
-    else {
-        return s;
-    };
-    let sets: Sets = p
-        .values
-        .iter()
-        .flat_map(|(j, m)| {
-            m.iter()
-                .map(move |(k, v)| set(j, &format!("p.{k}"), json!(v)))
-        })
-        .collect();
-    c.e.edit(d, "joints follow", c.by(), |_, _| Ok((sets, ())))
-        .map_or(s, |r| r.1)
+    let Some(p) = s.placed.get(asm_id).filter(|p| !p.values.is_empty() && p.problems.is_empty()) else { return s };
+    let sets: Sets = p.values.iter().flat_map(|(j, m)| m.iter().map(move |(k, v)| set(j, &format!("p.{k}"), json!(v)))).collect();
+    c.e.edit(d, "joints follow", c.by(), |_, _| Ok((sets, ()))).map_or(s, |r| r.1)
 }
 
 /// A coupling makes one joint follow another: gears, belts, racks and screws.
@@ -506,56 +347,17 @@ fn coupling_add(c: &Cx, a: &Value, ty: &str) -> R<Reply> {
         let asm_id = root_or(v, a["assembly"].as_str().unwrap_or(""))?;
         let cm = &v.comps[&asm_id];
         let find = |k: &str| -> R<&crate::doc::Joint> {
-            let r = a[k].as_str().ok_or_else(|| {
-                format!(
-                    "a coupling needs '{k}': the {} joint",
-                    if k == "a" { "driving" } else { "driven" }
-                )
-            })?;
-            cm.joints
-                .iter()
-                .filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str()))
-                .find(|j| j.id == r || j.name.eq_ignore_ascii_case(r))
-                .ok_or_else(|| {
-                    format!(
-                        "no joint '{r}' in '{}'. Joints: {}",
-                        cm.name,
-                        cm.joints
-                            .iter()
-                            .filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str()))
-                            .map(|j| format!("{} ({}, {})", j.name, j.id, j.ty))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })
+            let r = a[k].as_str().ok_or_else(|| format!("a coupling needs '{k}': the {} joint", if k == "a" { "driving" } else { "driven" }))?;
+            cm.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())).find(|j| j.id == r || j.name.eq_ignore_ascii_case(r)).ok_or_else(|| {
+                format!("no joint '{r}' in '{}'. Joints: {}", cm.name, cm.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())).map(|j| format!("{} ({}, {})", j.name, j.id, j.ty)).collect::<Vec<_>>().join(", "))
+            })
         };
         let (ja, jb) = (find("a")?, find("b")?);
         let id = s.new_id("j", &[]);
         let names: Vec<&str> = cm.joints.iter().map(|j| j.name.as_str()).collect();
-        let name = free_name(
-            a["name"].as_str().unwrap_or(&format!(
-                "{}{} coupling",
-                ty[..1].to_uppercase(),
-                &ty[1..]
-            )),
-            &names,
-        );
-        let mut sets = vec![
-            set(&id, "kind", json!("joint")),
-            set(&id, "parent", json!(asm_id)),
-            set(&id, "type", json!(ty)),
-            set(&id, "name", json!(name)),
-            set(
-                &id,
-                "pos",
-                json!(between(cm.joints.last().map_or("", |j| &j.pos), None)),
-            ),
-            set(&id, "p.a", json!(ja.id)),
-            set(&id, "p.b", json!(jb.id)),
-        ];
-        for k in [
-            "ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset",
-        ] {
+        let name = free_name(a["name"].as_str().unwrap_or(&format!("{}{} coupling", ty[..1].to_uppercase(), &ty[1..])), &names);
+        let mut sets = vec![set(&id, "kind", json!("joint")), set(&id, "parent", json!(asm_id)), set(&id, "type", json!(ty)), set(&id, "name", json!(name)), set(&id, "pos", json!(between(cm.joints.last().map_or("", |j| &j.pos), None))), set(&id, "p.a", json!(ja.id)), set(&id, "p.b", json!(jb.id))];
+        for k in ["ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset"] {
             if !a[k].is_null() {
                 sets.push(set(&id, &format!("p.{k}"), a[k].clone()));
             }
@@ -570,23 +372,9 @@ fn coupling_add(c: &Cx, a: &Value, ty: &str) -> R<Reply> {
                 }
             }
             let k = asm::coupling_factor(ty, &p, &sc)?;
-            let val = |j: &crate::doc::Joint, f: &str| {
-                j.p.get(f)
-                    .filter(|x| !x.is_null())
-                    .map_or(Ok(0.0), |x| sc.num(x))
-            };
+            let val = |j: &crate::doc::Joint, f: &str| j.p.get(f).filter(|x| !x.is_null()).map_or(Ok(0.0), |x| sc.num(x));
             let fa = a["fa"].as_str().unwrap_or("rot");
-            let fb = a["fb"]
-                .as_str()
-                .unwrap_or(if matches!(ty, "gear" | "belt") {
-                    "rot"
-                } else {
-                    asm::freedoms(&jb.ty)
-                        .iter()
-                        .copied()
-                        .find(|f| matches!(*f, "z" | "x" | "y"))
-                        .unwrap_or("z")
-                });
+            let fb = a["fb"].as_str().unwrap_or(if matches!(ty, "gear" | "belt") { "rot" } else { asm::freedoms(&jb.ty).iter().copied().find(|f| matches!(*f, "z" | "x" | "y")).unwrap_or("z") });
             let off = val(jb, fb)? - k * val(ja, fa)?;
             if off.abs() > 1e-9 {
                 sets.push(set(&id, "p.offset", json!((off * 1e6).round() / 1e6)));
@@ -594,12 +382,7 @@ fn coupling_add(c: &Cx, a: &Value, ty: &str) -> R<Reply> {
         }
         Ok((sets, (id, asm_id)))
     })?;
-    if let Some(p) = snap
-        .placed
-        .get(&asm_id)
-        .and_then(|p| p.problems.get(&id))
-        .cloned()
-    {
+    if let Some(p) = snap.placed.get(&asm_id).and_then(|p| p.problems.get(&id)).cloned() {
         if let Some(t) = tx {
             c.e.rollback(&d, c.by(), &t);
         }
@@ -611,10 +394,7 @@ fn coupling_add(c: &Cx, a: &Value, ty: &str) -> R<Reply> {
 
 /// The coupling that moves this joint, if any.
 fn follows<'a>(v: &'a View, j: &crate::doc::Joint) -> Option<&'a crate::doc::Joint> {
-    v.comps.get(&j.parent)?.joints.iter().find(|c| {
-        asm::COUPLINGS.contains(&c.ty.as_str())
-            && c.p.get("b").and_then(|x| x.as_str()) == Some(j.id.as_str())
-    })
+    v.comps.get(&j.parent)?.joints.iter().find(|c| asm::COUPLINGS.contains(&c.ty.as_str()) && c.p.get("b").and_then(|x| x.as_str()) == Some(j.id.as_str()))
 }
 
 fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
@@ -624,40 +404,16 @@ fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
         return coupling_add(c, a, ty);
     }
     if !asm::JOINT_TYPES.contains(&ty) {
-        return Err(format!(
-            "unknown joint type '{ty}' ({}; couplings between two joints: {})",
-            asm::JOINT_TYPES.join(", "),
-            asm::COUPLINGS.join(", ")
-        ));
+        return Err(format!("unknown joint type '{ty}' ({}; couplings between two joints: {})", asm::JOINT_TYPES.join(", "), asm::COUPLINGS.join(", ")));
     }
     let ((id, asm_id), snap, tx) = c.e.edit(&d, &format!("{ty} joint"), c.by(), |s, v| {
         let asm_id = root_or(v, a["assembly"].as_str().unwrap_or(""))?;
-        let (x, y) = (
-            joint_side(v, &asm_id, &a["a"])?,
-            joint_side(v, &asm_id, &a["b"])?,
-        );
+        let (x, y) = (joint_side(v, &asm_id, &a["a"])?, joint_side(v, &asm_id, &a["b"])?);
         let id = s.new_id("j", &[]);
         let cm = &v.comps[&asm_id];
         let names: Vec<&str> = cm.joints.iter().map(|j| j.name.as_str()).collect();
-        let name = free_name(
-            a["name"]
-                .as_str()
-                .unwrap_or(&format!("{}{} joint", ty[..1].to_uppercase(), &ty[1..])),
-            &names,
-        );
-        let mut sets = vec![
-            set(&id, "kind", json!("joint")),
-            set(&id, "parent", json!(asm_id)),
-            set(&id, "type", json!(ty)),
-            set(&id, "name", json!(name)),
-            set(
-                &id,
-                "pos",
-                json!(between(cm.joints.last().map_or("", |j| &j.pos), None)),
-            ),
-            set(&id, "p.a", x),
-            set(&id, "p.b", y),
-        ];
+        let name = free_name(a["name"].as_str().unwrap_or(&format!("{}{} joint", ty[..1].to_uppercase(), &ty[1..])), &names);
+        let mut sets = vec![set(&id, "kind", json!("joint")), set(&id, "parent", json!(asm_id)), set(&id, "type", json!(ty)), set(&id, "name", json!(name)), set(&id, "pos", json!(between(cm.joints.last().map_or("", |j| &j.pos), None))), set(&id, "p.a", x), set(&id, "p.b", y)];
         for k in JOINT_KEYS {
             if !a[k].is_null() {
                 sets.push(set(&id, &format!("p.{k}"), a[k].clone()));
@@ -665,12 +421,7 @@ fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
         }
         Ok((sets, (id, asm_id)))
     })?;
-    if let Some(p) = snap
-        .placed
-        .get(&asm_id)
-        .and_then(|p| p.problems.get(&id))
-        .cloned()
-    {
+    if let Some(p) = snap.placed.get(&asm_id).and_then(|p| p.problems.get(&id)).cloned() {
         if !p.starts_with("the loop") {
             if let Some(t) = tx {
                 c.e.rollback(&d, c.by(), &t);
@@ -686,25 +437,14 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
     let r = a["joint"].as_str().unwrap_or("");
-    let j = s
-        .view
-        .comps
-        .values()
-        .flat_map(|c| &c.joints)
-        .find(|j| j.id == r || j.name.eq_ignore_ascii_case(r))
-        .ok_or_else(|| format!("no joint '{r}'"))?
-        .clone();
+    let j = s.view.comps.values().flat_map(|c| &c.joints).find(|j| j.id == r || j.name.eq_ignore_ascii_case(r)).ok_or_else(|| format!("no joint '{r}'"))?.clone();
     if a["delete"].as_bool() == Some(true) {
-        c.e.edit(&d, &format!("delete {}", j.name), c.by(), |_, _| {
-            Ok((vec![set(&j.id, "_del", json!(true))], ()))
-        })?;
+        c.e.edit(&d, &format!("delete {}", j.name), c.by(), |_, _| Ok((vec![set(&j.id, "_del", json!(true))], ())))?;
         return Ok(json!({"deleted": j.name}).into());
     }
     if asm::COUPLINGS.contains(&j.ty.as_str()) {
         let mut sets = vec![];
-        for k in [
-            "ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset",
-        ] {
+        for k in ["ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset"] {
             if a.get(k).is_some() {
                 sets.push(set(&j.id, &format!("p.{k}"), a[k].clone()));
             }
@@ -712,18 +452,8 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
         if let Some(x) = a["name"].as_str() {
             sets.push(set(&j.id, "name", json!(x)));
         }
-        let (_, snap, tx) = c.e.edit(
-            &d,
-            a["label"].as_str().unwrap_or(&format!("edit {}", j.name)),
-            c.by(),
-            |_, _| Ok((sets, ())),
-        )?;
-        if let Some(p) = snap
-            .placed
-            .get(&j.parent)
-            .and_then(|p| p.problems.get(&j.id))
-            .cloned()
-        {
+        let (_, snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", j.name)), c.by(), |_, _| Ok((sets, ())))?;
+        if let Some(p) = snap.placed.get(&j.parent).and_then(|p| p.problems.get(&j.id)).cloned() {
             if let Some(t) = tx {
                 c.e.rollback(&d, c.by(), &t);
             }
@@ -733,67 +463,41 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
         return Ok(joint_result(&snap, &j.parent, &j.id).into());
     }
     if let Some(cp) = follows(&s.view, &j) {
-        let driver = s.view.comps[&j.parent]
-            .joints
-            .iter()
-            .find(|x| Some(x.id.as_str()) == cp.p.get("a").and_then(|v| v.as_str()))
-            .map_or("its driver".to_string(), |x| format!("'{}'", x.name));
+        let driver = s.view.comps[&j.parent].joints.iter().find(|x| Some(x.id.as_str()) == cp.p.get("a").and_then(|v| v.as_str())).map_or("its driver".to_string(), |x| format!("'{}'", x.name));
         if ["rot", "x", "y", "z"].iter().any(|k| !a[*k].is_null()) {
-            return Err(format!(
-                "'{}' follows {driver} through '{}'; move {driver} instead, or delete the coupling",
-                j.name, cp.name
-            ));
+            return Err(format!("'{}' follows {driver} through '{}'; move {driver} instead, or delete the coupling", j.name, cp.name));
         }
     }
     let free = asm::freedoms(a["type"].as_str().unwrap_or(&j.ty));
     for k in ["rot", "x", "y", "z", "rx", "ry"] {
         if !a[k].is_null() && !free.contains(&k) {
-            return Err(format!(
-                "a {} joint has no '{k}'{}",
-                j.ty,
-                if free.is_empty() {
-                    ": it is rigid".into()
-                } else {
-                    format!("; it has {}", free.join(", "))
-                }
-            ));
+            return Err(format!("a {} joint has no '{k}'{}", j.ty, if free.is_empty() { ": it is rigid".into() } else { format!("; it has {}", free.join(", ")) }));
         }
     }
-    let drive = ["rot", "x", "y", "z", "rx", "ry"]
-        .iter()
-        .any(|k| !a[*k].is_null());
+    let drive = ["rot", "x", "y", "z", "rx", "ry"].iter().any(|k| !a[*k].is_null());
     let edit = |lock: bool| {
-        c.e.edit(
-            &d,
-            a["label"].as_str().unwrap_or(&format!("edit {}", j.name)),
-            c.by(),
-            |_, v| {
-                let mut sets = vec![];
-                for k in JOINT_KEYS {
-                    if a.get(k).is_some() && !(k == "locked" && lock) {
-                        sets.push(set(&j.id, &format!("p.{k}"), a[k].clone()));
-                    }
+        c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", j.name)), c.by(), |_, v| {
+            let mut sets = vec![];
+            for k in JOINT_KEYS {
+                if a.get(k).is_some() && !(k == "locked" && lock) {
+                    sets.push(set(&j.id, &format!("p.{k}"), a[k].clone()));
                 }
-                for k in ["a", "b"] {
-                    if !a[k].is_null() {
-                        sets.push(set(
-                            &j.id,
-                            &format!("p.{k}"),
-                            joint_side(v, &j.parent, &a[k])?,
-                        ));
-                    }
+            }
+            for k in ["a", "b"] {
+                if !a[k].is_null() {
+                    sets.push(set(&j.id, &format!("p.{k}"), joint_side(v, &j.parent, &a[k])?));
                 }
-                for k in ["type", "name"] {
-                    if let Some(x) = a[k].as_str() {
-                        sets.push(set(&j.id, k, json!(x)));
-                    }
+            }
+            for k in ["type", "name"] {
+                if let Some(x) = a[k].as_str() {
+                    sets.push(set(&j.id, k, json!(x)));
                 }
-                if lock {
-                    sets.push(set(&j.id, "p.locked", json!(true)));
-                }
-                Ok((sets, ()))
-            },
-        )
+            }
+            if lock {
+                sets.push(set(&j.id, "p.locked", json!(true)));
+            }
+            Ok((sets, ()))
+        })
     };
     // while a joint is driven it must not be changed by the loop solver
     let loops = s.view.comps[&j.parent].joints.len() >= s.view.comps[&j.parent].instances.len();
@@ -801,18 +505,7 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
     edit(drive && loops)?;
     let mut snap = settle(c, &d, &j.parent);
     if drive && loops && was != json!(true) {
-        snap =
-            c.e.edit(&d, "joint released", c.by(), |_, _| {
-                Ok((
-                    vec![set(
-                        &j.id,
-                        "p.locked",
-                        a.get("locked").cloned().unwrap_or(was.clone()),
-                    )],
-                    (),
-                ))
-            })?
-            .1;
+        snap = c.e.edit(&d, "joint released", c.by(), |_, _| Ok((vec![set(&j.id, "p.locked", a.get("locked").cloned().unwrap_or(was.clone()))], ())))?.1;
     }
     Ok(joint_result(&snap, &j.parent, &j.id).into())
 }
@@ -828,43 +521,16 @@ fn motion(c: &Cx, a: &Value) -> R<Reply> {
         "list" => return Ok(list(&s.view).into()),
         "delete" => {
             let n = a["name"].as_str().unwrap_or("");
-            let id = s
-                .view
-                .motions
-                .iter()
-                .find(|m| m["name"] == n)
-                .and_then(|m| m["id"].as_str().map(String::from))
-                .ok_or_else(|| format!("no motion '{n}'"))?;
-            c.e.edit(&d, &format!("delete motion {n}"), c.by(), |_, _| {
-                Ok((vec![set(&id, "_del", json!(true))], ()))
-            })?;
+            let id = s.view.motions.iter().find(|m| m["name"] == n).and_then(|m| m["id"].as_str().map(String::from)).ok_or_else(|| format!("no motion '{n}'"))?;
+            c.e.edit(&d, &format!("delete motion {n}"), c.by(), |_, _| Ok((vec![set(&id, "_del", json!(true))], ())))?;
             return Ok(list(&d.snap().view).into());
         }
         "run" | "save" => {}
         x => return Err(format!("unknown action '{x}' (run, save, list, delete)")),
     }
     // a kept motion runs again by name
-    if let Some(n) = a["name"]
-        .as_str()
-        .filter(|_| a["joint"].is_null() && a["param"].is_null())
-    {
-        let m = s
-            .view
-            .motions
-            .iter()
-            .find(|m| m["name"] == n)
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "no motion '{n}'. Motions: {}",
-                    s.view
-                        .motions
-                        .iter()
-                        .filter_map(|m| m["name"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
+    if let Some(n) = a["name"].as_str().filter(|_| a["joint"].is_null() && a["param"].is_null()) {
+        let m = s.view.motions.iter().find(|m| m["name"] == n).cloned().ok_or_else(|| format!("no motion '{n}'. Motions: {}", s.view.motions.iter().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>().join(", ")))?;
         for (k, v) in m["p"].as_object().into_iter().flatten() {
             if a[k].is_null() {
                 a[k] = v.clone();
@@ -874,48 +540,14 @@ fn motion(c: &Cx, a: &Value) -> R<Reply> {
     let top = comp_id(&s.view, &a)?;
     let p = crate::motion::plan(&s.view, &a)?;
     let check = a["check"].as_bool().unwrap_or(act == "run");
-    let r = crate::motion::run(
-        &s,
-        &top,
-        &p,
-        check,
-        a["min_volume"].as_f64().unwrap_or(0.01),
-    )?;
+    let r = crate::motion::run(&s, &top, &p, check, a["min_volume"].as_f64().unwrap_or(0.01))?;
     let mut o = json!({"text": crate::motion::words(&r)});
     if act == "save" {
-        let n = a["name"]
-            .as_str()
-            .ok_or("a kept motion needs a 'name'")?
-            .to_string();
-        let keep: serde_json::Map<String, Value> = [
-            "component",
-            "joint",
-            "freedom",
-            "param",
-            "from",
-            "to",
-            "steps",
-            "seconds",
-        ]
-        .iter()
-        .filter(|k| !a[**k].is_null())
-        .map(|k| (k.to_string(), a[*k].clone()))
-        .collect();
+        let n = a["name"].as_str().ok_or("a kept motion needs a 'name'")?.to_string();
+        let keep: serde_json::Map<String, Value> = ["component", "joint", "freedom", "param", "from", "to", "steps", "seconds"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
         c.e.edit(&d, &format!("motion {n}"), c.by(), |st, v| {
-            let id = v
-                .motions
-                .iter()
-                .find(|x| x["name"] == n.as_str())
-                .and_then(|x| x["id"].as_str().map(String::from))
-                .unwrap_or_else(|| st.new_id("mo", &[]));
-            Ok((
-                vec![
-                    set(&id, "kind", json!("motion")),
-                    set(&id, "name", json!(n)),
-                    set(&id, "p", Value::Object(keep)),
-                ],
-                (),
-            ))
+            let id = v.motions.iter().find(|x| x["name"] == n.as_str()).and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| st.new_id("mo", &[]));
+            Ok((vec![set(&id, "kind", json!("motion")), set(&id, "name", json!(n)), set(&id, "p", Value::Object(keep))], ()))
         })?;
         o["saved"] = json!(n);
     }
@@ -931,127 +563,59 @@ fn motion(c: &Cx, a: &Value) -> R<Reply> {
 fn explode(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
-    let act = a["action"]
-        .as_str()
-        .unwrap_or(if a["steps"].is_null() && a["auto"].is_null() {
-            "show"
-        } else {
-            "save"
-        })
-        .to_string();
+    let act = a["action"].as_str().unwrap_or(if a["steps"].is_null() && a["auto"].is_null() { "show" } else { "save" }).to_string();
     let list = |v: &View| json!({"explodes": v.explodes.iter().map(|e| json!({"name": e["name"], "steps": e["steps"].as_array().map_or(0, |l| l.len())})).collect::<Vec<_>>()});
     let name = a["name"].as_str();
     match act.as_str() {
         "list" => Ok(list(&s.view).into()),
         "delete" => {
             let n = name.ok_or("say which view in 'name'")?;
-            let id = crate::explode::find(&s, n)?["id"]
-                .as_str()
-                .unwrap_or("")
-                .to_string();
-            c.e.edit(&d, &format!("delete exploded view {n}"), c.by(), |_, _| {
-                Ok((vec![set(&id, "_del", json!(true))], ()))
-            })?;
+            let id = crate::explode::find(&s, n)?["id"].as_str().unwrap_or("").to_string();
+            c.e.edit(&d, &format!("delete exploded view {n}"), c.by(), |_, _| Ok((vec![set(&id, "_del", json!(true))], ())))?;
             Ok(list(&d.snap().view).into())
         }
         "show" => {
             let n = name.ok_or("say which view in 'name'")?;
             let e = crate::explode::find(&s, n)?;
             let off = crate::explode::offsets(&crate::explode::steps(e), a["step"].as_f64());
-            let names = |id: &str| {
-                s.view
-                    .instance(id)
-                    .map(|i| i.name.clone())
-                    .unwrap_or_else(|_| id.to_string())
-            };
+            let names = |id: &str| s.view.instance(id).map(|i| i.name.clone()).unwrap_or_else(|_| id.to_string());
             let steps: Vec<Value> = crate::explode::steps(e).iter().map(|st| json!({"parts": st.parts.iter().map(|p| names(p)).collect::<Vec<_>>(), "move": [st.mv.x, st.mv.y, st.mv.z], "note": st.note})).collect();
-            let moved: serde_json::Map<String, Value> = off
-                .iter()
-                .map(|(k, v)| (names(k), json!([r4(v.x), r4(v.y), r4(v.z)])))
-                .collect();
-            Ok(
-                json!({"name": n, "component": e["component"], "steps": steps, "moved": moved})
-                    .into(),
-            )
+            let moved: serde_json::Map<String, Value> = off.iter().map(|(k, v)| (names(k), json!([r4(v.x), r4(v.y), r4(v.z)]))).collect();
+            Ok(json!({"name": n, "component": e["component"], "steps": steps, "moved": moved}).into())
         }
         "save" => {
             let n = name.ok_or("an exploded view needs a 'name'")?.to_string();
             let top = comp_id(&s.view, a)?;
             let kids: Vec<_> = s.view.comps[&top].instances.clone();
             if kids.is_empty() {
-                return Err(format!(
-                    "'{}' has no parts to take apart",
-                    s.view.comps[&top].name
-                ));
+                return Err(format!("'{}' has no parts to take apart", s.view.comps[&top].name));
             }
             let raw: Vec<Value> = if let Some(k) = a["auto"].as_f64() {
-                let l: Vec<_> = crate::export::visible(&s, &top)
-                    .into_iter()
-                    .filter(|v| !v.hidden)
-                    .collect();
+                let l: Vec<_> = crate::export::visible(&s, &top).into_iter().filter(|v| !v.hidden).collect();
                 crate::explode::auto(&l, k)
             } else {
-                a["steps"]
-                    .as_array()
-                    .cloned()
-                    .ok_or("give 'steps' [{parts, move}] or 'auto' with how far, e.g. 1")?
+                a["steps"].as_array().cloned().ok_or("give 'steps' [{parts, move}] or 'auto' with how far, e.g. 1")?
             };
             let mut steps = vec![];
             for (i, st) in raw.iter().enumerate() {
-                let parts = st["parts"]
-                    .as_array()
-                    .ok_or_else(|| format!("step {}: 'parts' is a list of instances", i + 1))?;
+                let parts = st["parts"].as_array().ok_or_else(|| format!("step {}: 'parts' is a list of instances", i + 1))?;
                 let mut ids = vec![];
                 for p in parts {
-                    let q = p.as_str().ok_or_else(|| {
-                        format!("step {}: a part is named by its instance", i + 1)
-                    })?;
-                    let inst = kids
-                        .iter()
-                        .find(|x| x.id == q)
-                        .or_else(|| kids.iter().find(|x| x.name.eq_ignore_ascii_case(q)))
-                        .ok_or_else(|| {
-                            format!(
-                                "step {}: '{q}' is not a part directly in '{}'. Parts: {}",
-                                i + 1,
-                                s.view.comps[&top].name,
-                                kids.iter()
-                                    .map(|x| x.name.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            )
-                        })?;
+                    let q = p.as_str().ok_or_else(|| format!("step {}: a part is named by its instance", i + 1))?;
+                    let inst = kids.iter().find(|x| x.id == q).or_else(|| kids.iter().find(|x| x.name.eq_ignore_ascii_case(q))).ok_or_else(|| format!("step {}: '{q}' is not a part directly in '{}'. Parts: {}", i + 1, s.view.comps[&top].name, kids.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))?;
                     ids.push(json!(inst.id));
                 }
-                let mv = st["move"]
-                    .as_array()
-                    .filter(|m| m.len() == 3)
-                    .ok_or_else(|| format!("step {}: 'move' is [x, y, z]", i + 1))?;
+                let mv = st["move"].as_array().filter(|m| m.len() == 3).ok_or_else(|| format!("step {}: 'move' is [x, y, z]", i + 1))?;
                 let mv: Vec<f64> = mv.iter().map(|x| s.scope.num(x)).collect::<R<Vec<_>>>()?;
-                steps.push(
-                    json!({"parts": ids, "move": mv, "note": st["note"].as_str().unwrap_or("")}),
-                );
+                steps.push(json!({"parts": ids, "move": mv, "note": st["note"].as_str().unwrap_or("")}));
             }
             if steps.is_empty() {
                 return Err("no step moves anything: the parts all sit in the middle".into());
             }
             let n2 = n.clone();
             c.e.edit(&d, &format!("exploded view {n}"), c.by(), move |st, v| {
-                let id = v
-                    .explodes
-                    .iter()
-                    .find(|x| x["name"] == n2.as_str())
-                    .and_then(|x| x["id"].as_str().map(String::from))
-                    .unwrap_or_else(|| st.new_id("ex", &[]));
-                Ok((
-                    vec![
-                        set(&id, "kind", json!("explode")),
-                        set(&id, "name", json!(n2)),
-                        set(&id, "component", json!(top)),
-                        set(&id, "steps", json!(steps)),
-                    ],
-                    (),
-                ))
+                let id = v.explodes.iter().find(|x| x["name"] == n2.as_str()).and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| st.new_id("ex", &[]));
+                Ok((vec![set(&id, "kind", json!("explode")), set(&id, "name", json!(n2)), set(&id, "component", json!(top)), set(&id, "steps", json!(steps))], ()))
             })?;
             let mut o = list(&d.snap().view);
             o["saved"] = json!(n);
@@ -1062,16 +626,9 @@ fn explode(c: &Cx, a: &Value) -> R<Reply> {
 }
 
 pub fn mass_of(snap: &Snap, comp: &str) -> (f64, Option<f64>) {
-    let vol: f64 = snap.results.get(comp).map_or(0.0, |r| {
-        r.state.bodies.iter().map(|b| b.shape.props().volume).sum()
-    });
+    let vol: f64 = snap.results.get(comp).map_or(0.0, |r| r.state.bodies.iter().map(|b| b.shape.props().volume).sum());
     let m = &snap.view.comps[comp].material;
-    (
-        vol,
-        crate::export::material_density(m)
-            .filter(|_| !m.is_empty())
-            .map(|d| vol / 1000.0 * d),
-    )
+    (vol, crate::export::material_density(m).filter(|_| !m.is_empty()).map(|d| vol / 1000.0 * d))
 }
 
 fn bom(c: &Cx, a: &Value) -> R<Reply> {

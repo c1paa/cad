@@ -32,19 +32,10 @@ pub fn sketch(k: &SketchOut) -> Value {
         v["region_mesh"] = Value::Array(
             (0..r.len())
                 .map(|i| {
-                    s.face(i)
-                        .and_then(|f| f.mesh(0.2, 0.3))
-                        .map_or(Value::Null, |m| {
-                            let p: Vec<f64> = m
-                                .pos
-                                .iter()
-                                .flat_map(|p| {
-                                    let (x, y) = k.frame.to2d(glam(p));
-                                    [x, y]
-                                })
-                                .collect();
-                            json!({"p": p, "i": m.idx})
-                        })
+                    s.face(i).and_then(|f| f.mesh(0.2, 0.3)).map_or(Value::Null, |m| {
+                        let p: Vec<f64> = m.pos.iter().flat_map(|p| { let (x, y) = k.frame.to2d(glam(p)); [x, y] }).collect();
+                        json!({"p": p, "i": m.idx})
+                    })
                 })
                 .collect(),
         );
@@ -68,25 +59,17 @@ pub fn result(snap: &Snap, comp: &str, r: &CompResult) -> Value {
             json!({"id": b.id, "name": m.and_then(|m| m["name"].as_str()).unwrap_or(&b.name), "mesh": b.shape.uid(), "color": hex(export::body_color(snap, comp, &b.id)), "hidden": m.is_some_and(|m| m["hidden"] == true), "min": p.min, "max": p.max, "volume": p.volume, "by": b.by, "is_mesh": b.mesh, "reference": b.reference, "surface": b.surface})
         })
         .collect();
-    let sk: Map<String, Value> = r
-        .state
-        .sketches
-        .iter()
-        .map(|(k, s)| (k.clone(), sketch(s)))
-        .collect();
+    let sk: Map<String, Value> = r.state.sketches.iter().map(|(k, s)| (k.clone(), sketch(s))).collect();
     let dt: Map<String, Value> = r
         .state
         .datums
         .iter()
         .map(|(k, d)| {
-            (
-                k.clone(),
-                match d {
-                    Datum::Plane(f) => json!({"plane": frame(f)}),
-                    Datum::Axis(o, d) => json!({"axis": {"o": o, "d": d}}),
-                    Datum::Point(p) => json!({"point": p}),
-                },
-            )
+            (k.clone(), match d {
+                Datum::Plane(f) => json!({"plane": frame(f)}),
+                Datum::Axis(o, d) => json!({"axis": {"o": o, "d": d}}),
+                Datum::Point(p) => json!({"point": p}),
+            })
         })
         .collect();
     json!({"bodies": bodies, "sketches": sk, "datums": dt, "status": r.status})
@@ -144,14 +127,7 @@ pub fn doc(e: &Engine, d: &Arc<Doc>, me: &str) -> Value {
             json!({"id": p.id, "name": p.name, "expr": p.expr, "note": p.note, "value": val, "error": err})
         })
         .collect();
-    let log: Vec<Value> = d
-        .log
-        .lock()
-        .iter()
-        .rev()
-        .take(40)
-        .map(|l| json!({"time": l.time, "by": l.by, "label": l.label}))
-        .collect();
+    let log: Vec<Value> = d.log.lock().iter().rev().take(40).map(|l| json!({"time": l.time, "by": l.by, "label": l.label})).collect();
     let (u, r) = d.can_undo(me);
     json!({
         "id": d.id, "name": v.name, "branch": d.store.lock().get(tenon_core::doc::META, "branch"), "file": *d.path.lock(), "rev": s.rev, "busy": s.busy, "params": params, "components": comps,

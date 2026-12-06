@@ -27,26 +27,14 @@ fn seg_seg(p: DVec3, p2: DVec3, q: DVec3, q2: DVec3) -> (f64, DVec3, DVec3) {
     let (a, e, f) = (d1.length_squared(), d2.length_squared(), d2.dot(r));
     let (c, b) = (d1.dot(r), d1.dot(d2));
     let den = a * e - b * b;
-    let mut s = if den > 1e-14 * a * e {
-        ((b * f - c * e) / den).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let mut s = if den > 1e-14 * a * e { ((b * f - c * e) / den).clamp(0.0, 1.0) } else { 0.0 };
     let mut t = if e > 0.0 { (b * s + f) / e } else { 0.0 };
     if t < 0.0 {
         t = 0.0;
-        s = if a > 0.0 {
-            (-c / a).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        s = if a > 0.0 { (-c / a).clamp(0.0, 1.0) } else { 0.0 };
     } else if t > 1.0 {
         t = 1.0;
-        s = if a > 0.0 {
-            ((b - c) / a).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        s = if a > 0.0 { ((b - c) / a).clamp(0.0, 1.0) } else { 0.0 };
     }
     let (x, y) = (p + d1 * s, q + d2 * t);
     (x.distance_squared(y), x, y)
@@ -94,17 +82,13 @@ fn pierces(p: DVec3, q: DVec3, t: &[DVec3; 3]) -> Option<DVec3> {
         return None;
     }
     let x = p + (q - p) * (a / (a - b));
-    (0..3)
-        .all(|i| (t[(i + 1) % 3] - t[i]).cross(x - t[i]).dot(n) >= 0.0)
-        .then_some(x)
+    (0..3).all(|i| (t[(i + 1) % 3] - t[i]).cross(x - t[i]).dot(n) >= 0.0).then_some(x)
 }
 
 /// Squared distance of two triangles and where; zero when they cross.
 fn tri_tri(a: &[DVec3; 3], b: &[DVec3; 3]) -> (f64, DVec3, DVec3) {
     for i in 0..3 {
-        if let Some(x) =
-            pierces(a[i], a[(i + 1) % 3], b).or_else(|| pierces(b[i], b[(i + 1) % 3], a))
-        {
+        if let Some(x) = pierces(a[i], a[(i + 1) % 3], b).or_else(|| pierces(b[i], b[(i + 1) % 3], a)) {
             return (0.0, x, x);
         }
     }
@@ -131,15 +115,9 @@ impl Tris {
     pub fn new(parts: &[(&Mesh, Xf)]) -> Tris {
         let (mut v, mut of) = (vec![], vec![]);
         for (bi, (m, x)) in parts.iter().enumerate() {
-            let p: Vec<DVec3> = m
-                .pos
-                .iter()
-                .map(|p| x.pt(DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)))
-                .collect();
+            let p: Vec<DVec3> = m.pos.iter().map(|p| x.pt(DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64))).collect();
             for f in 0..m.face_start.len().saturating_sub(1) {
-                for t in
-                    m.idx[m.face_start[f] as usize..m.face_start[f + 1] as usize].chunks_exact(3)
-                {
+                for t in m.idx[m.face_start[f] as usize..m.face_start[f + 1] as usize].chunks_exact(3) {
                     let q = [p[t[0] as usize], p[t[1] as usize], p[t[2] as usize]];
                     if (q[1] - q[0]).cross(q[2] - q[0]).length_squared() > 1e-24 {
                         v.push(q);
@@ -157,46 +135,18 @@ impl Tris {
         let mut ord: Vec<u32> = (0..v.len() as u32).collect();
         let mid: Vec<DVec3> = v.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
         let mut nodes = vec![];
-        fn go(
-            ord: &mut [u32],
-            first: usize,
-            v: &[[DVec3; 3]],
-            mid: &[DVec3],
-            nodes: &mut Vec<Node>,
-        ) {
-            let (lo, hi) = ord
-                .iter()
-                .flat_map(|i| v[*i as usize])
-                .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| {
-                    (l.min(p), h.max(p))
-                });
+        fn go(ord: &mut [u32], first: usize, v: &[[DVec3; 3]], mid: &[DVec3], nodes: &mut Vec<Node>) {
+            let (lo, hi) = ord.iter().flat_map(|i| v[*i as usize]).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(p), h.max(p)));
             let me = nodes.len();
-            nodes.push(Node {
-                lo,
-                hi,
-                a: first as u32,
-                n: ord.len() as u32,
-            });
+            nodes.push(Node { lo, hi, a: first as u32, n: ord.len() as u32 });
             if ord.len() <= 4 {
                 return;
             }
-            let (l, h) = ord
-                .iter()
-                .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), i| {
-                    (l.min(mid[*i as usize]), h.max(mid[*i as usize]))
-                });
+            let (l, h) = ord.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), i| (l.min(mid[*i as usize]), h.max(mid[*i as usize])));
             let e = h - l;
-            let ax = if e.x >= e.y && e.x >= e.z {
-                0
-            } else if e.y >= e.z {
-                1
-            } else {
-                2
-            };
+            let ax = if e.x >= e.y && e.x >= e.z { 0 } else if e.y >= e.z { 1 } else { 2 };
             let k = ord.len() / 2;
-            ord.select_nth_unstable_by(k, |a, b| {
-                mid[*a as usize][ax].total_cmp(&mid[*b as usize][ax])
-            });
+            ord.select_nth_unstable_by(k, |a, b| mid[*a as usize][ax].total_cmp(&mid[*b as usize][ax]));
             nodes[me].n = 0;
             let (x, y) = ord.split_at_mut(k);
             go(x, first, v, mid, nodes);
@@ -206,30 +156,17 @@ impl Tris {
         if !ord.is_empty() {
             go(&mut ord, 0, &v, &mid, &mut nodes);
         }
-        Tris {
-            v: ord.iter().map(|i| v[*i as usize]).collect(),
-            of: ord.iter().map(|i| of[*i as usize]).collect(),
-            nodes,
-        }
+        Tris { v: ord.iter().map(|i| v[*i as usize]).collect(), of: ord.iter().map(|i| of[*i as usize]).collect(), nodes }
     }
     /// Only the triangles of some faces.
     pub fn only(&self, f: &[(u32, u32)]) -> Tris {
-        let k: Vec<usize> = (0..self.v.len())
-            .filter(|i| f.contains(&self.of[*i]))
-            .collect();
-        Tris::from_list(
-            k.iter().map(|i| self.v[*i]).collect(),
-            k.iter().map(|i| self.of[*i]).collect(),
-        )
+        let k: Vec<usize> = (0..self.v.len()).filter(|i| f.contains(&self.of[*i])).collect();
+        Tris::from_list(k.iter().map(|i| self.v[*i]).collect(), k.iter().map(|i| self.of[*i]).collect())
     }
     /// Distance of a point to the surface, when it is not more than `upto`.
     pub fn distance_to(&self, p: DVec3, upto: f64) -> Option<(f64, usize)> {
         let mut best = (upto * upto, usize::MAX);
-        let mut st = if self.nodes.is_empty() {
-            vec![]
-        } else {
-            vec![0usize]
-        };
+        let mut st = if self.nodes.is_empty() { vec![] } else { vec![0usize] };
         while let Some(i) = st.pop() {
             let n = &self.nodes[i];
             if (n.lo - p).max(p - n.hi).max(DVec3::ZERO).length_squared() > best.0 {
@@ -252,9 +189,7 @@ impl Tris {
         self.v.is_empty()
     }
     pub fn bounds(&self) -> (DVec3, DVec3) {
-        self.nodes
-            .first()
-            .map_or((DVec3::ZERO, DVec3::ZERO), |n| (n.lo, n.hi))
+        self.nodes.first().map_or((DVec3::ZERO, DVec3::ZERO), |n| (n.lo, n.hi))
     }
     pub fn normal(&self, i: usize) -> DVec3 {
         let t = &self.v[i];
@@ -285,21 +220,14 @@ impl Tris {
                 let mut sg = 0i32;
                 let mut inside = true;
                 for e in 0..3 {
-                    let (mut p, mut q) =
-                        ((t[e][a], t[e][b]), (t[(e + 1) % 3][a], t[(e + 1) % 3][b]));
+                    let (mut p, mut q) = ((t[e][a], t[e][b]), (t[(e + 1) % 3][a], t[(e + 1) % 3][b]));
                     // the same arithmetic for both owners of an edge
                     let sw = p > q;
                     if sw {
                         std::mem::swap(&mut p, &mut q);
                     }
                     let mut x = (q.0 - p.0) * (v - p.1) - (q.1 - p.1) * (u - p.0);
-                    let mut s = if x > 0.0 {
-                        1
-                    } else if x < 0.0 {
-                        -1
-                    } else {
-                        1
-                    };
+                    let mut s = if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 1 };
                     if sw {
                         x = -x;
                         s = -s;
@@ -327,11 +255,7 @@ impl Tris {
     pub fn ray(&self, o: DVec3, d: DVec3, from: f64, to: f64) -> Option<(f64, usize)> {
         let inv = DVec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
         let mut best: Option<(f64, usize)> = None;
-        let mut st = if self.nodes.is_empty() {
-            vec![]
-        } else {
-            vec![0usize]
-        };
+        let mut st = if self.nodes.is_empty() { vec![] } else { vec![0usize] };
         while let Some(i) = st.pop() {
             let n = &self.nodes[i];
             let (p, q) = ((n.lo - o) * inv, (n.hi - o) * inv);
@@ -358,12 +282,7 @@ impl Tris {
                 let r = s.cross(e1);
                 let v = d.dot(r);
                 let t = e2.dot(r);
-                if u >= -1e-9
-                    && v >= -1e-9
-                    && u + v <= 1.0 + 1e-9
-                    && t > from
-                    && t < best.map_or(to, |b| b.0)
-                {
+                if u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 && t > from && t < best.map_or(to, |b| b.0) {
                     best = Some((t, k));
                 }
             }
@@ -373,27 +292,8 @@ impl Tris {
 
     pub fn inside(&self, p: DVec3) -> bool {
         // a skew direction meets no edge in practice; three of them vote
-        let dirs = [
-            DVec3::new(0.5371, 0.3127, 0.7834),
-            DVec3::new(-0.2873, 0.8129, 0.5066),
-            DVec3::new(0.6913, -0.5581, -0.4587),
-        ];
-        dirs.iter()
-            .filter(|d| {
-                let d = d.normalize();
-                let mut t = 0.0;
-                let mut n = 0;
-                while let Some((x, _)) = self.ray(p, d, t, f64::INFINITY) {
-                    n += 1;
-                    t = x + 1e-9;
-                    if n > 400 {
-                        break;
-                    }
-                }
-                n % 2 == 1
-            })
-            .count()
-            >= 2
+        let dirs = [DVec3::new(0.5371, 0.3127, 0.7834), DVec3::new(-0.2873, 0.8129, 0.5066), DVec3::new(0.6913, -0.5581, -0.4587)];
+        dirs.iter().filter(|d| { let d = d.normalize(); let mut t = 0.0; let mut n = 0; while let Some((x, _)) = self.ray(p, d, t, f64::INFINITY) { n += 1; t = x + 1e-9; if n > 400 { break; } } n % 2 == 1 }).count() >= 2
     }
 
     /// Smallest distance to another set placed by `x`, looking no further than `upto`. Zero when surfaces cross.
@@ -404,17 +304,10 @@ impl Tris {
         // boxes of the other set in our coordinates
         let place = |n: &Node| -> (DVec3, DVec3) {
             let (c, h) = (x.pt((n.lo + n.hi) / 2.0), (n.hi - n.lo) / 2.0);
-            let e = x.dir(DVec3::X).abs() * h.x
-                + x.dir(DVec3::Y).abs() * h.y
-                + x.dir(DVec3::Z).abs() * h.z;
+            let e = x.dir(DVec3::X).abs() * h.x + x.dir(DVec3::Y).abs() * h.y + x.dir(DVec3::Z).abs() * h.z;
             (c - e, c + e)
         };
-        let gap = |a: &Node, b: &(DVec3, DVec3)| {
-            (b.0 - a.hi)
-                .max(a.lo - b.1)
-                .max(DVec3::ZERO)
-                .length_squared()
-        };
+        let gap = |a: &Node, b: &(DVec3, DVec3)| (b.0 - a.hi).max(a.lo - b.1).max(DVec3::ZERO).length_squared();
         let mut best = (upto * upto, DVec3::ZERO, DVec3::ZERO);
         let mut found = false;
         let b0 = place(&o.nodes[0]);
@@ -440,21 +333,11 @@ impl Tris {
                 }
                 continue;
             }
-            let split_a = b.n > 0
-                || (a.n == 0 && (a.hi - a.lo).length_squared() >= (b.hi - b.lo).length_squared());
+            let split_a = b.n > 0 || (a.n == 0 && (a.hi - a.lo).length_squared() >= (b.hi - b.lo).length_squared());
             let mut next: Vec<_> = if split_a {
-                [i + 1, a.a as usize]
-                    .into_iter()
-                    .map(|k| (gap(&self.nodes[k], &bj), k, j, bj))
-                    .collect()
+                [i + 1, a.a as usize].into_iter().map(|k| (gap(&self.nodes[k], &bj), k, j, bj)).collect()
             } else {
-                [j + 1, b.a as usize]
-                    .into_iter()
-                    .map(|k| {
-                        let p = place(&o.nodes[k]);
-                        (gap(&a, &p), i, k, p)
-                    })
-                    .collect()
+                [j + 1, b.a as usize].into_iter().map(|k| { let p = place(&o.nodes[k]); (gap(&a, &p), i, k, p) }).collect()
             };
             // the nearer one is looked at first
             next.sort_by(|p, q| q.0.total_cmp(&p.0));
@@ -508,61 +391,23 @@ mod tests {
     #[test]
     fn rays_lines_distances() {
         tenon_kernel::init();
-        let b = Tris::from_shape(
-            &Shape::cuboid(&Frame::XY, DVec3::new(10.0, 8.0, 3.0), "a").unwrap(),
-            0.1,
-            0.3,
-        )
-        .unwrap();
+        let b = Tris::from_shape(&Shape::cuboid(&Frame::XY, DVec3::new(10.0, 8.0, 3.0), "a").unwrap(), 0.1, 0.3).unwrap();
         let mut l = vec![];
         b.line(2, 5.0, 4.0, &mut l); // through the diagonal of both faces
-        assert_eq!(
-            l.iter().map(|x| (x.0, x.2)).collect::<Vec<_>>(),
-            [(0.0, 1), (3.0, -1)]
-        );
+        assert_eq!(l.iter().map(|x| (x.0, x.2)).collect::<Vec<_>>(), [(0.0, 1), (3.0, -1)]);
         b.line(0, 4.0, 1.0, &mut l);
-        assert_eq!(
-            l.iter().map(|x| (x.0, x.2)).collect::<Vec<_>>(),
-            [(0.0, 1), (10.0, -1)]
-        );
+        assert_eq!(l.iter().map(|x| (x.0, x.2)).collect::<Vec<_>>(), [(0.0, 1), (10.0, -1)]);
         assert!(b.inside(DVec3::new(1.0, 1.0, 1.0)) && !b.inside(DVec3::new(1.0, 1.0, 4.0)));
-        let (t, _) = b
-            .ray(DVec3::new(2.0, 2.0, 9.0), DVec3::NEG_Z, 0.0, 100.0)
-            .unwrap();
+        let (t, _) = b.ray(DVec3::new(2.0, 2.0, 9.0), DVec3::NEG_Z, 0.0, 100.0).unwrap();
         assert!((t - 6.0).abs() < 1e-9);
         let far = Xf::translate(DVec3::new(14.0, 11.0, 0.0));
         assert!((b.distance(&b, &far, 100.0).unwrap().0 - 5.0).abs() < 1e-9);
         assert!(b.distance(&b, &far, 4.0).is_none());
-        assert!(
-            b.collides(&b, &far).is_none()
-                && b.collides(&b, &Xf::translate(DVec3::new(3.0, 1.0, 1.0)))
-                    .is_some()
-        );
-        let s = Tris::from_shape(
-            &Shape::cuboid(
-                &Frame {
-                    o: DVec3::ONE,
-                    ..Frame::XY
-                },
-                DVec3::ONE,
-                "a",
-            )
-            .unwrap(),
-            0.1,
-            0.3,
-        )
-        .unwrap();
-        assert!(
-            b.collides(&s, &Xf::IDENTITY).is_some(),
-            "a small body inside a large one"
-        );
+        assert!(b.collides(&b, &far).is_none() && b.collides(&b, &Xf::translate(DVec3::new(3.0, 1.0, 1.0))).is_some());
+        let s = Tris::from_shape(&Shape::cuboid(&Frame { o: DVec3::ONE, ..Frame::XY }, DVec3::ONE, "a").unwrap(), 0.1, 0.3).unwrap();
+        assert!(b.collides(&s, &Xf::IDENTITY).is_some(), "a small body inside a large one");
         assert!((b.thinnest(1000).unwrap().0 - 3.0).abs() < 1e-9);
-        let c = Tris::from_shape(
-            &Shape::cylinder(&Frame::XY, 5.0, 5.0, 10.0, "c").unwrap(),
-            0.01,
-            0.1,
-        )
-        .unwrap();
+        let c = Tris::from_shape(&Shape::cylinder(&Frame::XY, 5.0, 5.0, 10.0, "c").unwrap(), 0.01, 0.1).unwrap();
         for i in 0..40 {
             c.line(2, 0.137 * i as f64 - 2.7, 0.05 * i as f64 - 1.0, &mut l);
             assert_eq!(l.len(), 2, "{i}");

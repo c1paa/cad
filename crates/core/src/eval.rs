@@ -36,28 +36,14 @@ pub struct CompResult {
 impl CompResult {
     /// A component that cannot be computed, with the reason.
     pub fn failed(why: &str) -> CompResult {
-        CompResult {
-            state: Default::default(),
-            status: vec![FeatStatus {
-                id: "link".into(),
-                state: "error",
-                messages: vec![why.to_string()],
-                ms: 0.0,
-                cached: false,
-            }],
-            key: crate::doc::fnv(why.as_bytes(), 9),
-        }
+        CompResult { state: Default::default(), status: vec![FeatStatus { id: "link".into(), state: "error", messages: vec![why.to_string()], ms: 0.0, cached: false }], key: crate::doc::fnv(why.as_bytes(), 9) }
     }
 }
 
 enum Delta {
     Sketch(Arc<SketchOut>),
     Datum(Datum),
-    Bodies {
-        bodies: Vec<Body>,
-        tool: Option<Tool>,
-        made: usize,
-    },
+    Bodies { bodies: Vec<Body>, tool: Option<Tool>, made: usize },
 }
 struct Entry {
     out: Result<Delta, String>,
@@ -111,11 +97,7 @@ fn own_key(f: &Feature, scope: &Scope, plugins: &BTreeMap<String, (String, Strin
         }
     }
     if f.ty == "custom" {
-        if let Some(p) =
-            f.p.get("plugin")
-                .and_then(|v| v.as_str())
-                .and_then(|n| plugins.get(n))
-        {
+        if let Some(p) = f.p.get("plugin").and_then(|v| v.as_str()).and_then(|n| plugins.get(n)) {
             h = fnv(p.1.as_bytes(), h);
         }
     }
@@ -123,43 +105,12 @@ fn own_key(f: &Feature, scope: &Scope, plugins: &BTreeMap<String, (String, Strin
 }
 
 fn is_base(s: &str) -> bool {
-    matches!(
-        s.to_ascii_uppercase().as_str(),
-        "XY" | "XZ"
-            | "YZ"
-            | "X"
-            | "Y"
-            | "Z"
-            | "-X"
-            | "-Y"
-            | "-Z"
-            | "TOP"
-            | "FRONT"
-            | "RIGHT"
-            | "LEFT"
-            | "BACK"
-            | "BOTTOM"
-            | "ORIGIN"
-            | "O"
-    )
+    matches!(s.to_ascii_uppercase().as_str(), "XY" | "XZ" | "YZ" | "X" | "Y" | "Z" | "-X" | "-Y" | "-Z" | "TOP" | "FRONT" | "RIGHT" | "LEFT" | "BACK" | "BOTTOM" | "ORIGIN" | "O")
 }
 
 /// Evaluates features up to and including `upto` (all when None).
-pub fn evaluate(
-    comp: &Component,
-    scope: &Scope,
-    blobs: &BTreeMap<String, Arc<Vec<u8>>>,
-    plugins: &BTreeMap<String, (String, String)>,
-    cache: &mut Cache,
-    upto: Option<&str>,
-    stop: &AtomicBool,
-) -> CompResult {
-    let cx = Ctx {
-        scope,
-        blobs,
-        plugins,
-        depth: 0,
-    };
+pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Vec<u8>>>, plugins: &BTreeMap<String, (String, String)>, cache: &mut Cache, upto: Option<&str>, stop: &AtomicBool) -> CompResult {
+    let cx = Ctx { scope, blobs, plugins, depth: 0 };
     let mut st = State::default();
     let mut status = vec![];
     let mut bodies_key = 7u64;
@@ -167,13 +118,7 @@ pub fn evaluate(
     for f in &comp.features {
         st.names.insert(f.id.clone(), f.name.clone());
         if f.suppressed {
-            status.push(FeatStatus {
-                id: f.id.clone(),
-                state: "suppressed",
-                messages: vec![],
-                ms: 0.0,
-                cached: true,
-            });
+            status.push(FeatStatus { id: f.id.clone(), state: "suppressed", messages: vec![], ms: 0.0, cached: true });
             if upto == Some(f.id.as_str()) {
                 break;
             }
@@ -186,17 +131,11 @@ pub fn evaluate(
         let text = {
             let mut s = vec![];
             f.p.values().for_each(|v| strings(v, &mut s));
-            f.ents
-                .iter()
-                .filter(|e| e.1["type"] == "ref")
-                .for_each(|e| strings(&e.1, &mut s));
+            f.ents.iter().filter(|e| e.1["type"] == "ref").for_each(|e| strings(&e.1, &mut s));
             s
         };
         for (id, name, k) in &ref_keys {
-            if text.iter().any(|t| {
-                t.contains(id.as_str())
-                    || (!name.is_empty() && t.to_lowercase().contains(&name.to_lowercase()))
-            }) {
+            if text.iter().any(|t| t.contains(id.as_str()) || (!name.is_empty() && t.to_lowercase().contains(&name.to_lowercase()))) {
                 key = fnv(&k.to_le_bytes(), key);
             }
         }
@@ -204,27 +143,16 @@ pub fn evaluate(
         let needs_bodies = !light || {
             let refs: Vec<&str> = if f.ty == "sketch" {
                 let mut s = vec![];
-                f.p.get("plane")
-                    .into_iter()
-                    .for_each(|v| strings(v, &mut s));
-                f.ents
-                    .iter()
-                    .filter(|e| e.1["type"] == "ref")
-                    .for_each(|e| strings(&e.1["ref"], &mut s));
+                f.p.get("plane").into_iter().for_each(|v| strings(v, &mut s));
+                f.ents.iter().filter(|e| e.1["type"] == "ref").for_each(|e| strings(&e.1["ref"], &mut s));
                 s
             } else {
                 text.clone()
             };
             refs.iter().any(|s| {
                 let head = s.split(['.', '|', '&', '(']).next().unwrap_or("");
-                !is_base(s)
-                    && s.parse::<f64>().is_err()
-                    && !ref_keys.iter().any(|(i, n, _)| {
-                        i == head || n.eq_ignore_ascii_case(s) || n.eq_ignore_ascii_case(head)
-                    })
-            }) || f.p.values().chain(f.ents.iter().map(|e| &e.1)).any(|v| {
-                v.get("faces").is_some() || v.get("edges").is_some() || v["ref"].is_object()
-            })
+                !is_base(s) && s.parse::<f64>().is_err() && !ref_keys.iter().any(|(i, n, _)| i == head || n.eq_ignore_ascii_case(s) || n.eq_ignore_ascii_case(head))
+            }) || f.p.values().chain(f.ents.iter().map(|e| &e.1)).any(|v| v.get("faces").is_some() || v.get("edges").is_some() || v["ref"].is_object())
         };
         if needs_bodies {
             key = fnv(&bodies_key.to_le_bytes(), key);
@@ -241,10 +169,7 @@ pub fn evaluate(
             None => {
                 let t = std::time::Instant::now();
                 let mut work = st.clone();
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    feature::run(&mut work, f, &cx)
-                }))
-                .unwrap_or_else(|_| Err("internal error while computing this feature".into()));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| feature::run(&mut work, f, &cx))).unwrap_or_else(|_| Err("internal error while computing this feature".into()));
                 let (out, warn) = match r {
                     Ok(w) => {
                         let d = if let Some(s) = work.sketches.get(&f.id) {
@@ -252,21 +177,13 @@ pub fn evaluate(
                         } else if let Some(d) = work.datums.get(&f.id) {
                             Delta::Datum(*d)
                         } else {
-                            Delta::Bodies {
-                                tool: work.tools.remove(&f.id),
-                                bodies: work.bodies,
-                                made: work.made,
-                            }
+                            Delta::Bodies { tool: work.tools.remove(&f.id), bodies: work.bodies, made: work.made }
                         };
                         (Ok(d), w)
                     }
                     Err(e) => (Err(e), vec![]),
                 };
-                let e = Arc::new(Entry {
-                    out,
-                    warn,
-                    ms: t.elapsed().as_secs_f64() * 1000.0,
-                });
+                let e = Arc::new(Entry { out, warn, ms: t.elapsed().as_secs_f64() * 1000.0 });
                 slot.push((key, e.clone()));
                 if slot.len() > KEEP {
                     slot.remove(0);
@@ -274,13 +191,7 @@ pub fn evaluate(
                 (e, false)
             }
         };
-        let mut s = FeatStatus {
-            id: f.id.clone(),
-            state: "ok",
-            messages: e.warn.clone(),
-            ms: e.ms,
-            cached,
-        };
+        let mut s = FeatStatus { id: f.id.clone(), state: "ok", messages: e.warn.clone(), ms: e.ms, cached };
         match &e.out {
             Ok(Delta::Sketch(k)) => {
                 st.sketches.insert(f.id.clone(), k.clone());
@@ -314,17 +225,10 @@ pub fn evaluate(
             break;
         }
     }
-    let live: std::collections::HashSet<&str> =
-        comp.features.iter().map(|f| f.id.as_str()).collect();
+    let live: std::collections::HashSet<&str> = comp.features.iter().map(|f| f.id.as_str()).collect();
     if cache.map.len() > live.len() + 64 {
         cache.map.retain(|k, _| live.contains(k.as_str()));
     }
-    let key = ref_keys
-        .iter()
-        .fold(bodies_key, |h, k| fnv(&k.2.to_le_bytes(), h));
-    CompResult {
-        state: Arc::new(st),
-        status,
-        key,
-    }
+    let key = ref_keys.iter().fold(bodies_key, |h, k| fnv(&k.2.to_le_bytes(), h));
+    CompResult { state: Arc::new(st), status, key }
 }
