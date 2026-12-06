@@ -155,9 +155,14 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, a: &Value, by: &str) -
             let mut nodes = vec![];
             let mut notes = vec![];
             for (i, (n, (pos, idx))) in parts.into_iter().enumerate() {
+                // scans and exports from other programs often have holes and triangles turned the wrong way
+                let (pos, idx, fx) = if a["repair"] == false { (pos, idx, crate::meshfix::Fixed::default()) } else { crate::meshfix::repair(&pos, &idx) };
+                if let Some(t) = fx.said() {
+                    notes.push(format!("'{n}' {t}"));
+                }
                 let (s, solid) = Shape::from_mesh(&pos, &idx)?;
                 if !solid {
-                    notes.push(format!("'{n}' is not a closed surface or has too many triangles ({}): it stays a mesh that cannot be modelled", idx.len() / 3));
+                    notes.push(format!("'{n}' {} ({} triangles): it stays a mesh that cannot be modelled", if idx.len() / 3 > 40_000 { "has too many triangles to become a solid" } else { "is not a closed surface even after repair" }, idx.len() / 3));
                 }
                 shapes.push(s);
                 nodes.push(CadNode { name: n.clone(), part: n, key: i.to_string(), xf: Xf::IDENTITY.0.to_vec(), shape: Some(i), color: None, children: vec![] });

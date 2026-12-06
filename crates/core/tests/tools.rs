@@ -1311,6 +1311,33 @@ fn a_held_part_has_natural_frequencies() {
     assert_eq!(a.ok("analyze", json!({"mode": 2}))["frequency_hz"].as_f64().unwrap(), f[1]);
     assert!(a.err("analyze", json!({"mode": 5})).contains("1 to 2"));
     assert!(a.err("analyze", json!({"modes": 2})).contains("support"));
-    // the weight of a part is its mass times g
     let _ = id;
+}
+
+#[test]
+fn a_broken_stl_is_repaired_into_a_solid() {
+    let a = A::new("stlfix");
+    // a 20 mm cube as ASCII STL: one side has a missing triangle, another a triangle turned inside out
+    let p: Vec<[f32; 3]> = (0..8).map(|i| [(i & 1) as f32 * 20.0, (i >> 1 & 1) as f32 * 20.0, (i >> 2 & 1) as f32 * 20.0]).collect();
+    let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    let mut t: Vec<[usize; 3]> = q.iter().flat_map(|f| [[f[0], f[1], f[2]], [f[0], f[2], f[3]]]).collect();
+    t.remove(11);
+    t[3] = [t[3][0], t[3][2], t[3][1]];
+    let mut s = String::from("solid broken\n");
+    for k in &t {
+        s += "facet normal 0 0 0\nouter loop\n";
+        k.iter().for_each(|i| s += &format!("vertex {} {} {}\n", p[*i][0], p[*i][1], p[*i][2]));
+        s += "endloop\nendfacet\n";
+    }
+    s += "endsolid broken\n";
+    let f = a.dir.join("broken.stl");
+    std::fs::write(&f, s).unwrap();
+    let r = a.ok("import_file", json!({"path": f, "new_doc": true}));
+    let notes = r["notes"].to_string();
+    assert!(notes.contains("1 hole filled") && notes.contains("1 triangle turned"), "{r}");
+    let m = a.ok("measure", json!({}));
+    assert!((m["volume_mm3"].as_f64().unwrap() - 8000.0).abs() < 1.0, "{m}");
+    // without repair it stays a mesh
+    let r = a.ok("import_file", json!({"path": f, "new_doc": true, "repair": false}));
+    assert!(r["notes"].to_string().contains("not a closed surface"), "{r}");
 }
