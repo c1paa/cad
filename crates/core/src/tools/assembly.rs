@@ -542,6 +542,101 @@ fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
     Ok(joint_result(&snap, &asm_id, &id).into())
 }
 
+/// What a coupling of each type is sized by; ratio, reverse, fa, fb and offset belong to all of them.
+fn coupling_sizes(ty: &str) -> &'static [&'static str] {
+    match ty {
+        "gear" => &["teeth"],
+        "belt" | "rack" => &["d"],
+        "screw" => &["lead"],
+        _ => &[],
+    }
+}
+
+/// Checks a change of a coupling as a whole before anything is written: the fields that this type has, their kinds,
+/// and that the new settings give a finite, non-zero motion. Returns the fields to set (null clears one).
+fn coupling_change(v: &View, j: &crate::doc::Joint, a: &Value) -> R<Vec<(String, Value)>> {
+    let ty = j.ty.as_str();
+    let sizes = coupling_sizes(ty);
+    let what = format!("a {ty} coupling");
+    // settings of plain joints mean nothing here: saying so beats ignoring them
+    for k in ["type", "a", "b", "angle", "flip", "rot", "x", "y", "z", "rx", "ry", "limits", "locked"] {
+        if !a[k].is_null() {
+            let hint = if ["rot", "x", "y", "z", "rx", "ry"].contains(&k) { "; move its driving joint instead" } else { "" };
+            return Err(format!("{what} has no '{k}'{hint}. It has ratio, {}, reverse, offset", sizes.join(", ")));
+        }
+    }
+    for k in ["teeth", "d", "lead"] {
+        if !a[k].is_null() && !sizes.contains(&k) {
+            return Err(format!("{what} is sized by {}, not '{k}' (or give a 'ratio')", sizes.join(", ")));
+        }
+    }
+    let sc = v.scope();
+    let num = |k: &str, x: &Value| -> R<f64> {
+        let n = sc.num(x).map_err(|e| format!("{k}: {e}"))?;
+        if !n.is_finite() {
+            return Err(format!("{k}: {x} is not a finite number"));
+        }
+        Ok(n)
+    };
+    let mut out = vec![];
+    for k in ["ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset"] {
+        let Some(x) = a.get(k) else { continue };
+        if x.is_null() {
+            // clearing a field of another type is harmless and keeps old clients working
+            if !matches!(k, "teeth" | "d" | "lead") || sizes.contains(&k) {
+                out.push((k.to_string(), Value::Null));
+            }
+            continue;
+        }
+        match k {
+            "ratio" => {
+                if num(k, x)? == 0.0 {
+                    return Err(format!("ratio: {x} would not move the driven joint; give a non-zero value (reverse turns the direction)"));
+                }
+            }
+            "teeth" | "d" if ty == "gear" || ty == "belt" => {
+                let l = x.as_array().filter(|l| l.len() == 2).ok_or_else(|| format!("{k}: give two values [{}], got {x}", if k == "teeth" { "teeth of a, teeth of b" } else { "diameter a, diameter b" }))?;
+                for y in l {
+                    if num(k, y)? <= 0.0 {
+                        return Err(format!("{k}: {x} must both be greater than 0"));
+                    }
+                }
+            }
+            "d" | "lead" => {
+                if x.is_array() || num(k, x)? == 0.0 || (k == "d" && num(k, x)? < 0.0) {
+                    return Err(format!("{k}: give one {} value, got {x}", if k == "d" { "positive pitch diameter" } else { "non-zero lead in mm per turn" }));
+                }
+            }
+            "reverse" => {
+                if !x.is_boolean() {
+                    return Err(format!("reverse: true or false, got {x}"));
+                }
+            }
+            "fa" | "fb" => {
+                let f = x.as_str().ok_or_else(|| format!("{k}: a freedom such as rot or z, got {x}"))?;
+                let side = j.p.get(if k == "fa" { "a" } else { "b" }).and_then(|x| x.as_str()).unwrap_or("");
+                if let Some(o) = v.comps.get(&j.parent).and_then(|c| c.joints.iter().find(|x| x.id == side)) {
+                    if !asm::freedoms(&o.ty).contains(&f) {
+                        return Err(format!("{k}: '{}' has no '{f}'; it has {}", o.name, asm::freedoms(&o.ty).join(", ")));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push((k.to_string(), x.clone()));
+    }
+    // the settings as they will be, all together, must still make a motion
+    let mut p = j.p.clone();
+    for (k, x) in &out {
+        p.insert(k.clone(), x.clone());
+    }
+    let f = asm::coupling_factor(ty, &p, &sc)?;
+    if !f.is_finite() || f == 0.0 {
+        return Err(format!("{what} with these settings does not move its driven joint"));
+    }
+    Ok(out)
+}
+
 fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
@@ -552,11 +647,10 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
         return Ok(json!({"deleted": j.name}).into());
     }
     if asm::COUPLINGS.contains(&j.ty.as_str()) {
+        let p = coupling_change(&s.view, &j, a)?;
         let mut sets = vec![];
-        for k in ["ratio", "teeth", "d", "lead", "reverse", "fa", "fb", "offset"] {
-            if a.get(k).is_some() {
-                sets.push(set(&j.id, &format!("p.{k}"), a[k].clone()));
-            }
+        for (k, v) in p {
+            sets.push(set(&j.id, &format!("p.{k}"), v));
         }
         if let Some(x) = a["name"].as_str() {
             sets.push(set(&j.id, "name", json!(x)));
@@ -814,8 +908,8 @@ pub static TOOLS: &[Tool] = &[
         required: &["a", "b"], read: false, run: joint_add,
     },
     Tool {
-        name: "joint_edit", group: "assembly", doc: "Moves a joint (rot, x, y, z), changes its settings, or deletes it. In a closed chain of joints the others follow.",
-        props: r#"{"doc":null,"joint":{"type":"string","description":"joint id or name"},"type":{"type":"string","description":"new type"},"a":{"type":"object","description":"new first side"},"b":{"type":"object","description":"new second side"},"offset":{"description":"gap or [x,y,z]"},"angle":{"description":"fixed turn"},"flip":{"type":"boolean","description":"axes point the same way"},"rot":{"description":"rotation in degrees"},"x":{"description":"shift"},"y":{"description":"shift"},"z":{"description":"slide"},"rx":{"description":"tilt"},"ry":{"description":"tilt"},"limits":{"type":"object","description":"limits","additionalProperties":true},"locked":{"type":"boolean","description":"hold it"},"name":{"type":"string","description":"new name"},"delete":{"type":"boolean","description":"delete it"},"label":{"type":"string","description":"name of this change in the history"}}"#,
+        name: "joint_edit", group: "assembly", doc: "Moves a joint (rot, x, y, z), changes its settings, or deletes it. In a closed chain of joints the others follow. A coupling takes ratio, reverse, offset and the size of its type (gear teeth, belt d [da, db], rack d, screw lead); a change that does not fit its type or would not move the driven joint is refused and nothing changes.",
+        props: r#"{"doc":null,"joint":{"type":"string","description":"joint id or name"},"type":{"type":"string","description":"new type"},"a":{"type":"object","description":"new first side"},"b":{"type":"object","description":"new second side"},"offset":{"description":"gap or [x,y,z]"},"angle":{"description":"fixed turn"},"flip":{"type":"boolean","description":"axes point the same way"},"rot":{"description":"rotation in degrees"},"x":{"description":"shift"},"y":{"description":"shift"},"z":{"description":"slide"},"rx":{"description":"tilt"},"ry":{"description":"tilt"},"limits":{"type":"object","description":"limits","additionalProperties":true},"locked":{"type":"boolean","description":"hold it"},"name":{"type":"string","description":"new name"},"ratio":{"description":"coupling: how far b moves per unit of a, non-zero; null clears it"},"teeth":{"type":"array","description":"gear coupling: [teeth of a, teeth of b], both above 0; null clears it"},"d":{"description":"belt coupling: [diameter a, diameter b]; rack coupling: pinion pitch diameter; null clears it"},"lead":{"description":"screw coupling: mm per turn, non-zero"},"reverse":{"type":"boolean","description":"coupling: the other direction"},"fa":{"type":"string","description":"coupling: freedom of the driving joint, default rot"},"fb":{"type":"string","description":"coupling: freedom of the driven joint"},"delete":{"type":"boolean","description":"delete it"},"label":{"type":"string","description":"name of this change in the history"}}"#,
         required: &["joint"], read: false, run: joint_edit,
     },
     Tool {
