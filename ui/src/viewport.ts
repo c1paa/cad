@@ -79,6 +79,8 @@ export class Viewport {
   /** something was shown already, so the camera belongs to the person */
   seen = false;
   placed = false;
+  /** how many times the scene was put together, so that others can tell it changed */
+  built = 0;
   private pending: any = null;
 
   constructor(el: HTMLElement) {
@@ -345,6 +347,7 @@ export class Viewport {
     if (first) { this.seen = !this.box.isEmpty(); if (this.seen || !this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); } }
     if (this.posed) this.pose(this.posed);
     if (this.exploded) this.explode(this.exploded);
+    this.built++;
     this.invalidate();
     this.pending?.();
   }

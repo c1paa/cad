@@ -471,6 +471,8 @@ pub struct View {
     pub explodes: Vec<Value>,
     /// milling programs: {id, name, component, setup, ops}
     pub cams: Vec<Value>,
+    /// animations: {id, name, component, seconds, keys, motion, explode_view, look}
+    pub anims: Vec<Value>,
     pub branches: Vec<Value>,
     /// named sets of parameter values and switched off features
     pub configs: Vec<Value>,
@@ -553,6 +555,7 @@ impl Store {
                 "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
                 "motion" => v.motions.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
                 "explode" => v.explodes.push(json!({"id": o, "name": s("name"), "component": s("component"), "steps": self.get(o, "steps").cloned().unwrap_or(json!([]))})),
+                "anim" => v.anims.push(json!({"id": o, "name": s("name"), "component": s("component"), "seconds": self.get(o, "seconds"), "keys": self.get(o, "keys").cloned().unwrap_or(json!([])), "motion": self.get(o, "motion"), "explode_view": self.get(o, "explode_view"), "look": self.get(o, "look")})),
                 "cam" => v.cams.push(json!({"id": o, "name": s("name"), "component": s("component"), "setup": self.get(o, "setup").cloned().unwrap_or(json!({})), "ops": self.get(o, "ops").cloned().unwrap_or(json!([]))})),
                 "version" => v.versions.push(json!({"id": o, "name": s("name"), "by": s("by"), "time": self.get(o, "time"), "parents": self.get(o, "parents"), "branch": self.get(o, "branch")})),
                 "branch" => v.branches.push(json!({"id": o, "name": s("name"), "doc": s("doc"), "file": self.get(o, "file"), "from": s("from"), "merged_at": self.get(o, "merged_at"), "by": s("by"), "time": self.get(o, "time")})),
