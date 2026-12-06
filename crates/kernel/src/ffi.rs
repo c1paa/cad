@@ -75,6 +75,8 @@ extern "C" {
     pub fn tn_transform(a0: *const TnShape, m: *const f64, copy: c_int) -> *mut TnShape;
     pub fn tn_solids(a0: *const TnShape) -> *mut TnShape;
     pub fn tn_sew(l: *const *const TnShape, n: c_int, tol: f64, make_solid: c_int, prefix: *const c_char) -> *mut TnShape;
+    pub fn tn_trim(s: *const TnShape, tool: *const TnShape, keep: *const f64, has_keep: c_int, flip: c_int, prefix: *const c_char) -> *mut TnShape;
+    pub fn tn_extend(s: *const TnShape, edges: *const c_int, n: c_int, dist: f64, prefix: *const c_char) -> *mut TnShape;
     pub fn tn_fill(a0: *const TnShape, prefix: *const c_char) -> *mut TnShape;
     pub fn tn_loft_surface(sections: *const *const TnShape, n: c_int, ruled: c_int, prefix: *const c_char) -> *mut TnShape;
     pub fn tn_hlr(a0: *const *const TnShape, n: c_int, frame: *const f64, tol: f64) -> *mut c_char;

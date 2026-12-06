@@ -952,6 +952,39 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let (c, _) = curves_of(st, &p.raw("boundary"))?;
             add_surface(st, id, &c.fill(id)?, &f.name);
         }
+        "trim_surface" => {
+            let b = match st.bodies_of(&p.raw("surface"))?[..] {
+                [b] => b,
+                _ => return Err("trim one surface at a time".into()),
+            };
+            if !st.bodies[b].surface {
+                return Err(format!("'{}' is not a surface: to cut a solid use split", st.bodies[b].name));
+            }
+            let by = p.raw("by");
+            let l = far(st, DVec3::ZERO) * 2.0;
+            let tool = if let Ok(f) = st.plane(&by) {
+                Shape::plane_face(&f, l)?
+            } else if let Some(t) = by.as_str().and_then(|x| st.body(x).ok()).filter(|t| *t != b) {
+                st.bodies[t].shape.clone()
+            } else {
+                let fs = st.faces(&by).map_err(|e| format!("by: {e}"))?;
+                let a = fs.first().ok_or("by: no face")?;
+                st.bodies[a.body].shape.surface_of(a.idx, l)?
+            };
+            let keep = if p.has("keep") { Some(p.vec("keep")?) } else { None };
+            let r = st.bodies[b].shape.trim(&tool, keep, p.flag("flip"), id)?;
+            st.bodies[b].shape = r;
+        }
+        "extend_surface" => {
+            let d = p.pos("distance")?;
+            for (b, es) in State::group(&st.edges(&p.raw("edges"))?) {
+                if !st.bodies[b].surface {
+                    return Err(format!("'{}' is not a surface: offset a face of a solid instead", st.bodies[b].name));
+                }
+                let r = st.bodies[b].shape.extend(&es, d, id)?;
+                st.bodies[b].shape = r;
+            }
+        }
         "stitch" => {
             let mut l = st.bodies_of(&p.raw("bodies"))?;
             l.retain(|i| st.bodies[*i].surface);
