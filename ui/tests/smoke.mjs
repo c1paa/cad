@@ -98,6 +98,14 @@ await step("zebra and curvature draw without shader errors", async () => {
     await page.waitForTimeout(400);
   }
 });
+await step("the drawing dialog shows a sheet with a roughness note", async () => {
+  await page.evaluate(() => (window.__tenon.S.dialog.value = { kind: "drawing" }));
+  await page.locator(".drw-sheet svg").waitFor({ timeout: 15000 });
+  await page.locator(".drw-opts input[placeholder='3.2']").fill("1.6");
+  await page.locator(".drw-opts input[placeholder='3.2']").press("Tab");
+  await page.locator(".drw-sheet svg text", { hasText: "Ra 1.6" }).waitFor({ timeout: 15000 });
+  await page.evaluate(() => (window.__tenon.S.dialog.value = null));
+});
 await step("command search knows names from SolidWorks", async () => {
   await page.locator(".view").click({ position: { x: 5, y: 300 } });
   await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
