@@ -259,12 +259,14 @@ export class Viewport {
     return p;
   }
 
-  mat(kind: string, color: string, ghost: boolean): THREE.Material {
-    const k = kind + color + ghost + !!this.clip + (kind === "body" && !ghost ? this.analysis : "");
+  mat(kind: string, color: string, ghost: boolean, fresh = false): THREE.Material {
+    const k = kind + color + ghost + fresh + !!this.clip + (kind === "body" && !ghost ? this.analysis : "");
     let m = this.mats.get(k);
     if (!m) {
       const cp = this.clip ? [this.clip] : [];
-      if (kind === "body" && !ghost && this.analysis) m = new THREE.ShaderMaterial({ vertexShader: LOOK_V, fragmentShader: LOOK_F, uniforms: { mode: { value: this.analysis === "zebra" ? 0 : 1 }, kmax: { value: 0.25 } }, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clipping: true, clippingPlanes: cp, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 });
+      // the result of a feature not yet accepted: see-through and tinted, over the faint model before it
+      if (kind === "body" && fresh) m = new THREE.MeshPhongMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#3d8bfd"), 0.45), specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: true, opacity: 0.6, side: THREE.FrontSide, clippingPlanes: cp });
+      else if (kind === "body" && !ghost && this.analysis) m = new THREE.ShaderMaterial({ vertexShader: LOOK_V, fragmentShader: LOOK_F, uniforms: { mode: { value: this.analysis === "zebra" ? 0 : 1 }, kmax: { value: 0.25 } }, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clipping: true, clippingPlanes: cp, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 });
       else if (kind === "body") m = new THREE.MeshPhongMaterial({ color, specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: ghost, opacity: ghost ? 0.16 : 1, depthWrite: !ghost, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clippingPlanes: cp });
       else if (kind === "cap") m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#e8590c"), 0.35), side: THREE.BackSide, clippingPlanes: cp });
       else m = new THREE.LineBasicMaterial({ color: this.dark ? 0x0b0d10 : 0x1d232c, transparent: true, opacity: ghost ? 0.18 : 0.85, clippingPlanes: cp });
@@ -277,7 +279,7 @@ export class Viewport {
   async update(d: Doc, o: { active: { comp: string; path: string }; override: any; hidden: Record<string, boolean>; opts: any; sketch: string | null; wantRegions: boolean; wantOrigin: boolean }) {
     const my = ++this.gen;
     // while a feature is being edited people see the result, but pick on the model before it
-    const want: { slot: string; comp: string; path: string; body: BodyInfo; xf: THREE.Matrix4; ghost: boolean; show: boolean; pick: boolean }[] = [];
+    const want: { slot: string; comp: string; path: string; body: BodyInfo; xf: THREE.Matrix4; ghost: boolean; show: boolean; pick: boolean; fresh?: boolean }[] = [];
     const sk: { id: string; comp: string; path: string; sketch: any; xf: THREE.Matrix4 }[] = [], dt: { id: string; comp: string; path: string; d: any; xf: THREE.Matrix4 }[] = [];
     const walk = (cid: string, path: string, xf: THREE.Matrix4, depth: number) => {
       const c: Comp | undefined = d.components[cid];
@@ -285,9 +287,10 @@ export class Viewport {
       const ov = o.override && o.override.comp === cid ? o.override : null, st = ov ? { ...c, ...ov.state } : c, bs = ov?.base ? { ...c, ...ov.base } : st;
       const inside = o.active.path === "" || path === o.active.path || path.startsWith(o.active.path + "/");
       const vis = (b: BodyInfo) => !b.hidden && !o.hidden[`b:${path}:${b.id}`] && !o.hidden["c:" + path];
-      const put = (b: BodyInfo, show: boolean, pick: boolean) => want.push({ slot: `${path}|${cid}|${b.id}`, comp: cid, path, body: b, xf, ghost: !inside || !!b.reference, show, pick });
+      const put = (b: BodyInfo, show: boolean, pick: boolean, fresh = false, ghost = false) => want.push({ slot: `${path}|${cid}|${b.id}`, comp: cid, path, body: b, xf, ghost: ghost || !inside || !!b.reference, show, pick, fresh });
       if (bs === st) st.bodies.filter(vis).forEach((b: BodyInfo) => put(b, true, true));
-      else { st.bodies.filter(vis).forEach((b: BodyInfo) => put(b, true, false)); bs.bodies.filter(vis).forEach((b: BodyInfo) => put(b, false, true)); }
+      // a preview: the new result see-through, the model before it faint (and still the one that is picked on)
+      else { st.bodies.filter(vis).forEach((b: BodyInfo) => put(b, true, false, inside && !b.reference)); bs.bodies.filter(vis).forEach((b: BodyInfo) => put(b, inside && !b.reference, true, false, true)); }
       if (path === o.active.path) {
         const used = JSON.stringify(c.features.filter(f => f.type !== "sketch").map(f => f.params));
         for (const [id, s] of Object.entries(bs.sketches as Record<string, any>)) {
@@ -312,13 +315,14 @@ export class Viewport {
     want.forEach((w, i) => {
       const g = geos[i];
       if (!g) return;
-      const mesh = new THREE.Mesh(g.geo, this.mat("body", w.body.color, w.ghost)), lines = new THREE.LineSegments(g.edges, this.mat("line", "", w.ghost));
+      const mesh = new THREE.Mesh(g.geo, this.mat("body", w.body.color, w.ghost, w.fresh)), lines = new THREE.LineSegments(g.edges, this.mat("line", "", w.ghost));
       let back: THREE.Mesh | null = null;
       const add = (o: THREE.Object3D, p: THREE.Object3D) => { o.matrixAutoUpdate = false; o.matrix.copy(w.xf); p.add(o); };
       if (!o.opts.wire && w.show) add(mesh, this.bodies);
       if (this.clip && !o.opts.wire && !w.ghost && w.show) { back = new THREE.Mesh(g.geo, this.mat("cap", w.body.color, false)); add(back, this.bodies); }
       if ((o.opts.edges || o.opts.wire) && w.show) add(lines, this.bodies);
       if (w.ghost) { mesh.renderOrder = 2; lines.renderOrder = 2; }
+      if (w.fresh) { mesh.renderOrder = 3; lines.renderOrder = 3; }
       const nf = g.faceStart.length - 1, ne = g.edgeStart.length - 1;
       const it: Item = { key: w.slot + w.body.mesh, slot: w.slot, comp: w.comp, path: w.path, body: w.body, xf: w.xf, g, mesh, back, lines, base, ebase: base + nf };
       if (w.pick) {
