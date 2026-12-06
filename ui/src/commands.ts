@@ -216,7 +216,7 @@ export async function measure(l: Sel[]) {
 export function startStudy() {
   endCommand();
   const st = S.doc.value?.studies?.[0]?.p;
-  S.cmd.value = { kind: "study", comp: S.active.value.comp, field: st ? null : "support", supports: st?.supports ?? [], loads: st?.loads ?? [], quality: st?.quality ?? "normal", result: null, scale: 0, modes: st?.modes ?? 0 };
+  S.cmd.value = { kind: "study", comp: S.active.value.comp, field: st ? null : "support", supports: st?.supports ?? [], loads: st?.loads ?? [], quality: st?.quality ?? "normal", result: null, scale: 0, modes: st?.modes ?? 0, heat: !!st?.heat };
 }
 export function startMotion() {
   endCommand();
@@ -259,8 +259,8 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
     const a = S.active.value.path, rest = a ? s.path.slice(a.length + 1) : s.path;
     const v: any = { faces: S.asRef(s) };
     if (rest) v.on = rest;
-    if (c.field === "support") S.cmd.value = { ...c, supports: [...c.supports, { ...v, kind: "fixed" }] };
-    else S.cmd.value = { ...c, loads: [...c.loads, { ...v, force: 100 }] };
+    if (c.field === "support") S.cmd.value = { ...c, supports: [...c.supports, c.heat ? { ...v, temperature: 20 } : { ...v, kind: "fixed" }] };
+    else S.cmd.value = { ...c, loads: [...c.loads, c.heat ? { ...v, watts: 1 } : { ...v, force: 100 }] };
     return true;
   }
   if (c.kind === "joint" && c.field) {

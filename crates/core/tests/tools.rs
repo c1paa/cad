@@ -1341,3 +1341,24 @@ fn a_broken_stl_is_repaired_into_a_solid() {
     let r = a.ok("import_file", json!({"path": f, "new_doc": true, "repair": false}));
     assert!(r["notes"].to_string().contains("not a closed surface"), "{r}");
 }
+
+#[test]
+fn heat_flows_through_a_part() {
+    let a = A::new("heat");
+    a.ok("doc_new", json!({"name": "Bar"}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 10, 10]}}));
+    a.ok("component_edit", json!({"material": "aluminium"}));
+    // 200 W/(m K): 0.2 W/(mm K) * 100 mm² * 80 K / 100 mm = 16 W
+    let r = a.ok("analyze", json!({"heat": true, "supports": [{"faces": {"faces": {"min": "X"}}, "temperature": 100}, {"faces": {"faces": {"max": "X"}}, "temperature": 20}], "picture": false}));
+    let w = r["heat_out_w"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect::<Vec<_>>();
+    assert!((w[1] - 16.0).abs() < 0.3 && (w[0] + 16.0).abs() < 0.3, "{r}");
+    assert!((r["max_temperature_c"].as_f64().unwrap() - 100.0).abs() < 0.5 && (r["min_temperature_c"].as_f64().unwrap() - 20.0).abs() < 0.5, "{r}");
+    // 2 W into one end, the rest in still air at 20 °C
+    let r = a.ok("analyze", json!({"heat": true, "supports": [{"faces": {"faces": {"not": {"max": "X"}}}, "air": true}], "loads": [{"faces": {"faces": {"max": "X"}}, "watts": 2}], "save": "warm"}));
+    assert!(r["max_temperature_c"].as_f64().unwrap() > 20.0 + 2.0 / (10.0 * 0.0041) * 0.9, "{r}");
+    assert!(r["colors"].as_str().unwrap().contains("coolest"));
+    assert!(a.err("analyze", json!({"heat": true, "supports": [{"faces": {"faces": {"min": "X"}}}]})).contains("temperature"));
+    assert!(a.err("analyze", json!({"heat": true, "loads": [{"faces": {"faces": {"min": "X"}}, "watts": 1}]})).contains("air"));
+    // a kept heat study runs again as heat
+    assert!(a.ok("analyze", json!({"study": "warm", "picture": false}))["max_temperature_c"].is_number());
+}

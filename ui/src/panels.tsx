@@ -514,12 +514,19 @@ export function StudyPanel() {
   const set = (x: any) => (S.cmd.value = { ...S.cmd.value, ...x });
   const sel = (q: any): string => typeof q === "string" ? q : q?.ref ?? Object.entries(q?.faces ?? q ?? {}).map(([k, v]) => (v === true ? k : `${k} ${Array.isArray(v) ? v.join(",") : v}`)).join(", ");
   const name = (r: any) => sel(r.faces) + (r.on ? " · " + r.on : "");
-  const vib = c.modes > 0;
+  const vib = c.modes > 0, ht = !!c.heat;
   // a vibration mode is drawn with its largest movement at a tenth of the model's size times the slider
   const draw = async (k: number) => { const b = await api.bin("/api/analysis/" + S.docId.value); const r = S.cmd.value.result; C.vp.value?.showField(b, !k ? 0 : r?.frequencies_hz ? k * 0.1 * C.vp.value.half : r?.max_displacement_mm > 0 ? (k * 0.05 * C.vp.value.half) / r.max_displacement_mm : 0); };
   const mode = async (k: number) => { const r = await S.run("analyze", { mode: k }); if (r) { set({ result: { ...S.cmd.value.result, mode_shown: k } }); draw(S.cmd.value.scale || 0.5); } };
   const run = async () => {
     set({ busy: true });
+    if (ht) {
+      // supports and loads are kept in the shape the tool takes: {temperature} or {air}, and {watts}
+      const r = await S.run("analyze", { component: c.comp, heat: true, supports: c.supports.map(({ kind, ...x }: any) => x), loads: c.loads.map(({ mode, value, force, ...x }: any) => x), quality: c.quality, picture: false, save: "study" });
+      set({ busy: false, result: r });
+      if (r) draw(0);
+      return;
+    }
     if (vib) {
       const r = await S.run("analyze", { component: c.comp, supports: c.supports, modes: c.modes, quality: c.quality === "normal" ? undefined : c.quality, picture: false, save: "study" });
       set({ busy: false, result: r, scale: c.scale || 0.5 });
@@ -532,20 +539,27 @@ export function StudyPanel() {
   };
   const r = c.result, row = (l: any[], k: string, i: number, body: any) => <div class="row"><span class="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={name(l[i])}>{name(l[i])}</span>{body}<button class="ib" aria-label={t("Delete")} onClick={() => set({ [k]: l.filter((_, j) => j !== i) })}><Icon n="close" size={13} /></button></div>;
   return (
-    <div class="pane dlg" style={{ width: "330px" }}><div class="hd"><Icon n="stress" size={17} />{ru ? "Прочность" : "Strength"}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={() => { C.vp.value?.showField(null); C.endCommand(); }}><Icon n="close" size={13} /></button></div><div class="body">
-      <div class="row"><span class="grow">{ru ? "Что считать" : "Compute"}</span><select value={vib ? "modes" : "stress"} onChange={e => set({ modes: e.currentTarget.value === "modes" ? 4 : 0, result: null })}><option value="stress">{ru ? "прочность" : "strength"}</option><option value="modes">{ru ? "собственные частоты" : "natural frequencies"}</option></select>{vib && <input type="number" min="1" max="12" value={c.modes} title={ru ? "Сколько частот" : "How many"} style={{ width: "44px" }} onChange={e => set({ modes: Math.max(1, Math.min(12, +e.currentTarget.value || 1)) })} />}</div>
-      <div class="row"><b class="grow">{ru ? "Опоры" : "Supports"}</b><button class={"btn" + (c.field === "support" ? " pri" : "")} onClick={() => set({ field: "support" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
-      {c.supports.map((x: any, i: number) => row(c.supports, "supports", i, <select value={x.kind} onChange={e => set({ supports: c.supports.map((y: any, j: number) => (j === i ? { ...y, kind: e.currentTarget.value } : y)) })}><option value="fixed">{ru ? "закреплена" : "fixed"}</option><option value="slide">{ru ? "скользит" : "sliding"}</option></select>))}
-      {!vib && <><div class="row"><b class="grow">{ru ? "Нагрузки" : "Loads"}</b><button class={"btn" + (c.field === "load" ? " pri" : "")} onClick={() => set({ field: "load" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
+    <div class="pane dlg" style={{ width: "330px" }}><div class="hd"><Icon n="stress" size={17} />{ru ? "Расчёт" : "Analysis"}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={() => { C.vp.value?.showField(null); C.endCommand(); }}><Icon n="close" size={13} /></button></div><div class="body">
+      <div class="row"><span class="grow">{ru ? "Что считать" : "Compute"}</span><select value={ht ? "heat" : vib ? "modes" : "stress"} onChange={e => { const v = e.currentTarget.value, h = v === "heat"; set({ modes: v === "modes" ? 4 : 0, heat: h, result: null, ...(h !== ht ? { supports: [], loads: [] } : {}) }); }}><option value="stress">{ru ? "прочность" : "strength"}</option><option value="modes">{ru ? "собственные частоты" : "natural frequencies"}</option><option value="heat">{ru ? "нагрев" : "heat"}</option></select>{vib && <input type="number" min="1" max="12" value={c.modes} title={ru ? "Сколько частот" : "How many"} style={{ width: "44px" }} onChange={e => set({ modes: Math.max(1, Math.min(12, +e.currentTarget.value || 1)) })} />}</div>
+      <div class="row"><b class="grow">{ht ? (ru ? "Температура и воздух" : "Temperature and air") : ru ? "Опоры" : "Supports"}</b><button class={"btn" + (c.field === "support" ? " pri" : "")} onClick={() => set({ field: "support" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
+      {ht && c.supports.map((x: any, i: number) => { const air = x.air != null, put = (y: any) => set({ supports: c.supports.map((z: any, j: number) => (j === i ? y : z)) }); const { temperature, air: _a, ...base } = x; return row(c.supports, "supports", i, <><select value={air ? "air" : "temp"} onChange={e => put(e.currentTarget.value === "air" ? { ...base, air: 10 } : { ...base, temperature: 20 })}><option value="temp">{ru ? "температура, °C" : "temperature, °C"}</option><option value="air">{ru ? "воздух, Вт/(м²·К)" : "air, W/(m²·K)"}</option></select><input style={{ width: "54px" }} title={air ? (ru ? "Около 10 в неподвижном воздухе, 25–100 с вентилятором; воздух 20 °C" : "About 10 in still air, 25–100 with a fan; air at 20 °C") : ""} value={air ? (x.air === true ? 10 : x.air) : temperature} onInput={e => put(air ? { ...base, air: +e.currentTarget.value || 10 } : { ...base, temperature: +e.currentTarget.value })} /></>); })}
+      {!ht && c.supports.map((x: any, i: number) => row(c.supports, "supports", i, <select value={x.kind} onChange={e => set({ supports: c.supports.map((y: any, j: number) => (j === i ? { ...y, kind: e.currentTarget.value } : y)) })}><option value="fixed">{ru ? "закреплена" : "fixed"}</option><option value="slide">{ru ? "скользит" : "sliding"}</option></select>))}
+      {ht && <><div class="row"><b class="grow">{ru ? "Тепло внутрь" : "Heat in"}</b><button class={"btn" + (c.field === "load" ? " pri" : "")} onClick={() => set({ field: "load" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
+      {c.loads.map((x: any, i: number) => row(c.loads, "loads", i, <><span>{ru ? "Вт" : "W"}</span><input style={{ width: "54px" }} value={x.watts} onInput={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, watts: +e.currentTarget.value } : y)) })} /></>))}</>}
+      {!vib && !ht && <><div class="row"><b class="grow">{ru ? "Нагрузки" : "Loads"}</b><button class={"btn" + (c.field === "load" ? " pri" : "")} onClick={() => set({ field: "load" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
       {c.loads.map((x: any, i: number) => row(c.loads, "loads", i, <><select value={x.mode ?? (x.pressure != null ? "pressure" : "force")} onChange={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, mode: e.currentTarget.value } : y)) })}><option value="force">{ru ? "сила, Н" : "force, N"}</option><option value="pressure">{ru ? "давление, МПа" : "pressure, MPa"}</option></select><input style={{ width: "74px" }} title={ru ? "Число давит в грань; x, y, z задают направление" : "A number pushes into the face; x, y, z give a direction"} value={x.value ?? (Array.isArray(x.force) ? x.force.join(", ") : x.force ?? x.pressure)} onInput={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, value: e.currentTarget.value } : y)) })} /></>))}</>}
       <div class="row"><span class="grow">{ru ? "Точность" : "Quality"}</span><select value={c.quality} onChange={e => set({ quality: e.currentTarget.value })}><option value="draft">{ru ? "черновая" : "draft"}</option><option value="normal">{ru ? "обычная" : "normal"}</option><option value="fine">{ru ? "точная" : "fine"}</option></select></div>
-      <button class="btn pri" disabled={c.busy || !c.supports.length || (!vib && !c.loads.length)} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Рассчитать" : "Run"}</button>
+      <button class="btn pri" disabled={c.busy || !c.supports.length || (!vib && !ht && !c.loads.length)} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Рассчитать" : "Run"}</button>
       {r?.frequencies_hz && <>
         <div class="modes">{r.frequencies_hz.map((f: number, i: number) => <button class={"btn" + (r.mode_shown === i + 1 ? " pri" : "")} onClick={() => mode(i + 1)}>{i + 1}: {f} {ru ? "Гц" : "Hz"}</button>)}</div>
         <p style={{ margin: 0, color: "var(--dim)" }}>{ru ? (r.frequencies_hz[0] < 50 ? "Низшая частота меньше 50 Гц: моторы, вентиляторы и шаги могут её раскачать." : r.frequencies_hz[0] < 200 ? "Держите обороты и другие источники тряски подальше от этих частот." : "Жёсткая деталь: то, что работает рядом, обычно до этих частот не достаёт.") : r.summary}</p>
         <label class="row"><span class="grow">{ru ? "Размах" : "Swing"}</span><input type="range" min="0" max="1" step="0.01" value={c.scale} onInput={e => { set({ scale: +e.currentTarget.value }); draw(+e.currentTarget.value); }} /></label>
       </>}
-      {r && !r.frequencies_hz && <>
+      {r?.max_temperature_c != null && <>
+        <div class="legend"><span>{r.min_temperature_c} °C</span><i /><span>{r.max_temperature_c} °C</span></div>
+        <p style={{ margin: 0 }}>{ru ? "Уходит через грани" : "Leaving through the faces"}: {r.heat_out_w.map((w: number) => num(w)).join(", ")} {ru ? "Вт" : "W"}<br /><span style={{ color: "var(--dim)" }}>{r.materials.join("; ")}</span></p>
+      </>}
+      {r && !r.frequencies_hz && r.max_temperature_c == null && <>
         <div class="legend"><span>0</span><i /><span>{r.max_stress_mpa} {ru ? "МПа" : "MPa"}</span></div>
         <p style={{ margin: 0 }}><b style={{ color: r.safety_factor < 1.5 ? "var(--err)" : r.safety_factor < 3 ? "var(--warn)" : "var(--ok)" }}>{ru ? "Запас прочности" : "Safety factor"} {r.safety_factor}</b> · {r.material}, {r.strength_mpa} {ru ? "МПа" : "MPa"}<br />{ru ? "Наибольшее смещение" : "Largest displacement"} {r.max_displacement_mm} mm</p>
         <label class="row"><span class="grow">{ru ? "Показать прогиб" : "Show deflection"}</span><input type="range" min="0" max="1" step="0.01" value={c.scale} onInput={e => { set({ scale: +e.currentTarget.value }); draw(+e.currentTarget.value); }} /></label>
