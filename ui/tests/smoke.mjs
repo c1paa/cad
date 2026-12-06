@@ -46,8 +46,8 @@ await step("a part built with the tools shows in the tree and the view", async (
   await page.waitForFunction(() => window.__tenon.S.doc.value.components.root.bodies.length === 1, null, { timeout: 15000 });
   // the timeline shows icons, its entries carry the name in the title
   await page.locator('.fi[title^="Plate"]').first().waitFor({ timeout: 5000 });
-  const meshes = await page.evaluate(() => window.__view?.bodies?.size ?? 0);
-  if (meshes < 1) throw new Error("no body in the 3D view");
+  // the mesh comes after the document; bodies is a three.js group
+  await page.waitForFunction(() => (window.__view?.bodies?.children?.length ?? 0) > 0, null, { timeout: 15000 }).catch(() => { throw new Error("no body in the 3D view"); });
 });
 await step("requirements show in the status bar", async () => {
   await run("require", { expr: "holes(6.6) == 1 && size_max <= 60" });
