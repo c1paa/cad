@@ -26,6 +26,26 @@ float g(float s){ vec2 q = p/s; vec2 d = fwidth(q); vec2 a = abs(fract(q-.5)-.5)
 void main(){ float f = 1.-smoothstep(rad*.45, rad, length(p-c)); float a = max(g(step)*.5, g(step*10.)*1.)*alpha*f;
 vec2 d = fwidth(p); vec3 k = col; if(abs(p.y)<d.y){k=vec3(.83,.28,.28);a=alpha*f*1.6;} if(abs(p.x)<d.x){k=vec3(.26,.6,.34);a=alpha*f*1.6;} if(a<.01) discard; gl_FragColor = vec4(k,a); }`;
 
+// Surface analysis: zebra stripes from the reflected view, or the curvature the pixels see, blue flat to red tight.
+const LOOK_V = `#include <common>
+#include <clipping_planes_pars_vertex>
+varying vec3 vN; varying vec3 vP;
+void main() { vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vP = mvPosition.xyz; gl_Position = projectionMatrix * mvPosition;
+#include <clipping_planes_vertex>
+}`;
+const LOOK_F = `#include <common>
+#include <clipping_planes_pars_fragment>
+uniform int mode; uniform float kmax; varying vec3 vN; varying vec3 vP;
+void main() {
+#include <clipping_planes_fragment>
+  vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+  float lit = 0.55 + 0.45 * abs(n.z);
+  if (mode == 0) { vec3 r = reflect(normalize(vP), n); float v = smoothstep(-0.08, 0.08, sin(r.y * 18.0)); gl_FragColor = vec4(vec3(mix(0.07, 0.96, v)), 1.0); return; }
+  float dp = length(fwidth(vP)), k = dp > 1e-6 ? length(fwidth(n)) / dp : 0.0, t = clamp(k / kmax, 0.0, 1.0);
+  vec3 c = t < 0.5 ? mix(vec3(0.16, 0.38, 0.86), vec3(0.2, 0.75, 0.35), t * 2.0) : mix(vec3(0.2, 0.75, 0.35), vec3(0.9, 0.2, 0.15), t * 2.0 - 1.0);
+  gl_FragColor = vec4(c * lit, 1.0);
+}`;
+
 export class Viewport {
   el: HTMLElement;
   r: THREE.WebGLRenderer;
@@ -42,6 +62,8 @@ export class Viewport {
   items: Item[] = []; fl: Flat[] = [];
   cache = new Map<number, Geo>(); loading = new Map<number, Promise<Geo | null>>();
   mats = new Map<string, THREE.Material>();
+  /** surface analysis on the bodies: "", zebra or curvature */
+  analysis = "";
   grid: THREE.Mesh;
   gridFrame: Frame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
   rt = new THREE.WebGLRenderTarget(17, 17, { depthBuffer: true });
@@ -238,11 +260,12 @@ export class Viewport {
   }
 
   mat(kind: string, color: string, ghost: boolean): THREE.Material {
-    const k = kind + color + ghost + !!this.clip;
+    const k = kind + color + ghost + !!this.clip + (kind === "body" && !ghost ? this.analysis : "");
     let m = this.mats.get(k);
     if (!m) {
       const cp = this.clip ? [this.clip] : [];
-      if (kind === "body") m = new THREE.MeshPhongMaterial({ color, specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: ghost, opacity: ghost ? 0.16 : 1, depthWrite: !ghost, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clippingPlanes: cp });
+      if (kind === "body" && !ghost && this.analysis) m = new THREE.ShaderMaterial({ vertexShader: LOOK_V, fragmentShader: LOOK_F, uniforms: { mode: { value: this.analysis === "zebra" ? 0 : 1 }, kmax: { value: 0.25 } }, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clipping: true, clippingPlanes: cp, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 });
+      else if (kind === "body") m = new THREE.MeshPhongMaterial({ color, specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: ghost, opacity: ghost ? 0.16 : 1, depthWrite: !ghost, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clippingPlanes: cp });
       else if (kind === "cap") m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#e8590c"), 0.35), side: THREE.BackSide, clippingPlanes: cp });
       else m = new THREE.LineBasicMaterial({ color: this.dark ? 0x0b0d10 : 0x1d232c, transparent: true, opacity: ghost ? 0.18 : 0.85, clippingPlanes: cp });
       this.mats.set(k, m);
@@ -282,6 +305,7 @@ export class Viewport {
     const geos = await Promise.all(want.map(w => this.load(w.body.mesh)));
     if (my !== this.gen) return;
     const first = !this.seen;
+    this.analysis = (o.opts as any).look ?? "";
     this.bodies.clear(); this.pickScene.clear(); this.items = [];
     this.box.makeEmpty();
     let base = 1;

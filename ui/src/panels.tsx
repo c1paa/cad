@@ -43,7 +43,8 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Surfaces: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
-      ["Modify", [F("trim_surface"), F("extend_surface"), F("stitch"), F("thicken")], 4],
+      ["Modify", [F("trim_surface"), F("extend_surface"), F("offset_surface"), F("stitch"), F("thicken")], 5],
+      ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "check", continuity)], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
     ],
     "Sheet Metal": [
@@ -58,6 +59,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Inspect: [
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection)], 3],
+      ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "check", continuity)], 3],
       ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 3],
     ],
     Simulation: [
@@ -92,6 +94,16 @@ async function flatPattern() {
   if (p) { const w = await S.run("flat_pattern", { component: S.active.value.comp, feature: r.feature, path: p }); if (w) lines.push(w.file); }
   S.dialog.value = { kind: "text", title: t("Flat Pattern"), lines };
 }
+/** Zebra stripes or curvature colours on the bodies; the same button turns it off. */
+function look(k: string) { const o = S.opts.value as any; S.opts.value = { ...o, look: o.look === k ? "" : k }; }
+async function continuity() {
+  const ru = lang.value === "ru", r = await S.run("query", { what: "continuity", component: S.active.value.comp });
+  if (!r) return;
+  const n = r.counts ?? {}, g = (k: string) => n[k] ?? 0;
+  const lines = [ru ? `Углы (G0): ${g("G0")} · касание (G1): ${g("G1")} · гладко (G2): ${g("G2")}${g("gap") ? ` · зазоры: ${g("gap")}` : ""}` : `Corners (G0): ${g("G0")} · tangent (G1): ${g("G1")} · smooth (G2): ${g("G2")}${g("gap") ? ` · gaps: ${g("gap")}` : ""}`,
+    ...r.edges.map((e: any) => `${e.grade} ${e.body}: ${e.edge}${e.grade === "gap" ? ` · ${num(e.gap)} mm` : ` · ${ru ? "скачок кривизны" : "curvature jump"} ${num(e.curvature_jump, 4)}${e.radius_min ? `, R ${num(e.radius_min, 2)}` : ""}`}`)];
+  S.dialog.value = { kind: "text", title: t("Continuity"), lines };
+}
 async function check() { const r = await S.run("check", {}); if (r) S.dialog.value = { kind: "check", r }; }
 async function recognize() {
   const r = await S.run("recognize_features", { component: S.active.value.comp });
@@ -115,7 +127,7 @@ export function Toolbar() {
       {(tb[cur] ?? []).map(([name, acts, n]) => (
         <div class="grp">
           <div class="row">
-            {acts.slice(0, n).map(a => <button data-id={a.id} class={"tb" + (Lesson.lit.value === a.id ? " hl" : "") + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value)) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
+            {acts.slice(0, n).map(a => <button data-id={a.id} class={"tb" + (Lesson.lit.value === a.id ? " hl" : "") + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
           </div>
           <button class="cap" onClick={e => { const r = (e.currentTarget as Element).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}{acts.length > n ? " ▾" : ""}</button>
         </div>
@@ -991,6 +1003,10 @@ const ALIASES: Record<string, string[]> = {
   surface_revolve: ["Fusion: Revolve (surface)", "Onshape: Revolve surface", "SolidWorks: Revolved Surface"],
   surface_loft: ["Fusion: Loft (surface)", "Onshape: Loft surface", "SolidWorks: Lofted Surface", "boundary surface"],
   patch: ["Fusion: Patch", "Onshape: Fill", "SolidWorks: Filled Surface", "fill"],
+  offset_surface: ["Fusion: Offset (surface)", "Onshape: Offset surface", "SolidWorks: Offset Surface", "copy surface"],
+  zebra: ["Fusion: Zebra Analysis", "Onshape: Zebra stripes", "SolidWorks: Zebra Stripes"],
+  curvature: ["Fusion: Curvature Map Analysis", "Onshape: Curvature analysis", "SolidWorks: Curvature"],
+  continuity: ["Onshape: G0 G1 G2 analysis", "tangency", "smoothness"],
   trim_surface: ["Fusion: Trim", "Onshape: Split (surface)", "SolidWorks: Trim Surface", "cut surface"],
   extend_surface: ["Fusion: Extend", "Onshape: Extend surface", "SolidWorks: Extend Surface"],
   stitch: ["Fusion: Stitch", "Onshape: Enclose", "SolidWorks: Knit Surface", "knit", "sew"],

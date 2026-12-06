@@ -720,6 +720,17 @@ impl Shape {
         let e: Vec<i32> = edges.iter().map(|x| *x as i32).collect();
         Shape::wrap(unsafe { ffi::tn_extend(self.p(), e.as_ptr(), e.len() as i32, dist, cs(prefix).as_ptr()) })
     }
+    /// The sheet moved along its normals by `d`.
+    pub fn offset_surface(&self, d: f64, prefix: &str) -> Result<Shape> {
+        Shape::wrap(unsafe { ffi::tn_offset_surface(self.p(), d, cs(prefix).as_ptr()) })
+    }
+    /// How the two faces of each edge meet, sampled along it: [gap, angle in degrees, jump in curvature, largest
+    /// curvature]; None for an edge without two faces.
+    pub fn continuity(&self, edges: &[usize], samples: usize) -> Result<Vec<Option<[f64; 4]>>> {
+        let e: Vec<i32> = edges.iter().map(|x| *x as i32).collect();
+        let s = take_str(unsafe { ffi::tn_continuity(self.p(), e.as_ptr(), e.len() as i32, samples as i32) })?;
+        serde_json::from_str(&s).map_err(|e| e.to_string())
+    }
     /// A face filling the closed loop of edges in this shape.
     pub fn fill(&self, prefix: &str) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_fill(self.p(), cs(prefix).as_ptr()) })

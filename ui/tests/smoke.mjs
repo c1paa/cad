@@ -86,6 +86,18 @@ await step("with the Onshape mouse a left drag selects in a box", async () => {
   await page.evaluate(() => window.__tenon.Keys.setMouse("tenon"));
   if (n < 1) throw new Error("nothing selected");
 });
+await step("the toolbar tabs switch, Manufacture has milling", async () => {
+  await page.locator('.ws button', { hasText: /^(Manufacture|Производство)$/ }).click();
+  await page.locator('.tb[data-id="cam"]').waitFor({ timeout: 3000 });
+  await page.locator('.ws button', { hasText: /^(Solid|Тело)$/ }).click();
+  await page.locator('.tb[data-id="extrude"]').waitFor({ timeout: 3000 });
+});
+await step("zebra and curvature draw without shader errors", async () => {
+  for (const look of ["zebra", "curvature", ""]) {
+    await page.evaluate(l => { const S = window.__tenon.S; S.opts.value = { ...S.opts.value, look: l }; }, look);
+    await page.waitForTimeout(400);
+  }
+});
 await step("command search knows names from SolidWorks", async () => {
   await page.locator(".view").click({ position: { x: 5, y: 300 } });
   await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");

@@ -952,6 +952,26 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let (c, _) = curves_of(st, &p.raw("boundary"))?;
             add_surface(st, id, &c.fill(id)?, &f.name);
         }
+        "offset_surface" => {
+            let d = p.num("distance")?;
+            if d.abs() < 1e-7 {
+                return Err("the distance is zero".into());
+            }
+            let mut l = st.bodies_of(&p.raw("surface"))?;
+            if let Some(b) = l.iter().find(|b| !st.bodies[**b].surface) {
+                return Err(format!("'{}' is not a surface: to offset faces of a solid use offset_face, or thicken", st.bodies[*b].name));
+            }
+            let made: Vec<(Shape, String)> = l.iter().map(|b| Ok((st.bodies[*b].shape.offset_surface(d, id)?, format!("{} offset", st.bodies[*b].name)))).collect::<R<_>>()?;
+            if p.raw("keep").as_bool() == Some(false) {
+                l.sort();
+                for b in l.into_iter().rev() {
+                    st.bodies.remove(b);
+                }
+            }
+            for (s, n) in made {
+                add_surface(st, id, &s, &n);
+            }
+        }
         "trim_surface" => {
             let b = match st.bodies_of(&p.raw("surface"))?[..] {
                 [b] => b,

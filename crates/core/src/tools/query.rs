@@ -227,12 +227,51 @@ fn overhang(c: &Cx, a: &Value) -> R<Value> {
     }))
 }
 
+/// How smoothly faces meet along their edges: G0 touching at a corner, G1 tangent, G2 with the same curvature.
+fn continuity(c: &Cx, a: &Value) -> R<Value> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let comp = comp_id(&s.view, a)?;
+    let st = &s.result(&comp)?.state;
+    let mut want: Vec<(usize, Vec<usize>)> = vec![];
+    if a["edges"].is_null() {
+        for (b, x) in st.bodies.iter().enumerate().filter(|(_, x)| !x.mesh && !x.reference) {
+            want.push((b, (0..x.shape.topo().edges.len()).collect()));
+        }
+    } else {
+        for (b, l) in crate::geo::State::group(&st.edges(&a["edges"])?) {
+            want.push((b, l));
+        }
+    }
+    let (mut n, mut out) = (std::collections::BTreeMap::<&str, usize>::new(), vec![]);
+    for (b, l) in want {
+        let body = &st.bodies[b];
+        let t = body.shape.topo();
+        for (e, r) in l.iter().zip(body.shape.continuity(&l, a["samples"].as_u64().unwrap_or(9) as usize)?) {
+            let Some([gap, ang, jump, k]) = r else { continue };
+            let grade = if gap > 0.01 { "gap" } else if ang > 0.5 { "G0" } else if jump > 1e-3 + 0.05 * k { "G1" } else { "G2" };
+            *n.entry(grade).or_default() += 1;
+            if !a["edges"].is_null() || grade == "G1" || grade == "gap" {
+                out.push(json!({"edge": t.edges[*e].name, "body": body.name, "grade": grade, "angle": r4(ang), "gap": r4(gap), "curvature_jump": r4(jump), "radius_min": if k > 1e-9 { json!(r4(1.0 / k)) } else { Value::Null }}));
+            }
+        }
+    }
+    let shown = out.len().min(50);
+    let mut o = json!({"counts": n, "edges": out[..shown]});
+    if out.len() > shown {
+        o["more"] = json!(out.len() - shown);
+    }
+    o["note"] = json!("G0: faces meet at a corner, G1: tangent but the curvature jumps (a visible line in reflections), G2: curvature continuous. Without 'edges' only G1 edges and gaps are listed.");
+    Ok(o)
+}
+
 fn query(c: &Cx, a: &Value) -> R<Reply> {
     Ok(match a["what"].as_str().unwrap_or("") {
         "wall" => wall(c, a)?,
         "clearance" => clearance(c, a)?,
         "overhang" => overhang(c, a)?,
-        x => return Err(format!("unknown question '{x}': wall, clearance, overhang")),
+        "continuity" => continuity(c, a)?,
+        x => return Err(format!("unknown question '{x}': wall, clearance, overhang, continuity")),
     }
     .into())
 }
@@ -318,7 +357,7 @@ pub static TOOLS: &[Tool] = &[Tool {
     required: &[], read: true, run: flat_pattern,
 }, Tool {
     name: "query", group: "inspect",
-    doc: "Answers geometric questions with numbers. wall: thinnest wall of the solids, or the thickness at one point 'at'; with 'below' lists the faces thinner than that. clearance: smallest gaps between parts of an assembly, up to 'below' mm (default 1). overhang: faces that need support in 3D printing, looking down more than 'angle' (default 45) from the 'up' direction.",
-    props: r#"{"doc":null,"component":null,"what":{"type":"string","enum":["wall","clearance","overhang"],"description":"the question"},"at":{"type":"array","items":{"type":"number"},"description":"wall: point on the surface, [x,y,z]"},"below":{"type":"number","description":"wall: report faces thinner than this; clearance: largest gap to report, mm"},"angle":{"type":"number","description":"overhang: degrees from the vertical, default 45"},"up":{"type":"array","items":{"type":"number"},"description":"overhang: build direction, default [0,0,1]"},"only":{"type":"array","items":{"type":"string"},"description":"only these bodies or parts"},"samples":{"type":"integer","description":"wall: points to probe, default 1500"}}"#,
+    doc: "Answers geometric questions with numbers. wall: thinnest wall of the solids, or the thickness at one point 'at'; with 'below' lists the faces thinner than that. clearance: smallest gaps between parts of an assembly, up to 'below' mm (default 1). overhang: faces that need support in 3D printing, looking down more than 'angle' (default 45) from the 'up' direction. continuity: how faces meet along edges (G0 corner, G1 tangent, G2 same curvature), for the 'edges' given or every edge of the component.",
+    props: r#"{"doc":null,"component":null,"what":{"type":"string","enum":["wall","clearance","overhang","continuity"],"description":"the question"},"at":{"type":"array","items":{"type":"number"},"description":"wall: point on the surface, [x,y,z]"},"below":{"type":"number","description":"wall: report faces thinner than this; clearance: largest gap to report, mm"},"angle":{"type":"number","description":"overhang: degrees from the vertical, default 45"},"up":{"type":"array","items":{"type":"number"},"description":"overhang: build direction, default [0,0,1]"},"only":{"type":"array","items":{"type":"string"},"description":"only these bodies or parts"},"samples":{"type":"integer","description":"wall: points to probe, default 1500; continuity: points along each edge, default 9"},"edges":{"description":"continuity: edges to check; default all"}}"#,
     required: &["what"], read: true, run: query,
 }];

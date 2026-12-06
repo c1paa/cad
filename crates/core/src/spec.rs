@@ -260,6 +260,12 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"edges":{"ref":"f2.e1","at":[10,0,0]},"distance":10}"#,
     },
     Spec {
+        ty: "offset_surface", label: "Offset Surface", group: "surface",
+        doc: "A copy of a surface moved along its normals; a negative distance goes the other way. The original stays unless keep is false.",
+        params: &[req("surface", Ty::Bodies, "Surface", "the surface body to offset"), req("distance", Ty::Length, "Distance", "along the normals, negative for the other side"), p("keep", Ty::Bool, "Keep original", "true", "keep the surface it was made from")],
+        example: r#"{"surface":"Surface1","distance":3}"#,
+    },
+    Spec {
         ty: "stitch", label: "Stitch", group: "surface",
         doc: "Joins surfaces along shared edges into one; when they close up a volume the result is a solid.",
         params: &[

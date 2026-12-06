@@ -80,6 +80,8 @@ extern "C" {
     pub fn tn_fill(a0: *const TnShape, prefix: *const c_char) -> *mut TnShape;
     pub fn tn_loft_surface(sections: *const *const TnShape, n: c_int, ruled: c_int, prefix: *const c_char) -> *mut TnShape;
     pub fn tn_hlr(a0: *const *const TnShape, n: c_int, frame: *const f64, tol: f64) -> *mut c_char;
+    pub fn tn_offset_surface(s: *const TnShape, d: f64, prefix: *const c_char) -> *mut TnShape;
+    pub fn tn_continuity(s: *const TnShape, edges: *const c_int, n: c_int, samples: c_int) -> *mut c_char;
     pub fn tn_cam_rings(part: *const TnShape, bound: *const TnShape, zs: f64, z: f64, r: f64, step: f64, mode: c_int, tol: f64) -> *mut c_char;
     pub fn tn_section(a0: *const TnShape, plane: *const f64, tol: f64) -> *mut c_char;
     pub fn tn_to_brep(a0: *const TnShape, len: *mut usize) -> *mut u8;

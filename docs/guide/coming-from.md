@@ -30,6 +30,8 @@ what works differently. In the window, Cmd+K finds a command by its name in thos
 | Flange, Flat Pattern | Sheet metal model, Flat | Base Flange, Flatten | Sheet Metal, Flat Pattern |
 | Extrude / Revolve / Loft (surface) | Extrude, Revolve, Loft surface | Extruded, Revolved, Lofted Surface | Extruded Surface, Revolved Surface, Lofted Surface |
 | Patch | Fill | Filled Surface | Patch |
+| Offset (surface) | Offset surface | Offset Surface | Offset Surface |
+| Zebra, Curvature Map Analysis | Zebra stripes, Curvature analysis | Zebra Stripes, Curvature | Zebra, Curvature (Inspect tab); Continuity lists edges as G0, G1 or G2 (`query` continuity) |
 | Trim, Extend | Split, Extend surface | Trim Surface, Extend Surface | Trim Surface (by a plane, face or surface), Extend Surface |
 | Stitch | Enclose | Knit Surface | Stitch: a closed set of surfaces becomes a solid |
 | Manufacture: Face, 2D Pocket, 2D Contour, Drill, Post Process | CAM Studio | CAM: Face, Pocket, Contour, Hole | Milling (tool `cam`): face, pocket, profile, drill; G-code for GRBL, LinuxCNC or Fanuc; programs kept in the document |
