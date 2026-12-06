@@ -61,7 +61,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     Inspect: [
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection)], 3],
       ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
-      ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 3],
+      ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "requirements", () => (S.dialog.value = { kind: "reqs" }))], 3],
     ],
     Simulation: [
       ["Strength", [A("study", "Strength", "stress", C.startStudy)], 1],
@@ -73,7 +73,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Render: [
       ["Picture", [A("photo", "Photo render", "render", Studio.togglePhoto, "shift+r")], 1],
-      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion", "motion_anim", () => Studio.openAnim("motion"))], 4],
+      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion Clip", "motion_anim", () => Studio.openAnim("motion"))], 4],
     ],
     Drawings: [
       ["Document", [A("drawing", "Drawing", "drawing", () => (S.dialog.value = { kind: "drawing" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
@@ -131,11 +131,42 @@ const toolHelp: Record<string, string> = {
   shell: "Hollow out a solid and set the wall thickness.",
   fillet: "Round an edge with a radius.",
   chamfer: "Cut a straight bevel along an edge.",
+  motion: "Run an assembly motion study.",
+  animmotion: "Turn a saved motion study into an animation.",
 };
 const tip = (a: Act) => [t(a.label) + (a.key ? "  (" + a.key.toUpperCase() + ")" : ""), toolHelp[a.id] && t(toolHelp[a.id])].filter(Boolean).join("\n");
 export function Toolbar() {
   const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : TABS.includes(S.tab.value) ? S.tab.value : "Solid";
   const c = S.cmd.value;
+  const ribbon = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
+  const position = useSignal({ overflow: false, left: false, right: false });
+  const updateScroll = () => {
+    const host = ribbon.current, el = track.current;
+    if (!host || !el) return;
+    const total = [...el.children].reduce((width, group) => width + (group as HTMLElement).offsetWidth, 0) + 12;
+    const next = {
+      overflow: total > host.clientWidth + 2,
+      left: el.scrollLeft > 2,
+      right: el.scrollLeft < el.scrollWidth - el.clientWidth - 2,
+    };
+    const prev = position.peek();
+    if (next.overflow !== prev.overflow || next.left !== prev.left || next.right !== prev.right) position.value = next;
+  };
+  const locale = lang.value;
+  useEffect(() => {
+    updateScroll();
+    const observer = new ResizeObserver(updateScroll);
+    if (ribbon.current) observer.observe(ribbon.current);
+    if (track.current) {
+      observer.observe(track.current);
+      for (const group of track.current.children) observer.observe(group);
+    }
+    return () => observer.disconnect();
+  }, [cur, locale]);
+  const step = (direction: number) => {
+    const el = track.current;
+    if (el) el.scrollBy({ left: Math.max(100, el.clientWidth * .66) * direction, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  };
   const tabs = sk ? ["Sketch"] : TABS;
   return (
     <div class="bar ribbon">
@@ -148,7 +179,8 @@ export function Toolbar() {
         e.currentTarget.querySelectorAll<HTMLButtonElement>("button")[j]?.focus();
       }}>{tabs.map(k => <button key={k} id={"ws-" + k.replaceAll(" ", "-")} role="tab" tabIndex={cur === k ? 0 : -1} aria-controls="workspace-ribbon" aria-selected={cur === k} class={cur === k ? "on" : ""} onClick={() => { if (!sk) S.tab.value = k; }}>{t(k)}</button>)}</div>
       <div class="ribbon-body" id="workspace-ribbon" role="tabpanel" aria-labelledby={"ws-" + cur.replaceAll(" ", "-")}>
-        <div class="grps" key={cur}>
+        <div class="ribbon-scroll" ref={ribbon}>
+        <div class="grps" id="ribbon-tools" ref={track} key={cur} onScroll={updateScroll}>
           {(tb[cur] ?? []).map(([name, acts, n]) => (
             <div class="grp" key={name}>
               <div class="row">
@@ -164,6 +196,11 @@ export function Toolbar() {
                 : <div class="cap">{t(name)}</div>}
             </div>
           ))}
+        </div>
+        {position.value.overflow && <div class="ribbon-pager" aria-label={t("Browse more tools")}>
+          <button type="button" class="ib left" aria-controls="ribbon-tools" aria-label={t("Scroll tools left")} title={t("Scroll tools left")} disabled={!position.value.left} onClick={() => step(-1)}><Icon n="chev" size={16} /></button>
+          <button type="button" class="ib right" aria-controls="ribbon-tools" aria-label={t("Scroll tools right")} title={t("Scroll tools right")} disabled={!position.value.right} onClick={() => step(1)}><Icon n="chev" size={16} /></button>
+        </div>}
         </div>
         {sk && <div class="ribbon-end"><button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}</button></div>}
       </div>
@@ -508,6 +545,7 @@ export function CommandPanel() {
       <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
         <div class="body">
+          {c.type === "hole" && <p class="command-tip">{t(c.values.on ? "Click again on the same face to add another hole." : "Click a flat face where you want the center of the hole.")}</p>}
           {c.spec.params.filter(show).map((p: any) => <Field key={p.name} p={p} c={c} />)}
           {c.error && <div class="msg">{c.error}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>}
           {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
