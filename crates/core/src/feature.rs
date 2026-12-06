@@ -85,7 +85,7 @@ impl P<'_> {
             "cut" => Some(BoolOp::Cut),
             "intersect" => Some(BoolOp::Intersect),
             "new" => None,
-            _ => st.bodies.iter().any(|b| !b.mesh).then_some(BoolOp::Join),
+            _ => st.bodies.iter().any(|b| b.solid() && !b.reference).then_some(BoolOp::Join),
         }
     }
 }
@@ -273,6 +273,7 @@ fn add_bodies(st: &mut State, id: &str, shape: &Shape, name: Option<&str>) -> R<
             by: id.into(),
             mesh: false,
             reference: false,
+            surface: false,
         });
     }
     Ok(n)
@@ -295,7 +296,7 @@ fn replace_body(st: &mut State, i: usize, shape: &Shape, id: &str) -> R<()> {
             for (k, s) in it.enumerate() {
                 st.made += 1;
                 let n = st.bodies.iter().filter(|b| b.by == id).count() + 1;
-                st.bodies.push(Body { id: format!("{id}/{n}"), name: format!("{name}.{}", k + 2), shape: s, by: id.into(), mesh: false, reference: false });
+                st.bodies.push(Body { id: format!("{id}/{n}"), name: format!("{name}.{}", k + 2), shape: s, by: id.into(), mesh: false, reference: false, surface: false });
             }
         }
     }
@@ -320,10 +321,13 @@ fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, target
     if let Some(m) = cand.iter().find(|i| st.bodies[**i].mesh).filter(|_| explicit) {
         return Err(format!("'{}' is a mesh body and cannot be modelled", st.bodies[*m].name));
     }
+    if let Some(m) = cand.iter().find(|i| st.bodies[**i].surface).filter(|_| explicit) {
+        return Err(format!("'{}' is a surface: thicken it or stitch it into a solid first", st.bodies[*m].name));
+    }
     if let Some(m) = cand.iter().find(|i| st.bodies[**i].reference).filter(|_| explicit) {
         return Err(format!("'{}' is a reference copied from the assembly: change the part it comes from, or make a body of your own", st.bodies[*m].name));
     }
-    cand.retain(|i| !st.bodies[*i].mesh && !st.bodies[*i].reference);
+    cand.retain(|i| st.bodies[*i].solid() && !st.bodies[*i].reference);
     if cand.is_empty() {
         return Err(match op {
             BoolOp::Join => "there is no body to join: use op \"new\"".into(),
@@ -533,7 +537,7 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 "blind" => {
                     let d = p.num("distance")?;
                     let t = shift(start)?.prism(n * d * sign, taper, id)?;
-                    let hits = |t: &Shape| st.bodies.iter().any(|b| !b.mesh && overlap(&b.shape, t, -1e-6) && Shape::boolean(BoolOp::Intersect, &[b.shape.clone()], &[t.clone()], false).is_ok_and(|x| x.props().volume > 1e-9));
+                    let hits = |t: &Shape| st.bodies.iter().any(|b| b.solid() && overlap(&b.shape, t, -1e-6) && Shape::boolean(BoolOp::Intersect, &[b.shape.clone()], &[t.clone()], false).is_ok_and(|x| x.props().volume > 1e-9));
                     // in an open space between walls the guess above may point away from the only wall within reach
                     if away && !rev && !hits(&t) {
                         let o = shift(start)?.prism(n * -d * sign, taper, id)?;
@@ -919,6 +923,58 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 replace_body(st, b, &r, id)?;
             }
         }
+        "surface_extrude" => {
+            let (c, normal) = curves_of(st, &p.raw("curves"))?;
+            let dir = if p.has("direction") { p.vec("direction")?.normalize_or_zero() } else { normal.ok_or("these curves lie on no sketch: give a direction")? };
+            if dir.length_squared() < 0.5 {
+                return Err("the direction is zero".into());
+            }
+            let d = p.num("distance")? * if p.flag("reverse") { -1.0 } else { 1.0 };
+            let c = if p.flag("symmetric") { c.transform(&Xf::translate(dir * (-d / 2.0)))? } else { c };
+            add_surface(st, id, &c.prism(dir * d, 0.0, id)?, &f.name);
+        }
+        "surface_revolve" => {
+            let (c, _) = curves_of(st, &p.raw("curves"))?;
+            let (o, d) = st.axis(&p.raw("axis"))?;
+            let ang = p.num("angle")?;
+            if ang.abs() < 1e-6 || ang.abs() > 360.0 + 1e-9 {
+                return Err("the angle must be between 0 and 360".into());
+            }
+            add_surface(st, id, &c.revolve(o, d, ang, id)?, &f.name);
+        }
+        "surface_loft" => {
+            let l = p.raw("sections");
+            let l = l.as_array().filter(|a| a.len() >= 2).ok_or("'sections' needs at least two curves")?;
+            let sec = l.iter().map(|v| curves_of(st, v).map(|x| x.0)).collect::<R<Vec<_>>>()?;
+            add_surface(st, id, &Shape::loft_surface(&sec, p.flag("ruled"), id)?, &f.name);
+        }
+        "patch" => {
+            let (c, _) = curves_of(st, &p.raw("boundary"))?;
+            add_surface(st, id, &c.fill(id)?, &f.name);
+        }
+        "stitch" => {
+            let mut l = st.bodies_of(&p.raw("bodies"))?;
+            l.retain(|i| st.bodies[*i].surface);
+            if l.len() < 1 {
+                return Err("there are no surfaces to stitch".into());
+            }
+            let shapes: Vec<Shape> = l.iter().map(|i| st.bodies[*i].shape.clone()).collect();
+            let tol = p.opt("tolerance")?.unwrap_or(0.01);
+            let r = Shape::sew(&shapes, tol, p.raw("solid").as_bool() != Some(false), id)?;
+            let name = st.bodies[l[0]].name.clone();
+            l.sort();
+            for i in l.into_iter().rev() {
+                st.bodies.remove(i);
+            }
+            if r.solid_count() > 0 {
+                add_bodies(st, id, &r, Some(&name))?;
+            } else {
+                add_surface(st, id, &r, &name);
+                if p.raw("solid").as_bool() != Some(false) {
+                    warn.push("the surfaces do not close up, so the result is still a surface: patch the openings or thicken it".into());
+                }
+            }
+        }
         "thicken" => {
             let mut tools = vec![];
             for (b, fs) in State::group(&st.faces(&p.raw("faces"))?) {
@@ -985,7 +1041,7 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let mut list = st.bodies_of(&p.raw("bodies"))?;
             list.sort();
             for b in list.into_iter().rev() {
-                if st.bodies[b].mesh {
+                if !st.bodies[b].solid() {
                     continue;
                 }
                 let r = st.bodies[b].shape.split(&[cutter.clone()], id)?;
@@ -1186,7 +1242,7 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 }
             } else {
                 st.made += 1;
-                st.bodies.push(Body { id: format!("{id}/1"), name: f.name.clone(), shape: s, by: id.into(), mesh: true, reference: false });
+                st.bodies.push(Body { id: format!("{id}/1"), name: f.name.clone(), shape: s, by: id.into(), mesh: true, reference: false, surface: false });
                 warn.push("this is an open surface or a mesh: it can be shown, measured and exported, but not modelled".into());
             }
         }
@@ -1199,7 +1255,7 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             for (i, x) in l.into_iter().enumerate() {
                 st.made += 1;
                 let name = if n == 1 { f.name.clone() } else { format!("{} {}", f.name, i + 1) };
-                st.bodies.push(Body { id: format!("{id}/{}", i + 1), name, shape: x, by: id.into(), mesh: false, reference: true });
+                st.bodies.push(Body { id: format!("{id}/{}", i + 1), name, shape: x, by: id.into(), mesh: false, reference: true, surface: false });
             }
         }
         "custom" => {
@@ -1235,9 +1291,43 @@ fn need_solid(st: &State, b: usize) -> R<()> {
         Err(format!("'{}' is a reference copied from the assembly: change the part it comes from; here, sketch on it, project its edges or extrude up to its faces", st.bodies[b].name))
     } else if st.bodies[b].mesh {
         Err(format!("'{}' is a mesh or surface body and cannot be modelled", st.bodies[b].name))
+    } else if st.bodies[b].surface {
+        Err(format!("'{}' is a surface: thicken it or stitch it into a solid first", st.bodies[b].name))
     } else {
         Ok(())
     }
+}
+
+/// Curves to make a surface from: a whole sketch, some of its curves ["f1.e2"], or edges of bodies.
+/// Also gives the sketch normal when the curves lie on a sketch.
+fn curves_of(st: &State, v: &Value) -> R<(Shape, Option<DVec3>)> {
+    let of = |k: &SketchOut, ids: Option<Vec<String>>| -> R<(Shape, Option<DVec3>)> {
+        let c: Vec<(String, Curve)> = k.solved.curves().into_iter().filter(|(n, _)| ids.as_ref().is_none_or(|i| i.contains(n))).collect();
+        if c.is_empty() {
+            return Err("no curves picked".into());
+        }
+        Ok((Shape::wires(&k.frame, &c)?, Some(k.frame.z)))
+    };
+    if let Some(s) = v.as_str() {
+        if let Some(k) = st.sketches.get(st.fid(s)) {
+            return of(k, None);
+        }
+    }
+    if let Some(a) = v.as_array() {
+        let sk: Vec<(&str, &str)> = a.iter().filter_map(|x| x.as_str()).filter_map(|s| s.split_once('.')).filter(|(f, _)| st.sketches.contains_key(st.fid(f))).collect();
+        if !sk.is_empty() && sk.len() == a.len() {
+            return of(st.sketch(sk[0].0)?, Some(sk.iter().map(|x| x.1.to_string()).collect()));
+        }
+    }
+    let l = st.edges(v).map_err(|e| format!("curves: {e}"))?;
+    Ok((Shape::wire_from_edges(&l.iter().map(|a| (st.bodies[a.body].shape.clone(), a.idx)).collect::<Vec<_>>())?, None))
+}
+
+fn add_surface(st: &mut State, id: &str, shape: &Shape, name: &str) {
+    st.made += 1;
+    let k = st.bodies.iter().filter(|b| b.by == id).count() + 1;
+    let name = if name.is_empty() { format!("Surface{}", st.made) } else { name.to_string() };
+    st.bodies.push(Body { id: format!("{id}/{k}"), name, shape: shape.clone(), by: id.into(), mesh: false, reference: false, surface: true });
 }
 
 fn path_of(st: &State, v: &Value) -> R<Shape> {

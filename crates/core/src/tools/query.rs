@@ -10,7 +10,7 @@ fn parts(c: &Cx, a: &Value) -> R<(Arc<Snap>, Vec<Vis>)> {
     let d = c.doc(a)?;
     let s = d.snap();
     let top = comp_id(&s.view, a)?;
-    let mut l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
+    let mut l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden && v.body.solid()).collect();
     if let Some(b) = a["only"].as_array() {
         l.retain(|v| b.iter().filter_map(|x| x.as_str()).any(|x| x == v.body.id || x.eq_ignore_ascii_case(&v.body.name) || x.eq_ignore_ascii_case(&v.name) || s.view.comps[&v.comp].name.eq_ignore_ascii_case(x)));
     }

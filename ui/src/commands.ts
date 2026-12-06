@@ -13,7 +13,7 @@ export const PICK: Record<string, Sel["kind"][]> = {
   profile: ["region", "sketch", "face"], plane: ["plane", "face", "sketch"], axis: ["axis", "edge", "face", "sketch_ent"], point: ["vertex", "sketch_pt", "edge", "face"],
   faces: ["face"], edges: ["edge", "face"], bodies: ["body"], sketch: ["sketch"], features: ["feature"],
 };
-const ANY: Record<string, Sel["kind"][]> = { path: ["sketch", "sketch_ent", "edge"], sections: ["region", "sketch", "face", "vertex"], by: ["plane", "face"], points: ["vertex", "sketch_pt"], planes: ["plane", "face"] };
+const ANY: Record<string, Sel["kind"][]> = { path: ["sketch", "sketch_ent", "edge"], curves: ["sketch", "sketch_ent", "edge"], boundary: ["sketch", "sketch_ent", "edge"], sections: ["region", "sketch", "face", "vertex"], by: ["plane", "face"], points: ["vertex", "sketch_pt"], planes: ["plane", "face"] };
 export const kinds = (p: any): Sel["kind"][] => PICK[p.type] ?? ANY[p.name] ?? [];
 export const isPick = (p: any) => kinds(p).length > 0;
 const single = (p: any) => ["plane", "axis", "point", "sketch"].includes(p.type) || p.name === "by";
@@ -92,7 +92,7 @@ export async function startFeature(type: string, editing?: S.Feature, preset: an
 
 function defaults(c: any) {
   const v = c.values, has = (S.doc.value?.components[c.comp]?.bodies.length ?? 0) > 0;
-  const d: any = { extrude: { distance: "10 mm" }, revolve: { angle: 360 }, fillet: { r: "2 mm" }, chamfer: { d: "1 mm" }, shell: { t: "2 mm" }, offset_face: { d: "5 mm" }, box: { size: [20, 20, 20] }, cylinder: { d: 20, h: 20 }, sphere: { d: 20 }, torus: { d: 40, d2: 8 }, coil: { diameter: 20, pitch: 5, size: 2 }, pipe: { points: [[0, 0, 0], [60, 0, 0], [60, 60, 0]], d: 10 }, flange: { length: "15 mm" }, draft: { angle: 3 }, thicken: { t: 2 }, scale: { factor: 2 }, pattern_linear: { count: 3, spacing: 15 }, pattern_circular: { count: 6 }, plane: { offset: 10 }, hole: { d: 5 } }[c.type as string];
+  const d: any = { extrude: { distance: "10 mm" }, revolve: { angle: 360 }, fillet: { r: "2 mm" }, chamfer: { d: "1 mm" }, shell: { t: "2 mm" }, offset_face: { d: "5 mm" }, box: { size: [20, 20, 20] }, cylinder: { d: 20, h: 20 }, sphere: { d: 20 }, torus: { d: 40, d2: 8 }, coil: { diameter: 20, pitch: 5, size: 2 }, pipe: { points: [[0, 0, 0], [60, 0, 0], [60, 60, 0]], d: 10 }, flange: { length: "15 mm" }, surface_extrude: { distance: "10 mm" }, surface_revolve: { angle: 360 }, draft: { angle: 3 }, thicken: { t: 2 }, scale: { factor: 2 }, pattern_linear: { count: 3, spacing: 15 }, pattern_circular: { count: 6 }, plane: { offset: 10 }, hole: { d: 5 } }[c.type as string];
   for (const k in d ?? {}) v[k] ??= d[k];
   if (c.spec.params.some((p: any) => p.name === "op" && p.options?.includes("new")) && v.op == null) v.op = has ? "join" : "new";
 }

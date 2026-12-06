@@ -221,7 +221,7 @@ pub fn build(name: &str, given: &Value, host: &State, cx: &Ctx) -> Result<Out, S
     drop(js);
     let i = inner.borrow();
     Ok(Out {
-        shapes: i.st.bodies.iter().filter(|b| !b.mesh).map(|b| b.shape.clone()).collect(),
+        shapes: i.st.bodies.iter().filter(|b| b.solid()).map(|b| b.shape.clone()).collect(),
         names: i.names.clone(),
         warnings: i.warn.clone(),
         op: match op.as_str() {

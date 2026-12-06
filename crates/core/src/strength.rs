@@ -100,7 +100,7 @@ fn vec3(snap: &Snap, v: &Value) -> R<DVec3> {
 
 /// Runs a study: `{supports: [{faces, on, kind}], loads: [{faces, on, force | pressure | moment}], gravity, quality}`.
 pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>)> {
-    let parts: Vec<Vis> = visible(snap, top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
+    let parts: Vec<Vis> = visible(snap, top).into_iter().filter(|v| !v.hidden && v.body.solid()).collect();
     if parts.is_empty() {
         return Err("there is no solid to analyse".into());
     }

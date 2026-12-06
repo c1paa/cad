@@ -22,6 +22,15 @@ pub struct Body {
     pub mesh: bool,
     /// a copy of a neighbour in the assembly to build against: not part of this part's mass, drawings or exports
     pub reference: bool,
+    /// faces that bound no volume: a sheet to shape, stitch or thicken into a solid
+    pub surface: bool,
+}
+
+impl Body {
+    /// A solid that boolean operations, mass and strength work on.
+    pub fn solid(&self) -> bool {
+        !self.mesh && !self.surface
+    }
 }
 
 #[derive(Debug)]

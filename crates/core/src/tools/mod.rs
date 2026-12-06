@@ -193,6 +193,9 @@ pub fn body_info(c: &Component, b: &Body) -> Value {
     if b.mesh {
         v["mesh"] = json!(true);
     }
+    if b.surface {
+        v["surface"] = json!(true);
+    }
     if m.is_some_and(|m| m["hidden"].as_bool() == Some(true)) {
         v["hidden"] = json!(true);
     }

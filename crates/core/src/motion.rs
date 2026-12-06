@@ -146,7 +146,7 @@ pub fn run(snap: &Snap, top: &str, p: &Plan, check: bool, min_volume: f64) -> R<
     let mut watched = 0;
     if check {
         // parts with solid bodies
-        let parts: Vec<(&String, &String)> = occ_comp.iter().filter(|(_, c)| snap.results.get(*c).is_some_and(|r| r.state.bodies.iter().any(|b| !b.mesh))).collect();
+        let parts: Vec<(&String, &String)> = occ_comp.iter().filter(|(_, c)| snap.results.get(*c).is_some_and(|r| r.state.bodies.iter().any(|b| b.solid()))).collect();
         let mut pairs = vec![];
         for i in 0..parts.len() {
             for j in i + 1..parts.len() {
@@ -164,7 +164,7 @@ pub fn run(snap: &Snap, top: &str, p: &Plan, check: bool, min_volume: f64) -> R<
             }
         }
         watched = pairs.len();
-        let shapes = |path: &str| -> Vec<Shape> { snap.results.get(&occ_comp[path]).map_or(vec![], |r| r.state.bodies.iter().filter(|b| !b.mesh).map(|b| b.shape.clone()).collect()) };
+        let shapes = |path: &str| -> Vec<Shape> { snap.results.get(&occ_comp[path]).map_or(vec![], |r| r.state.bodies.iter().filter(|b| b.solid()).map(|b| b.shape.clone()).collect()) };
         let mut tris: HashMap<String, Vec<(Shape, Tris)>> = HashMap::new();
         for (a, b) in &pairs {
             for x in [a, b] {

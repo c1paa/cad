@@ -163,17 +163,17 @@ impl Measured<'_> {
             "dof" => Ok(self.dof()),
             "safety" => self.safety(),
             "gap" => {
-                let l: Vec<Vis> = self.vis().iter().filter(|v| !v.body.mesh).cloned().collect();
+                let l: Vec<Vis> = self.vis().iter().filter(|v| v.body.solid()).cloned().collect();
                 crate::tools::query::min_gap(&l, 50.0)?.ok_or_else(|| "no two parts are within 50 mm of each other without touching".into())
             }
             "overhang" => {
-                let l: Vec<Vis> = self.vis().iter().filter(|v| !v.body.mesh).cloned().collect();
+                let l: Vec<Vis> = self.vis().iter().filter(|v| v.body.solid()).cloned().collect();
                 crate::tools::query::overhang_area(&l, V3::Z, 45.0)
             }
             "wall" => {
                 // fewer probes after every change, more when asked
                 let n = if self.cheap { 400 } else { 1500 };
-                let l: Vec<Vis> = self.vis().iter().filter(|v| !v.body.mesh).cloned().collect();
+                let l: Vec<Vis> = self.vis().iter().filter(|v| v.body.solid()).cloned().collect();
                 crate::tools::query::min_wall(&l, n)?.ok_or_else(|| "no wall could be measured".into())
             }
             "mass" => self.props()?.get("mass").copied().ok_or_else(|| "'mass' needs a material on every part: set one with component_edit".into()),

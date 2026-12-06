@@ -18,6 +18,10 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepFill_Filling.hxx>
+#include <ShapeAnalysis_FreeBounds.hxx>
+#include <TopTools_HSequenceOfShape.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
@@ -489,7 +493,8 @@ TnShape* tn_revolve(const TnShape* t, const double o[3], const double d[3], doub
     bind_once(r->names, mk.LastShape(ex.Current()), px + ".end");
   }
   name_generated(mk, *t, px, alive_of(r->s), r->names);
-  BRepLib::OrientClosedSolid(const_cast<TopoDS_Solid&>(TopoDS::Solid(TopExp_Explorer(r->s, TopAbs_SOLID).Current())));
+  TopExp_Explorer so(r->s, TopAbs_SOLID);
+  if (so.More()) BRepLib::OrientClosedSolid(const_cast<TopoDS_Solid&>(TopoDS::Solid(so.Current())));
   return finish(r, prefix);
   TN_CATCH(nullptr)
 }
@@ -981,6 +986,104 @@ TnShape* tn_solids(const TnShape* t) {
   for (int i = 1; i <= m.Extent(); i++) if (std::fabs(volume(m(i))) > 1e-9) b.Add(c, m(i));
   TnShape* r = new TnShape; r->s = c; r->names = t->names;
   return r;
+  TN_CATCH(nullptr)
+}
+
+// Surfaces: faces that bound no volume. Sewing joins them along shared edges and makes a solid
+// of the result when it closes up.
+TnShape* tn_sew(const TnShape* const* l, int n, double tol, int make_solid, const char* prefix) {
+  TN_TRY
+  BRepBuilderAPI_Sewing sw(tol > 0 ? tol : 1e-3);
+  for (int i = 0; i < n; i++) sw.Add(l[i]->s);
+  sw.Perform();
+  TopoDS_Shape out = sw.SewedShape();
+  if (out.IsNull()) TN_FAIL("nothing to stitch");
+  TnShape* r = new TnShape;
+  r->s = out;
+  if (make_solid) {
+    TopExp_Explorer sh(out, TopAbs_SHELL);
+    if (sh.More()) {
+      TopoDS_Shell shell = TopoDS::Shell(sh.Current());
+      sh.Next();
+      if (!sh.More() && BRep_Tool::IsClosed(shell)) {
+        BRepBuilderAPI_MakeSolid ms(shell);
+        if (ms.IsDone()) {
+          TopoDS_Solid so = ms.Solid();
+          BRepLib::OrientClosedSolid(so);
+          r->s = so;
+          if (volume(r->s) < 0) r->s.Reverse();
+        }
+      }
+    }
+  }
+  ShapeMap al = alive_of(r->s);
+  for (int i = 0; i < n; i++) for (NameMap::Iterator it(l[i]->names); it.More(); it.Next()) {
+    TopoDS_Shape k = it.Key();
+    try { if (sw.IsModifiedSubShape(k)) k = sw.ModifiedSubShape(k); } catch (...) {}
+    if (al.Contains(k)) bind_once(r->names, k, it.Value());
+  }
+  return finish(r, prefix);
+  TN_CATCH(nullptr)
+}
+
+// A patch over a closed boundary: a plane when the boundary is flat, else a smooth filling.
+TnShape* tn_fill(const TnShape* t, const char* prefix) {
+  TN_TRY
+  std::string px = prefix;
+  Handle(TopTools_HSequenceOfShape) es = new TopTools_HSequenceOfShape, ws;
+  for (TopExp_Explorer e(t->s, TopAbs_EDGE); e.More(); e.Next()) es->Append(e.Current());
+  if (es->IsEmpty()) TN_FAIL("the patch needs boundary edges");
+  ShapeAnalysis_FreeBounds::ConnectEdgesToWires(es, 1e-4, false, ws);
+  if (ws->Length() != 1) TN_FAIL("the boundary of a patch must be one closed loop");
+  TopoDS_Wire w = TopoDS::Wire(ws->Value(1));
+  if (!BRep_Tool::IsClosed(w)) TN_FAIL("the boundary of a patch is not closed");
+  TopoDS_Face f;
+  BRepBuilderAPI_MakeFace pf(w, true);
+  if (pf.IsDone()) f = pf.Face();
+  else {
+    BRepFill_Filling fl;
+    for (TopExp_Explorer e(w, TopAbs_EDGE); e.More(); e.Next()) fl.Add(TopoDS::Edge(e.Current()), GeomAbs_C0, true);
+    fl.Build();
+    if (!fl.IsDone()) TN_FAIL("could not fill the boundary");
+    f = fl.Face();
+  }
+  TnShape* r = new TnShape; r->s = f;
+  r->names.Bind(f, px + ".face");
+  return finish(r, prefix);
+  TN_CATCH(nullptr)
+}
+
+// A lofted sheet through open or closed curves; no caps.
+TnShape* tn_loft_surface(const TnShape* const* sec, int n, int ruled, const char* prefix) {
+  TN_TRY
+  if (n < 2) TN_FAIL("loft needs at least two sections");
+  std::string px = prefix;
+  BRepOffsetAPI_ThruSections mk(false, ruled != 0, 1e-6);
+  mk.CheckCompatibility(true);
+  std::vector<TopoDS_Wire> ws;
+  for (int i = 0; i < n; i++) {
+    TopExp_Explorer we(sec[i]->s, TopAbs_WIRE);
+    TopoDS_Wire w;
+    if (we.More()) w = TopoDS::Wire(we.Current());
+    else {
+      BRepBuilderAPI_MakeWire mw;
+      for (TopExp_Explorer e(sec[i]->s, TopAbs_EDGE); e.More(); e.Next()) mw.Add(TopoDS::Edge(e.Current()));
+      if (!mw.IsDone()) TN_FAIL("a loft section is not one connected curve");
+      w = mw.Wire();
+    }
+    ws.push_back(w);
+    mk.AddWire(w);
+  }
+  mk.Build();
+  if (!mk.IsDone()) TN_FAIL("loft failed");
+  TnShape* r = new TnShape; r->s = mk.Shape();
+  ShapeMap al = alive_of(r->s);
+  for (TopExp_Explorer ee(ws[0], TopAbs_EDGE); ee.More(); ee.Next()) {
+    TopoDS_Shape g;
+    try { g = mk.GeneratedFace(ee.Current()); } catch (...) {}
+    if (!g.IsNull() && sec[0]->names.IsBound(ee.Current()) && al.Contains(g)) bind_once(r->names, g, px + "." + sec[0]->names.Find(ee.Current()));
+  }
+  return finish(r, prefix);
   TN_CATCH(nullptr)
 }
 
