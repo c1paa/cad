@@ -42,13 +42,13 @@ export function splinePath(pts: P[], closed: boolean, per = 14): P[] {
   const h = Array.from({ length: segs }, (_, i) => t[i + 1] - t[i]);
   const m = closed ? n : n - 2, mom = [new Array(n).fill(0), new Array(n).fill(0)];
   for (let c = 0; c < 2; c++) {
-    const y = (i: number) => p[((i % n) + n) % n][c], slope = (i: number) => (y(i + 1) - y(i)) / h[((i % segs) + segs) % segs];
+    const y = (i: number) => p[((i % n) + n) % n][c], slope = (i: number) => { const s = ((i % segs) + segs) % segs; return (y(s + 1) - y(s)) / h[s]; };
     const a = Array.from({ length: m }, () => new Array(m + 1).fill(0));
     for (let r = 0; r < m; r++) {
       const i = closed ? r : r + 1, hp = h[(i + segs - 1) % segs], hn = h[i % segs];
       const col = (k: number) => (closed ? ((k % n) + n) % n : k >= 1 && k <= n - 2 ? k - 1 : -1);
       for (const [k, w] of [[i - 1, hp], [i, 2 * (hp + hn)], [i + 1, hn]] as [number, number][]) { const q = col(k); if (q >= 0) a[r][q] += w; }
-      a[r][m] = 6 * (slope(i) - slope(i + segs - 1));
+      a[r][m] = 6 * (slope(i) - slope(i - 1));
     }
     const x = gauss(a);
     if (!x) return p;
@@ -207,7 +207,7 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
   const n = q.length, a = q[0], c = q[n - 1], T = o.ty;
   const typedAny = Object.entries(T).some(([k, v]) => v != null && k !== "n" && k !== "count");
   const dims = (typedAny && !sn[0]?.ref) || o.alt, typedDim = typedAny && !dims;
-  if (!a) return null;
+  if (!a || (n < 2 && tool !== "patc")) return null; // nothing to show before a second point exists
   switch (tool) {
     case "line": {
       if (n < 2) return null;
