@@ -296,6 +296,7 @@ export function SketchLayer() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches?.("input, textarea, select")) return;
+      if (S.menu.value) return;
       if (e.key === "Escape") { if (pts.value.length) { pts.value = []; snaps.value = []; setTool(S.sketching.value!.tool); } else if (S.sketching.value!.tool !== "select") setTool("select"); else if (skSel.value.length) skSel.value = []; else finishSketch(); e.stopPropagation(); }
       else if (e.key === "Enter" && pts.value.length && S.sketching.value!.tool === "spline") finishSpline();
       else if ((e.key === "Delete" || e.key === "Backspace") && skSel.value.length) { const l = skSel.value.map(x => x.split(".")[0]); skSel.value = []; edit({ remove: [...new Set(l)].filter(x => x !== "o") }, t("Delete")); e.stopPropagation(); }

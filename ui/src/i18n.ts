@@ -4,6 +4,16 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Draw a 2D profile on a plane or flat face.": "Нарисуйте профиль на плоскости или плоской грани.",
+  "Give a profile depth in a straight line.": "Выдавите профиль по прямой.",
+  "Spin a profile around an axis.": "Поверните профиль вокруг оси.",
+  "Carry a profile along a path.": "Проведите профиль вдоль траектории.",
+  "Blend between two or more profiles.": "Создайте переход между двумя или несколькими профилями.",
+  "Drill into a flat face. Choose the diameter and depth.": "Выберите плоскую грань, затем задайте диаметр и глубину отверстия.",
+  "Hollow out a solid and set the wall thickness.": "Сделайте тело полым и задайте толщину стенок.",
+  "Round an edge with a radius.": "Скруглите ребро заданным радиусом.",
+  "Cut a straight bevel along an edge.": "Срежьте ребро прямой фаской.",
+
   Recognize: "Распознать", Workspaces: "Рабочие пространства", "More commands": "Другие команды", "Model tree": "Дерево модели", "Expand model tree": "Развернуть дерево модели", "Collapse model tree": "Свернуть дерево модели",
   Timeline: "Лента операций", "New operations appear here": "Здесь появятся операции",
   "Sketch, build and assemble in 3D.": "Рисуйте эскизы, создавайте детали и собирайте их в 3D.", "New design": "Новая модель", "Start with an empty model": "Начать с пустой модели", "Learn the basics": "Освоить основы", "Start from an example": "Начать с примера",
