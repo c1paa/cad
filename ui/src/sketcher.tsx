@@ -383,6 +383,8 @@ export function SketchLayer() {
   };
   const o = at([0, 0]), ax = at([w.half * 4, 0]), ay = at([0, w.half * 4]);
   // the dimension that the pointer carries until it is put down
+  // where the labels were put: the model does not recompute for it, so the places are read from what is stored
+  const places = new Map<string, P>(((S.comp.value?.features.find(x => x.id === k.id) as any)?.constraints ?? []).filter((x: any) => x[1]?.at).map((x: any) => [x[0], x[1].at]));
   const rubber = rub(), sel = skSel.value, ghost = tool === "dimension" && !editing.value && sel.length && cur.value ? dimensionFor(v, sel, cur.value.p) : null;
   return (
     <>
@@ -395,7 +397,7 @@ export function SketchLayer() {
         })}
         {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref); return <circle cx={q[0]} cy={q[1]} r={on || hovRef === ref ? 4.5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hovRef === ref ? C.hov : e.fixed ? C.def : C.free} />; }))}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
-        {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} />)}
+        {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} places={places} />)}
         {ghost && cur.value && <Dim c={{ id: "ghost", ...ghost, at: R(cur.value.p) }} v={v} at={at} scale={w.scale} ghost />}
         {tool === "dimension" && sel.filter(r => r.includes(".") || r === "o" || v.entities.find((x: any) => x.id === r)?.type === "point").map(r => { const q = at(ptOf(v, r)); return <circle cx={q[0]} cy={q[1]} r="5.5" fill="none" stroke={C.sel} stroke-width="2" />; })}
         {rubber?.svg}
@@ -436,7 +438,7 @@ async function dimUp(ev: PointerEvent) {
   dimDrag.value = null;
 }
 
-function Dim({ c, v, at, scale, ghost }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean }) {
+function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean; places?: Map<string, P> }) {
   const e = (id: string) => v.entities.find((x: any) => x.id === id), bad = c.problem && !c.problem.startsWith("redundant");
   const col = bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
   const of: string[] = c.of, en = of.map(x => e(x.split(".")[0]));
@@ -448,7 +450,7 @@ function Dim({ c, v, at, scale, ghost }: { c: any; v: any; at: (p: P) => P; scal
     if (!g) return null;
     return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity=".75" style={{ fontSize: "11px", cursor: "pointer", pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{skSel.value.includes(c.id) ? <tspan fill="var(--accent)" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
-  const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : c.at;
+  const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
   const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
   const off = 26 * scale;
   let segs: P[][] = [], ext: P[][] = [], arrows: [P, P][] = [], lab: P, shown = val;
