@@ -46,6 +46,18 @@ export const MOUSE_HELP: Record<Mouse, [string, string][]> = {
   solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
 };
 
+// --- the toolbar: which variant of a tool sits on it, which commands are hidden, which ones are kept in sight
+export const variant = signal<Record<string, string>>(load("tb.variant", {}));
+/** commands taken off the toolbar (they stay in the search and in the menus) */
+export const hidden = signal<string[]>(load("tb.hidden", []));
+/** commands kept on the toolbar even where there is no room for them */
+export const pinned = signal<string[]>(load("tb.pinned", []));
+const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
+export function setVariant(family: string, id: string) { variant.value = { ...variant.value, [family]: id }; save("tb.variant", variant.value); }
+export function toggleHidden(id: string) { hidden.value = hidden.value.includes(id) ? hidden.value.filter(x => x !== id) : [...hidden.value, id]; save("tb.hidden", hidden.value); if (hidden.value.includes(id)) setPinned(id, false); }
+export function setPinned(id: string, on: boolean) { pinned.value = on ? [...new Set([...pinned.value, id])] : pinned.value.filter(x => x !== id); save("tb.pinned", pinned.value); if (on && hidden.value.includes(id)) toggleHidden(id); }
+export function resetToolbar() { hidden.value = []; pinned.value = []; variant.value = {}; for (const k of ["tb.hidden", "tb.pinned", "tb.variant"]) localStorage.removeItem(k); }
+
 export function setLayout(l: Layout) { layout.value = l; localStorage.setItem("keys.layout", JSON.stringify(l)); }
 export function setOwn(id: string, key: string | null) {
   const o = { ...own.value };

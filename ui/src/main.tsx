@@ -189,6 +189,7 @@ function Canvas() {
   return (
     <div class="view" ref={el}>
       <div class="gl" ref={gl} />
+      {S.home.value && S.doc.value ? <P.Welcome over /> : null}
       {S.doc.value ? <>
         {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
         <Handle /><MoveTool />
@@ -314,6 +315,8 @@ function App() {
       if (m && k === "o") return run(S.openDoc);
       if (m && k === "n") return run(S.newDoc);
       if (m && k === "k") return run(() => (S.panel.value = "palette"));
+      // ⌘1 ⌘2 ... the open documents in the order of their tabs, ⌘0 the start page
+      if (m && !e.shiftKey && !e.altKey && /^[0-9]$/.test(e.key)) return run(() => { if (e.key === "0") S.home.value = true; else { const x = S.docs.value[+e.key - 1]; if (x) S.show(x.id); } });
       if (k === "escape" && S.dialog.value) return run(() => (S.dialog.value = null));
       if (m || !S.doc.value || S.dialog.value) return;
       if (k === "escape") { if (S.menu.value) S.menu.value = null; else if (S.cmd.value) C.endCommand(); else if (S.sel.value.length) S.sel.value = []; else if (S.active.value.path) C.activate("root", ""); return; }
@@ -323,8 +326,9 @@ function App() {
       if (k === "?" && !S.cmd.value) return run(() => (S.dialog.value = { kind: "keys" }));
       const p = Keys.pressed(e);
       if (!p) return;
-      const tb = P.toolbar(), l = (S.sketching.value ? ["Sketch"] : P.TABS).flatMap(q => tb[q].flatMap(g => g[1])).find(a => a.key === p);
+      const tb = P.toolbar(), l = P.flat((S.sketching.value ? ["Sketch"] : P.TABS).flatMap(q => tb[q].flatMap(g => g[1]))).find(a => a.key === p);
       if (!l && p === "s" && !S.cmd.value) return run(() => (S.panel.value = "palette"));
+      if (!l && p === "n") return run(C.lookNormal);
       if (l && !S.cmd.value) run(l.run);
     };
     addEventListener("keydown", key);

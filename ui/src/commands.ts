@@ -196,6 +196,26 @@ export async function editSketch(id: string) {
   S.sketching.value = { id, tool: c.features[i].entities?.length ? "select" : "line", construction: false };
   S.tab.value = "Sketch";
 }
+/** N: look straight at the plane of the open sketch, or at the selected plane, flat face or sketch. */
+export function lookNormal() {
+  const v = vp.value;
+  if (!v) return;
+  const sk = S.sketching.value, sketches = () => S.override.value?.state?.sketches ?? S.comp.value?.sketches;
+  if (sk) { const f = sketches()?.[sk.id]?.frame; if (f) { v.lookAt(f, true, sketchBox(v, sk.id)); return; } }
+  for (const s of S.sel.value) {
+    const f = frameOf(s);
+    if (!f) continue;
+    v.lookAt(s.kind === "face" && s.info?.c ? { ...f, o: s.info.c } : f, true, s.kind === "sketch" ? sketchBox(v, s.ref) : undefined);
+    return;
+  }
+  S.toast(t("Select a plane, a flat face or a sketch to look at"));
+}
+/** The drawing of a sketch in model space, to fit the view round it. */
+export function sketchBox(v: Viewport, id: string) {
+  const k = (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[id], f = k?.frame, b = new (v.box.constructor as any)();
+  if (f) for (const e of k.entities ?? []) for (const l of e.lines) for (const q of l) b.expandByPoint({ x: f.o[0] + f.x[0] * q[0] + f.y[0] * q[1], y: f.o[1] + f.x[1] * q[0] + f.y[1] * q[1], z: f.o[2] + f.x[2] * q[0] + f.y[2] * q[1] });
+  return b.isEmpty() ? undefined : b;
+}
 export function finishSketch() {
   const k = S.sketching.value;
   S.sketching.value = null; S.override.value = null; S.tab.value = "Solid"; hint.value = "";
