@@ -512,3 +512,58 @@ fn motions_kept_with_odd_steps_still_play() {
     assert!(a.err("motion", json!({"name": "old"})).contains("steps"));
     assert_eq!(a.ok("motion", json!({"name": "old", "steps": 4}))["checked"]["positions"], 5);
 }
+
+
+fn sheet(a: &A, name: &str, x: f64) {
+    a.ok("sketch", json!({"plane": "XY", "name": name, "shapes": [{"type": "rect", "corner": [x, 0], "w": 40, "h": 20}]}));
+    a.ok("feature_add", json!({"type": "patch", "params": {"boundary": name}}));
+}
+
+#[test]
+fn stitch_says_what_it_joined() {
+    // two sheets apart: allowed, but the reply says nothing was joined
+    let a = A::new("stitch-apart");
+    a.ok("doc_new", json!({"name": "Apart"}));
+    sheet(&a, "A", 0.0);
+    sheet(&a, "B", 100.0);
+    let r = a.ok("feature_add", json!({"type": "stitch", "params": {"solid": false}}));
+    assert_eq!(r["state"], "warning", "{r}");
+    let m = r["messages"][0].as_str().unwrap();
+    assert!(m.contains("nothing was stitched") && m.contains("2 separate sheets") && m.contains("8 open edges"), "{m}");
+    // two sheets edge to edge: joined into one, no warning, the shared edge is gone
+    let a = A::new("stitch-joined");
+    a.ok("doc_new", json!({"name": "Joined"}));
+    sheet(&a, "A", 0.0);
+    sheet(&a, "B", 40.0);
+    let r = a.ok("feature_add", json!({"type": "stitch", "params": {"solid": false}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    assert_eq!(r["bodies"].as_array().unwrap().len(), 1);
+    assert_eq!(open_edges(&a).iter().filter(|e| e["convexity"] == "open").count(), 6, "{:?}", open_edges(&a));
+    // two joined, one apart
+    let a = A::new("stitch-part");
+    a.ok("doc_new", json!({"name": "Part"}));
+    sheet(&a, "A", 0.0);
+    sheet(&a, "B", 40.0);
+    sheet(&a, "C", 200.0);
+    let r = a.ok("feature_add", json!({"type": "stitch", "params": {"solid": false}}));
+    let m = r["messages"][0].as_str().unwrap_or_else(|| panic!("{r}"));
+    assert!(m.contains("stitched 1 edge pairs") && m.contains("2 separate sheets"), "{m}");
+    // closed surfaces still become a solid: tools.rs surfaces_are_stitched_into_a_solid
+}
+
+#[test]
+fn strength_keeps_small_displacements() {
+    // steel 100 x 10 x 10, 100 N along it: FL/EA = 0.0005 mm
+    let a = A::new("strength");
+    a.ok("doc_new", json!({"name": "Bar"}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 10, 10], "at": [50, 0, 0]}}));
+    a.ok("component_edit", json!({"material": "steel"}));
+    let r = a.ok("analyze", json!({"supports": [{"faces": {"min": "X"}}], "loads": [{"faces": {"max": "X"}, "force": [100, 0, 0]}], "picture": false, "quality": "draft"}));
+    let u = r["max_displacement_mm"].as_f64().unwrap();
+    assert!((u - 0.0005).abs() < 0.00005, "{r}");
+    let t = r["summary"].as_str().unwrap();
+    assert!(t.contains(&format!("Largest displacement {} mm", tenon_core::strength::sig(u, 2))) && !t.contains("Largest displacement 0 mm"), "{t}");
+    // nothing holds it: refused, no result
+    let e = a.err("analyze", json!({"loads": [{"faces": {"max": "X"}, "force": [100, 0, 0]}], "picture": false, "quality": "draft"}));
+    assert!(e.contains("nothing holds"), "{e}");
+}
