@@ -11,14 +11,59 @@ use tenon_core::tools::{self, Session};
 /// Protocol versions this server speaks, newest first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub const INSTRUCTIONS: &str = "Tenon is a parametric CAD program running on this computer. Documents hold components; a component has a history of features (sketches, extrusions, holes, fillets...) that make bodies; assemblies place instances of components and connect them with joints. People may have the same document open and see every change at once.\n\
-Work like this: doc_list to see what is open, doc_new or doc_open. Put important sizes into parameters with params_set. Draw with `sketch`, build with `feature_add`, use `batch` to do several steps in one call. Every result returns references of the new faces (f3.end, f3.e2); use them, or selectors like {\"edges\":{\"parallel\":\"Z\"}}, in later features. Lengths are millimetres, angles degrees; strings such as \"width/2 + 3\" or \"1 in\" are expressions.\n\
-Save tokens: `describe` tells in words what a part or an assembly is, with holes, faces, positions and references, and `section` in it gives exact outlines. It costs a third of a picture. Use `render` when looks matter or a shape stays unclear.\n\
-Check what you built against what was asked, not only that it built: first write the asked sizes, holes, mass or walls as requirements with `require` (\"size_max <= 80\", \"holes(6.6) == 4\", \"wall >= 1.5\", \"mass < 120\"); they are re-checked after every change and people see them. `query` measures walls, gaps between parts and overhangs. Run `check` before you finish: it fails while a requirement fails.\n\
-Standard parts (screws, nuts, bearings, gears, profiles) come from plugin_list via component_add. Several agents can work at the same time on different components: claim yours with component_claim. Tools that are needed less often are behind `more`. Read guide('start') for more.";
+/// Tool groups. A client asks for some of them with a profile; the others stay one step away behind `more`.
+pub const PROFILES: &[(&str, &[&str])] = &[
+    ("model", &["guide", "doc_list", "doc_new", "doc_open", "params_set", "describe", "sketch", "feature_types", "feature_add", "feature_edit", "feature_delete", "find_geometry", "measure", "check", "require", "query", "undo", "batch", "script", "export_file"]),
+    ("assembly", &["component_add", "component_edit", "component_claim", "component_link", "instance_add", "instance_edit", "instance_drag", "joint_add", "joint_edit", "configure", "variables", "reference", "bom", "doc_overview", "motion"]),
+    ("sketch", &["sketch_edit", "sketch_get"]),
+    ("render", &["render", "animation", "explode", "media_save"]),
+    ("sheet", &["flat_pattern"]),
+    ("cam", &["cam"]),
+    ("strength", &["analyze", "jobs"]),
+    ("drawing", &["drawing", "compare"]),
+    ("team", &["share", "branch", "version", "history", "comment", "doc_save", "doc_close", "doc_copy", "doc_merge"]),
+    ("import", &["import_file", "recognize_features", "catalog", "plugin_list", "plugin_save"]),
+];
+pub const DEFAULT_PROFILE: &str = "model";
 
-/// Listed for every client. The others are one step away, so that the list stays short.
-const CORE: &[&str] = &["guide", "doc_list", "doc_new", "doc_open", "params_set", "describe", "sketch", "feature_types", "feature_add", "feature_edit", "feature_delete", "component_add", "instance_add", "joint_add", "find_geometry", "measure", "render", "check", "require", "query", "undo", "batch", "script", "export_file"];
+/// "model,cam" into the groups it names; "all" is every group. The error lists what exists.
+pub fn parse_profile(p: &str) -> Result<Vec<&'static str>, String> {
+    let mut out = vec![];
+    for w in p.split([',', '+', ' ']).map(str::trim).filter(|w| !w.is_empty()) {
+        if w == "all" {
+            return Ok(PROFILES.iter().map(|g| g.0).collect());
+        }
+        match PROFILES.iter().find(|g| g.0 == w) {
+            Some(g) if !out.contains(&g.0) => out.push(g.0),
+            Some(_) => {}
+            None => return Err(format!("unknown profile '{w}'. Profiles: {}, all; combine with commas, e.g. model,cam", PROFILES.iter().map(|g| g.0).collect::<Vec<_>>().join(", "))),
+        }
+    }
+    if out.is_empty() {
+        out.push(DEFAULT_PROFILE);
+    }
+    Ok(out)
+}
+
+fn visible(groups: &[&str], name: &str) -> bool {
+    PROFILES.iter().any(|g| groups.contains(&g.0) && g.1.contains(&name))
+}
+
+/// What the client is told when it connects. Says nothing about tools it does not have in its list.
+pub fn instructions(groups: &[&str]) -> String {
+    let has = |n: &str| visible(groups, n);
+    let mut t = String::from("Tenon is a parametric CAD program running on this computer. Documents hold components; a component has a history of features (sketches, extrusions, holes, fillets...) that make bodies. People may have the same document open and see every change at once.\n\
+Work like this: doc_list to see what is open, doc_new or doc_open. Put important sizes into parameters with params_set. Draw with `sketch`, build with `feature_add`, use `batch` to do several steps in one call. Every result returns references of the new faces (f3.end, f3.e2); use them, or selectors like {\"edges\":{\"parallel\":\"Z\"}}, in later features. Lengths are millimetres, angles degrees; strings such as \"width/2 + 3\" or \"1 in\" are expressions.\n\
+Save tokens: `describe` tells in words what a part is, with holes, faces, positions and references, and `section` in it gives exact outlines. ");
+    t += if has("render") { "It costs a third of a picture. Use `render` when looks matter or a shape stays unclear.\n" } else { "It costs a fraction of a picture. For a picture use `more` with tool render.\n" };
+    t += "Check what you built against what was asked, not only that it built: first write the asked sizes, holes, mass or walls as requirements with `require` (\"size_max <= 80\", \"holes(6.6) == 4\", \"wall >= 1.5\", \"mass < 120\"); they are re-checked after every change and people see them. `query` measures walls, gaps between parts and overhangs. Run `check` before you finish: it fails while a requirement fails.\n";
+    if has("component_add") {
+        t += "Assemblies: components are parts, instances place them, joints connect them. Standard parts (screws, nuts, bearings, gears, profiles) come from plugin_list via component_add. Several agents can work at the same time on different components: claim yours with component_claim.\n";
+    } else {
+        t += "Assemblies with several parts and joints, rendering, sheet metal, milling, strength, drawings, sharing and import are one step away: `more`.\n";
+    }
+    t + "Read guide('start') for more."
+}
 
 /// JSON in fewer words: no quotes and braces where none are needed, lists of like things as tables.
 pub fn terse(v: &Value) -> String {
@@ -81,11 +126,15 @@ pub fn terse(v: &Value) -> String {
 }
 
 #[derive(Default)]
-pub struct Sessions(pub Mutex<HashMap<String, Arc<Session>>>);
+pub struct Sessions(pub Mutex<HashMap<String, Arc<Session>>>, pub Mutex<HashMap<String, Vec<&'static str>>>);
 
 impl Sessions {
     pub fn get(&self, id: &str, name: &str) -> Arc<Session> {
         self.0.lock().entry(id.to_string()).or_insert_with(|| Session::new(name)).clone()
+    }
+    /// The tool groups this session asked for when it connected.
+    pub fn groups(&self, id: &str) -> Vec<&'static str> {
+        self.1.lock().get(id).cloned().unwrap_or_else(|| vec![DEFAULT_PROFILE])
     }
     /// A readable name that no other session has.
     pub fn unique(&self, want: &str) -> String {
@@ -102,7 +151,8 @@ impl Sessions {
 const LONG: &[&str] = &["analyze", "import_file", "export_file", "cam", "batch", "script"];
 
 fn entry(t: &tools::Tool) -> Value {
-    let mut v = json!({"name": t.name, "description": t.doc, "inputSchema": tools::schema(t), "annotations": {"title": t.name.replace('_', " "), "readOnlyHint": t.read, "destructiveHint": false, "openWorldHint": false}});
+    // only what differs from what a client assumes goes into the list
+    let mut v = json!({"name": t.name, "description": t.doc, "inputSchema": tools::schema(t), "annotations": if t.read { json!({"readOnlyHint": true}) } else { json!({"destructiveHint": false, "openWorldHint": false}) }});
     if LONG.contains(&t.name) {
         v["execution"] = json!({"taskSupport": "optional"});
     }
@@ -111,15 +161,26 @@ fn entry(t: &tools::Tool) -> Value {
 pub fn all_tools() -> Vec<Value> {
     tools::all().into_iter().map(entry).collect()
 }
-pub fn tool_list() -> Vec<Value> {
-    if std::env::var("TENON_MCP_ALL").is_ok() {
-        return all_tools();
+/// The list a client with this profile sees: its groups in full, everything else behind `more`.
+pub fn tool_list(groups: &[&str]) -> Vec<Value> {
+    let (core, rest): (Vec<_>, Vec<_>) = tools::all().into_iter().partition(|t| visible(groups, t.name));
+    let mut l: Vec<Value> = PROFILES.iter().filter(|g| groups.contains(&g.0)).flat_map(|g| g.1.iter()).filter_map(|n| core.iter().find(|t| t.name == *n)).map(|t| entry(t)).collect();
+    if rest.is_empty() {
+        return l;
     }
-    let (core, rest): (Vec<_>, Vec<_>) = tools::all().into_iter().partition(|t| CORE.contains(&t.name));
-    let mut l: Vec<Value> = CORE.iter().filter_map(|n| core.iter().find(|t| t.name == *n)).map(|t| entry(t)).collect();
-    let short = |d: &str| d.split(['.', ':']).next().unwrap_or("").to_string();
-    let names = rest.iter().map(|t| format!("{}: {}", t.name, short(t.doc))).collect::<Vec<_>>().join("\n");
-    l.push(json!({"name": "more", "description": format!("Runs one of the less used tools. With only 'tool' it explains the arguments. Available:\n{names}"), "inputSchema": {"type": "object", "properties": {"tool": {"type": "string", "enum": rest.iter().map(|t| t.name).collect::<Vec<_>>()}, "args": {"type": "object", "description": "arguments of that tool", "additionalProperties": true}}, "required": ["tool"], "additionalProperties": false}, "annotations": {"title": "more tools", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}, "execution": {"taskSupport": "optional"}}));
+    // names only: `more` with just 'tool' explains one
+    let mut lines: Vec<String> = vec![];
+    for g in PROFILES.iter().filter(|g| !groups.contains(&g.0)) {
+        let n: Vec<&str> = g.1.iter().copied().filter(|n| rest.iter().any(|t| t.name == *n)).collect();
+        if !n.is_empty() {
+            lines.push(format!("{}: {}", g.0, n.join(" ")));
+        }
+    }
+    let other: Vec<&str> = rest.iter().map(|t| t.name).filter(|n| !PROFILES.iter().any(|g| g.1.contains(n))).collect();
+    if !other.is_empty() {
+        lines.push(format!("other: {}", other.join(" ")));
+    }
+    l.push(json!({"name": "more", "description": format!("Runs a tool that is not in the list. With only 'tool' it explains the arguments. Tools:\n{}", lines.join("\n")), "inputSchema": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object", "description": "arguments of that tool"}}, "required": ["tool"]}, "annotations": {"destructiveHint": false, "openWorldHint": false}, "execution": {"taskSupport": "optional"}}));
     l
 }
 
@@ -190,12 +251,18 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
             let want = std::env::var("TENON_AGENT").ok().or_else(|| p["_agent"].as_str().map(String::from)).unwrap_or_else(|| p["clientInfo"]["name"].as_str().unwrap_or("agent").to_string());
             let name = ss.unique(&want);
             ss.get(sid, &name);
+            let profile = p["_profile"].as_str().map(String::from).or_else(|| std::env::var("TENON_MCP_PROFILE").ok()).or_else(|| std::env::var("TENON_MCP_ALL").ok().map(|_| "all".into())).unwrap_or_default();
+            let groups = match parse_profile(&profile) {
+                Ok(g) => g,
+                Err(e) => return fail(-32602, e),
+            };
+            ss.1.lock().insert(sid.to_string(), groups.clone());
             // the client's version when we speak it, otherwise the newest we do; the client then decides
             let v = p["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
-            ok(json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}, "tasks": {"list": {}, "cancel": {}, "requests": {"tools": {"call": {}}}}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": INSTRUCTIONS}))
+            ok(json!({"protocolVersion": v, "capabilities": {"tools": {"listChanged": false}, "resources": {}, "prompts": {}, "tasks": {"list": {}, "cancel": {}, "requests": {"tools": {"call": {}}}}}, "serverInfo": {"name": "tenon", "title": "Tenon CAD", "version": env!("CARGO_PKG_VERSION")}, "instructions": instructions(&groups)}))
         }
         "ping" => ok(json!({})),
-        "tools/list" => ok(json!({"tools": tool_list()})),
+        "tools/list" => ok(json!({"tools": tool_list(&ss.groups(sid))})),
         "resources/list" => ok(json!({"resources": []})),
         "resources/templates/list" => ok(json!({"resourceTemplates": []})),
         "prompts/list" => ok(json!({"prompts": []})),
@@ -238,7 +305,7 @@ pub fn handle(e: &Arc<Engine>, ss: &Sessions, sid: &str, m: &Value) -> Option<Va
 }
 
 /// Bridges stdin and stdout to the server, starting one in the background when none is running.
-pub fn stdio(name: Option<String>) {
+pub fn stdio(name: Option<String>, profile: Option<String>) {
     let sid = tenon_core::doc::rand_id(16);
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let mut jobs = vec![];
@@ -251,6 +318,9 @@ pub fn stdio(name: Option<String>) {
         if m["method"] == "initialize" {
             if let Some(n) = &name {
                 m["params"]["_agent"] = json!(n);
+            }
+            if let Some(n) = &profile {
+                m["params"]["_profile"] = json!(n);
             }
         }
         let (out, sid) = (out.clone(), sid.clone());
@@ -286,11 +356,39 @@ mod tests {
         assert_eq!(terse(&v), "id: f1\nsize: [1,2.5,3]\nfaces (2): ref | center | r\n f1.end | [0,0,6] | -\n f1.e2 | - | 4\ndeep:\n a:\n  b: {c:1}");
         assert!(terse(&json!({"l": [{"a": {"b": [{"c": 1}]}}]})).contains("- a:"));
     }
+    /// Tokens an agent pays at the start of every session, about a quarter of the characters.
+    fn size(groups: &[&str]) -> usize {
+        serde_json::to_string(&tool_list(groups)).unwrap().len() + instructions(groups).len()
+    }
     #[test]
-    fn the_list_is_short_and_complete() {
-        let (a, b) = (all_tools(), tool_list());
-        let more = b.last().unwrap();
-        assert_eq!(b.len() - 1 + more["inputSchema"]["properties"]["tool"]["enum"].as_array().unwrap().len(), a.len());
-        assert!(serde_json::to_string(&b).unwrap().len() < 32_000, "{}", serde_json::to_string(&b).unwrap().len());
+    fn profiles_cover_every_tool_once() {
+        let names: Vec<&str> = tools::all().into_iter().map(|t| t.name).collect();
+        for g in PROFILES {
+            for n in g.1 {
+                assert!(names.contains(n), "profile {} lists {n}, which does not exist", g.0);
+            }
+        }
+        let every = PROFILES.iter().map(|g| g.0).collect::<Vec<_>>();
+        for n in &names {
+            assert_eq!(PROFILES.iter().filter(|g| g.1.contains(n)).count(), 1, "{n} must be in exactly one profile");
+        }
+        // every client reaches every tool, in the list or behind `more`
+        for groups in [vec!["model"], vec!["model", "assembly"], vec!["cam"], every.clone()] {
+            let l = tool_list(&groups);
+            let shown = l.iter().filter(|t| t["name"] != "more").count();
+            let behind: usize = l.iter().find(|t| t["name"] == "more").map_or(0, |m| m["description"].as_str().unwrap().lines().skip(1).map(|x| x.split_whitespace().count() - 1).sum());
+            assert_eq!(shown + behind, names.len(), "{groups:?}");
+        }
+        assert!(parse_profile("model,nonsense").is_err());
+        assert_eq!(parse_profile("").unwrap(), vec!["model"]);
+    }
+    #[test]
+    fn the_list_is_short() {
+        let model = size(&["model"]);
+        println!("model profile: {model} characters, all: {}", size(&PROFILES.iter().map(|g| g.0).collect::<Vec<_>>()));
+        assert!(model < 17_500, "the model profile grew to {model} characters");
+        let both = size(&["model", "assembly"]);
+        assert!(both < 35_000, "model and assembly grew to {both} characters");
+        assert!(serde_json::to_string(&all_tools()).unwrap().len() < 60_000);
     }
 }

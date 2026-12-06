@@ -53,8 +53,14 @@ fn main() {
     }
     let r: Result<(), String> = match a.first().map(|s| s.as_str()) {
         Some("mcp") => {
-            mcp::stdio(opt("--name"));
-            Ok(())
+            let profile = opt("--profile");
+            match profile.as_deref().map(mcp::parse_profile) {
+                Some(Err(e)) => Err(e),
+                _ => {
+                    mcp::stdio(opt("--name"), profile);
+                    Ok(())
+                }
+            }
         }
         Some("serve") => serve(opt("--port").and_then(|p| p.parse().ok()).unwrap_or(7717), background),
         Some("logs") => {
