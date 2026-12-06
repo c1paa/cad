@@ -208,6 +208,24 @@ export function Toolbar() {
   );
 }
 
+/** The document tabs. When they do not fit the width they scroll: two fingers on a trackpad, or the wheel. */
+function Tabs({ children, d }: { children: ComponentChildren; d: any }) {
+  const el = useRef<HTMLDivElement>(null);
+  // the tab that is open stays in sight
+  useEffect(() => { el.current?.querySelector<HTMLElement>("[data-on]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [S.docId.value, S.home.value, S.docs.value.length, d?.name]);
+  const wheel = (e: WheelEvent) => {
+    const t = el.current;
+    if (!t || t.scrollWidth <= t.clientWidth) return;
+    // a vertical wheel moves the tabs sideways as well; a trackpad already sends horizontal deltas
+    const dx = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!dx) return;
+    e.preventDefault();
+    t.scrollLeft += dx;
+  };
+  useEffect(() => { const t = el.current; t?.addEventListener("wheel", wheel, { passive: false }); return () => t?.removeEventListener("wheel", wheel); }, []);
+  return <div class="tabs" ref={el}>{children}</div>;
+}
+
 export function TopBar() {
   const d = S.doc.value, ppl = Object.values(S.people.value) as any[], now = Date.now();
   const ai = Object.entries(S.agents.value).filter(([, x]) => now - x < 120000).map(x => x[0]);
@@ -218,14 +236,15 @@ export function TopBar() {
       <button class="ib" title={t("Save")} aria-label={t("Save")} disabled={!d || d.may !== "edit"} onClick={() => d?.file ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()}><Icon n="save" size={17} /></button>
       <button class="ib" title={t("Undo")} aria-label={t("Undo")} disabled={!d?.can_undo} onClick={() => S.undo()}><Icon n="undo" size={17} /></button>
       <button class="ib" title={t("Redo")} aria-label={t("Redo")} disabled={!d?.can_redo} onClick={() => S.undo(true)}><Icon n="redo" size={17} /></button>
-      <div class="tabs">
+      <button class={"ib homebtn" + (S.home.value || !d ? " on" : "")} title={t("Home") + " (⌘0)"} aria-label={t("Home page")} onClick={() => (S.home.value = true)}><Icon n="home" size={17} /></button>
+      <Tabs d={d}>
         {S.docs.value.map(x => (
-          <div class={"tabx" + (x.id === S.docId.value ? " on" : "")} onMouseDown={() => x.id !== S.docId.value && S.show(x.id)} title={x.file ?? ""}>
+          <div class={"tabx" + (x.id === S.docId.value && !S.home.value ? " on" : "")} data-on={x.id === S.docId.value && !S.home.value ? "1" : undefined} onMouseDown={() => (x.id !== S.docId.value || S.home.value) && S.show(x.id)} title={x.file ?? ""}>
             <Icon n="bodies" size={14} /><span>{x.id === S.docId.value && d ? d.name : x.name}{((x.id === S.docId.value && d ? (d as any).branch : (x as any).branch) ?? "main") !== "main" && <small style={{ color: "var(--dim)", fontWeight: 400 }}> ⑂ {x.id === S.docId.value && d ? (d as any).branch : (x as any).branch}</small>}</span>{!x.file && <span style={{ color: "var(--accent)" }}>•</span>}
             <button aria-label={t("Close")} onMouseDown={async e => { e.stopPropagation(); await S.run("doc_close", { doc: x.id }); S.docId.value = null; S.loadState(); }}><Icon n="close" size={11} /></button>
           </div>
         ))}
-      </div>
+      </Tabs>
       <div class="drag" />
       {d && <button class="chip command-search" title={t("Search commands")} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={16} /><span>{t("Search commands")}</span></button>}
       {d && d.may !== "edit" && <button class="chip" style={{ color: "var(--accent)" }} title={lang.value === "ru" ? "Сделать свою копию, чтобы править" : "Make a copy of your own to change it"} onClick={async () => { const r = await S.run("doc_copy"); if (r) { await S.loadState(); S.show(r.doc); } }}><Icon n="eye" size={16} />{lang.value === "ru" ? (d.may === "view" ? "Только просмотр · сделать копию" : "Можно комментировать · сделать копию") : d.may === "view" ? "View only · make a copy" : "Comments only · make a copy"}</button>}
@@ -1272,11 +1291,11 @@ async function fromTemplate(tp: (typeof TEMPLATES)[number]) {
   S.show(r.doc);
 }
 
-export function Welcome() {
+export function Welcome({ over }: { over?: boolean }) {
   const drafts = useSignal<string[]>([]);
   useEffect(() => { api.tool("doc_list").then(r => (drafts.value = r.unsaved_drafts)).catch(() => {}); }, []);
   const ru = lang.value === "ru";
-  return <div class="empty"><div class="in">
+  return <div class={"empty" + (over ? " over" : "")}><div class="in">
     <div class="welcome-head"><div class="welcome-mark"><Icon n="tenon_mark" size={26} /></div><div><h1>Tenon</h1><p>{t("Sketch, build and assemble in 3D.")}</p></div></div>
     <div class="welcome-actions">
       <button class="card welcome-new" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New design")}</b><small>{t("Start with an empty model")}</small></button>

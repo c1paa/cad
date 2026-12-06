@@ -3,7 +3,7 @@
 import { signal, useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
-import { finishSketch, hint, vp } from "./commands";
+import { finishSketch, hint, sketchBox, vp } from "./commands";
 import { t } from "./i18n";
 import * as S from "./store";
 import { camTick } from "./viewport";
@@ -122,9 +122,7 @@ export function SketchLayer() {
     const f = frame(), v = vp.value;
     if (!f || !v) return;
     v.gridFrame = f;
-    const b = new (v.box.constructor as any)();
-    for (const e of view()?.entities ?? []) for (const l of e.lines) for (const q of l) b.expandByPoint({ x: f.o[0] + f.x[0] * q[0] + f.y[0] * q[1], y: f.o[1] + f.x[1] * q[0] + f.y[1] * q[1], z: f.o[2] + f.x[2] * q[0] + f.y[2] * q[1] });
-    v.lookAt(f, true, b.isEmpty() ? v.box : b);
+    v.lookAt(f, true, sketchBox(v, S.sketching.value!.id));
     setTool(S.sketching.value!.tool);
     return () => { v.gridFrame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; v.invalidate(); skSel.value = []; live.value = null; pts.value = []; editing.value = null; };
   }, []);
