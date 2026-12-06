@@ -25,3 +25,11 @@ that its own solution fails is a broken check, and a solution that stops working
 
 The last line of the output is a JSON summary: tasks solved, their share and the failed checks.
 Publish it with the model, the date and the Tenon version.
+
+## Large assemblies
+
+`cargo run -p tenon-core --release --example big_assembly -- 500 20` builds an assembly of 500 instances of 20
+different plates (box, four holes, rounded corners), then measures saving, opening, describing, the mass of everything,
+recomputing after one change and meshing everything for the window. The last line is a JSON summary to compare
+between versions. On an M-series Mac with Tenon 0.1: open 0.2 s, describe 0.85 s, mass 0.73 s, a change 0.07 s,
+meshes 0.19 s. Frame rate in the window is not measured here.
