@@ -4,6 +4,27 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Motion Clip": "Ролик движения", "Run an assembly motion study.": "Проверьте движение сборки.",
+  "Turn a saved motion study into an animation.": "Создайте анимацию из сохранённого расчёта движения.",
+
+  "Browse more tools": "Другие инструменты", "Scroll tools left": "Прокрутить инструменты влево", "Scroll tools right": "Прокрутить инструменты вправо",
+  "Click a flat face where you want the center of the hole.": "Щёлкните по плоской грани там, где нужен центр отверстия.",
+  "Click again on the same face to add another hole.": "Щёлкните ещё раз по той же грани, чтобы добавить отверстие.",
+
+  "Draw a 2D profile on a plane or flat face.": "Нарисуйте профиль на плоскости или плоской грани.",
+  "Give a profile depth in a straight line.": "Выдавите профиль по прямой.",
+  "Spin a profile around an axis.": "Поверните профиль вокруг оси.",
+  "Carry a profile along a path.": "Проведите профиль вдоль траектории.",
+  "Blend between two or more profiles.": "Создайте переход между двумя или несколькими профилями.",
+  "Drill into a flat face. Choose the diameter and depth.": "Выберите плоскую грань, затем задайте диаметр и глубину отверстия.",
+  "Hollow out a solid and set the wall thickness.": "Сделайте тело полым и задайте толщину стенок.",
+  "Round an edge with a radius.": "Скруглите ребро заданным радиусом.",
+  "Cut a straight bevel along an edge.": "Срежьте ребро прямой фаской.",
+
+  Recognize: "Распознать", Workspaces: "Рабочие пространства", "More commands": "Другие команды", "Model tree": "Дерево модели", "Expand model tree": "Развернуть дерево модели", "Collapse model tree": "Свернуть дерево модели",
+  Timeline: "Лента операций", "New operations appear here": "Здесь появятся операции",
+  "Sketch, build and assemble in 3D.": "Рисуйте эскизы, создавайте детали и собирайте их в 3D.", "New design": "Новая модель", "Start with an empty model": "Начать с пустой модели", "Learn the basics": "Освоить основы", "Start from an example": "Начать с примера",
+
   Solid: "Тело", Sketch: "Эскиз", Assemble: "Сборка", Inspect: "Анализ", Insert: "Вставка", Create: "Создать", Modify: "Изменить", Construct: "Вспомогательное", Pattern: "Массив", Primitives: "Примитивы",
   Constraints: "Зависимости", Finish: "Готово", "Finish Sketch": "Завершить эскиз", Extrude: "Выдавить", Revolve: "Вращение", Sweep: "Сдвиг", Loft: "Лофт", Coil: "Спираль", Pipe: "Труба", "Take apart": "Разнести детали", Mouse: "Мышь", "Like Fusion": "Как в Fusion", "Like Onshape": "Как в Onshape", "Like SolidWorks": "Как в SolidWorks", "Two fingers on the trackpad turn the view": "Два пальца на трекпаде вращают вид", "Left / right drag": "Левая / правая кнопка", Turn: "вращение", "Middle drag, Shift+right": "Средняя, Shift+правая", "Move view": "перемещение", "Wheel, pinch": "Колесо, щипок", Zoom: "масштаб", "Shift+left drag": "Shift+левая", "Select in a box": "Выбор рамкой", "Shift+middle drag": "Shift+средняя", "Middle drag": "Средняя кнопка", "Left drag": "Левая кнопка", "Right drag": "Правая кнопка", "Ctrl+right, middle drag": "Ctrl+правая, средняя", "Ctrl+middle drag": "Ctrl+средняя", "Shift+middle drag, wheel": "Shift+средняя, колесо", "Add point": "Добавить точку", Points: "Точки", Wall: "Стенка", Box: "Блок", Cylinder: "Цилиндр", Sphere: "Сфера", Torus: "Тор",
   Hole: "Отверстие", Fillet: "Скругление", Chamfer: "Фаска", Shell: "Оболочка", Draft: "Уклон", Thicken: "Утолщение", "Press Pull": "Тянуть", "Delete Face": "Удалить грань", Combine: "Объединить", Split: "Разделить", "Move/Copy": "Сдвинуть/Копия", Scale: "Масштаб",
