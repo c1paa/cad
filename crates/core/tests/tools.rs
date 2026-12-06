@@ -1217,3 +1217,34 @@ fn a_part_is_milled_into_gcode() {
         "{r}"
     );
 }
+
+#[test]
+fn a_part_is_dragged_the_way_its_joint_lets_it() {
+    let a = A::new("drag");
+    a.ok("doc_new", json!({"name": "Hinge"}));
+    let b = a.ok("component_add", json!({"name": "Base"}));
+    a.ok("feature_add", json!({"component": "Base", "type": "box", "params": {"size": [60, 40, 10]}}));
+    a.ok("feature_add", json!({"component": "Base", "type": "hole", "params": {"on": {"faces": {"normal": "Z"}}, "at": [[20, 0]], "screw": "M6"}}));
+    a.ok("instance_edit", json!({"instance": b["instance"], "fixed": true}));
+    a.ok("component_add", json!({"name": "Arm"}));
+    a.ok("feature_add", json!({"component": "Arm", "type": "box", "params": {"size": [50, 12, 5], "at": [20, 0, 0]}}));
+    a.ok("feature_add", json!({"component": "Arm", "type": "hole", "params": {"on": {"faces": {"normal": "Z"}}, "at": [[0, 0]], "screw": "M6"}}));
+    let edge = |side: &str| json!({"edges": {"type": "circle", (side): "Z"}});
+    a.ok("joint_add", json!({"type": "revolute", "a": {"on": "Base", "ref": edge("max")}, "b": {"on": "Arm", "ref": edge("min")}, "name": "pin"}));
+    // the far end of the arm, pulled a quarter turn round the pin
+    let r = a.ok("instance_drag", json!({"instance": "Arm", "from": [50, 0, 12], "to": [20, 30, 12]}));
+    let g = r["values"]["rot"].as_f64().unwrap();
+    assert!((g.abs() - 90.0).abs() < 0.5, "{r}");
+    near(&r["at"][0], 20.0);
+    near(&r["at"][1], 30.0);
+    near(&r["at"][2], 12.0);
+    // pulled up, it stays on the pin
+    let r = a.ok("instance_drag", json!({"instance": "Arm", "from": r["at"], "ray": {"o": [20, 30, 100], "d": [0, 0, -1]}}));
+    near(&r["at"][2], 12.0);
+    assert!(a.err("instance_drag", json!({"instance": "Base", "from": [0, 0, 10], "to": [10, 0, 10]})).contains("fixed"));
+    // a loose part goes where it is pulled
+    let l = a.ok("component_add", json!({"name": "Loose"}));
+    a.ok("feature_add", json!({"component": "Loose", "type": "box", "params": {"size": [5, 5, 5]}}));
+    let r = a.ok("instance_drag", json!({"instance": l["instance"], "from": [0, 0, 5], "to": [10, 0, 5]}));
+    assert_eq!(r["moved"], "free");
+}

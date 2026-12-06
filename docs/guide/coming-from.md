@@ -6,7 +6,11 @@ what works differently. In the window, Cmd+K finds a command by its name in thos
 ## Settings to change first
 
 - **Mouse.** Settings → Mouse: like Fusion (middle moves, Shift+middle turns), like Onshape (right turns, middle moves), or
-  like SolidWorks (middle turns, Ctrl+middle moves, Shift+middle zooms). In those three, a left drag selects in a box.
+  like SolidWorks (middle turns, Ctrl+middle moves, Shift+middle zooms). Tenon's own turns with the right button or two
+  fingers on a trackpad. In all of them a left drag (one finger) selects in a box, and on a part of the open assembly it
+  moves the part the way its joints let it: a revolute turns, a slider slides, a loose part follows the pointer.
+- **Tabs.** The toolbar has tabs as in Fusion: Solid, Surfaces, Sheet Metal, Assemble, Inspect, Simulation, Manufacture
+  and Drawings.
 - **Keys.** Shift+/ shows every shortcut. The layout there can be Fusion's (Q press pull, P project) or Onshape's (Shift+E
   extrude, U use, Q construction). Click a key to change it.
 - **Trackpad.** Two fingers move the view, pinch zooms, Shift+two fingers turn it. Settings can make two fingers turn instead.

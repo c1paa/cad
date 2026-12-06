@@ -384,6 +384,28 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     out
 }
 
+/// Where a joint sits in its assembly and how far it is moved now: frame A placed with its instance,
+/// the two sides (instance ids, None for the assembly itself), its freedoms and their values.
+pub struct Axis {
+    pub a: Option<String>,
+    pub b: Option<String>,
+    pub frame: Frame,
+    pub free: &'static [&'static str],
+    pub values: BTreeMap<String, f64>,
+}
+pub fn joint_axis(view: &View, results: &Results, placed: &Placed, asm_id: &str, joint: &Joint) -> Result<Axis, String> {
+    let asm = view.comps.get(asm_id).ok_or("no such assembly")?;
+    let (a, fa) = side(view, results, asm, &joint.p.get("a").cloned().unwrap_or(Value::Null))?;
+    let (b, fb) = side(view, results, asm, &joint.p.get("b").cloned().unwrap_or(Value::Null))?;
+    let j = build(joint, a.clone(), b.clone(), fa, fb, &view.scope())?;
+    let xa = a.as_ref().and_then(|i| placed.xf.get(i).copied()).unwrap_or(Xf::IDENTITY);
+    let mut values: BTreeMap<String, f64> = j.val.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+    if let Some(s) = placed.values.get(&joint.id) {
+        values.extend(s.iter().map(|(k, v)| (k.clone(), *v)));
+    }
+    Ok(Axis { a, b, frame: xa.frame_xf(&j.fa), free: j.free, values })
+}
+
 fn build<'a>(j: &'a Joint, a: Option<String>, b: Option<String>, fa: Frame, fb: Frame, scope: &Scope) -> Result<J<'a>, String> {
     let null = Value::Null;
     let get = |k: &str| j.p.get(k).unwrap_or(&null);

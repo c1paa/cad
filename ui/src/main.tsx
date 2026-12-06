@@ -72,6 +72,13 @@ function Canvas() {
       (document.activeElement as HTMLElement)?.blur?.();
       const [x, y] = pos(e);
       drag = { x: e.clientX, y: e.clientY, sx: x, sy: y, b: e.button, moved: false, mode: Keys.dragMode(Keys.mouse.value, e.button, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, inCommand: !!S.cmd.value }) };
+      if (drag.mode === "select") {
+        // on a part of the open assembly the drag moves it the way its joints let it, elsewhere it draws a box
+        const s = S.doc.value && !S.sketching.value ? v.pick(x, y, C.allowed()) : null, a = S.active.value;
+        const inst = s && s.path && s.path !== a.path ? S.comp.value?.instances.find(i => i.id === C.direct(s.path)) : null, hit = inst && !inst.fixed ? v.hitPoint(x, y) : null;
+        if (inst && hit) { const inv = v.xfOf(a.path).clone().invert(); drag = { ...drag, mode: "part", inst: inst.id, name: inst.name, from: hit.applyMatrix4(inv).toArray(), inv }; }
+        else drag.mode = "box";
+      }
       dom.setPointerCapture(e.pointerId);
     };
     const move = (e: PointerEvent) => {
@@ -82,6 +89,15 @@ function Canvas() {
         if (!drag.moved) { drag.moved = true; S.hover.value = null; }
         if (S.sketching.value && drag.b === 0) return;
         if (drag.mode === "box") { selBox.value = [drag.sx, drag.sy, x, y]; return; }
+        if (drag.mode === "part") {
+          const r = v.ray(x, y), o = r.origin.clone().applyMatrix4(drag.inv), d = r.direction.clone().transformDirection(drag.inv), g = drag;
+          g.next = { o: o.toArray(), d: d.toArray() };
+          if (!g.on && !g.dead) {
+            g.on = true;
+            (async () => { while (g.next && !g.dead) { const ray = g.next; g.next = null; const q = await S.run("instance_drag", { instance: g.inst, from: g.from, ray, label: `${t("Move")}: ${g.name}` }); if (q?.at) g.from = q.at; else g.dead = true; } g.on = false; })();
+          }
+          return;
+        }
         if (drag.mode === "orbit") v.orbit(dx, dy); else if (drag.mode === "pan") v.pan(dx, dy); else if (drag.mode === "zoom") v.zoom(Math.exp(dy * 0.01), drag.sx, drag.sy);
         drag.x = e.clientX; drag.y = e.clientY;
         return;
@@ -305,7 +321,7 @@ function App() {
       if (k === "?" && !S.cmd.value) return run(() => (S.dialog.value = { kind: "keys" }));
       const p = Keys.pressed(e);
       if (!p) return;
-      const tb = P.toolbar(), l = (S.sketching.value ? ["Sketch"] : ["Solid", "Assemble", "Inspect"]).flatMap(q => tb[q].flatMap(g => g[1])).find(a => a.key === p);
+      const tb = P.toolbar(), l = (S.sketching.value ? ["Sketch"] : P.TABS).flatMap(q => tb[q].flatMap(g => g[1])).find(a => a.key === p);
       if (!l && p === "s" && !S.cmd.value) return run(() => (S.panel.value = "palette"));
       if (l && !S.cmd.value) run(l.run);
     };
