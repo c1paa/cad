@@ -265,7 +265,13 @@ export function Toolbar() {
 function Tabs({ children, d }: { children: ComponentChildren; d: any }) {
   const el = useRef<HTMLDivElement>(null);
   // the tab that is open stays in sight
-  useEffect(() => { el.current?.querySelector<HTMLElement>("[data-on]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [S.docId.value, S.home.value, S.docs.value.length, d?.name]);
+  useEffect(() => {
+    // scrolls the strip only: scrollIntoView would move the whole window with it
+    const t = el.current, x = t?.querySelector<HTMLElement>("[data-on]");
+    if (!t || !x) return;
+    if (x.offsetLeft < t.scrollLeft) t.scrollLeft = x.offsetLeft - 4;
+    else if (x.offsetLeft + x.offsetWidth > t.scrollLeft + t.clientWidth) t.scrollLeft = x.offsetLeft + x.offsetWidth - t.clientWidth + 4;
+  }, [S.docId.value, S.home.value, S.docs.value.length, d?.name]);
   const wheel = (e: WheelEvent) => {
     const t = el.current;
     if (!t || t.scrollWidth <= t.clientWidth) return;

@@ -153,7 +153,7 @@ export function SketchLayer() {
     v.gridFrame = f;
     v.lookAt(f, true, sketchBox(v, S.sketching.value!.id));
     setTool(S.sketching.value!.tool);
-    return () => { v.gridFrame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; v.invalidate(); skSel.value = []; live.value = null; pts.value = []; editing.value = null; noTyping(); dimDrag.value = null; };
+    return () => { v.gridFrame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; v.invalidate(); skSel.value = []; live.value = null; pts.value = []; editing.value = null; noTyping(); dimDrag.value = null; hint.value = ""; };
   }, []);
   useSignalEffect(() => { S.doc.value; if (!down.current) live.value = null; });
   camTick.value;
