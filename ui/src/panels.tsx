@@ -10,6 +10,7 @@ import { constrain, defineSketch, mirrorSel, offsetSel, setTool, toggleConstruct
 import * as Keys from "./keys";
 import * as Lesson from "./lesson";
 import * as S from "./store";
+import * as Studio from "./studio";
 import type { Comp, Feature, Sel } from "./store";
 import { camTick, THREE, Viewport } from "./viewport";
 
@@ -26,7 +27,7 @@ const K = (id: string, label: string, key?: string): Act => ({ id, label, icon: 
 const Z = (id: string): Act => ({ id, label: id === "hv" ? "Horizontal / Vertical" : id, icon: id, run: () => { constrain(id); } });
 
 /** The tabs of the toolbar, left to right; Sketch shows while a sketch is open. */
-export const TABS = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Manufacture", "Drawings"];
+export const TABS = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Render", "Manufacture", "Drawings"];
 export function toolbar(): Record<string, [string, Act[], number][]> {
   const tb = bar();
   for (const groups of Object.values(tb)) for (const g of groups) g[1] = g[1].map(a => ({ ...a, key: Keys.keyOf(a.id, a.key) }));
@@ -69,6 +70,10 @@ function bar(): Record<string, [string, Act[], number][]> {
     Manufacture: [
       ["Milling", [A("cam", "Milling", "cam", () => (S.dialog.value = { kind: "cam" }))], 1],
       ["Cutting", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
+    ],
+    Render: [
+      ["Picture", [A("photo", "Photo render", "render", Studio.togglePhoto, "shift+r")], 1],
+      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion", "motion", () => Studio.openAnim("motion"))], 4],
     ],
     Drawings: [
       ["Document", [A("drawing", "Drawing", "drawing", () => (S.dialog.value = { kind: "drawing" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
@@ -127,7 +132,7 @@ export function Toolbar() {
       {(tb[cur] ?? []).map(([name, acts, n]) => (
         <div class="grp">
           <div class="row">
-            {acts.slice(0, n).map(a => <button data-id={a.id} class={"tb" + (Lesson.lit.value === a.id ? " hl" : "") + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
+            {acts.slice(0, n).map(a => <button data-id={a.id} class={"tb" + (Lesson.lit.value === a.id ? " hl" : "") + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value)) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
           </div>
           <button class="cap" onClick={e => { const r = (e.currentTarget as Element).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}{acts.length > n ? " ▾" : ""}</button>
         </div>

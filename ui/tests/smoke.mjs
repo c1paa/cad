@@ -92,6 +92,14 @@ await step("the toolbar tabs switch, Manufacture has milling", async () => {
   await page.locator('.ws button', { hasText: /^(Solid|Тело)$/ }).click();
   await page.locator('.tb[data-id="extrude"]').waitFor({ timeout: 3000 });
 });
+await step("the render tab plays a turntable and closes it", async () => {
+  await page.locator('.ws button', { hasText: /^(Render|Рендер)$/ }).click();
+  await page.locator('.tb[data-id="turntable"]').click();
+  await page.locator('.pane.anim').waitFor({ timeout: 3000 });
+  await page.locator('.pane.anim input[type=range]').fill("4");
+  await page.locator('.pane.anim button[aria-label="Закрыть"], .pane.anim button[aria-label="Close"]').click();
+  await page.locator('.ws button', { hasText: /^(Solid|Тело)$/ }).click();
+});
 await step("zebra and curvature draw without shader errors", async () => {
   for (const look of ["zebra", "curvature", ""]) {
     await page.evaluate(l => { const S = window.__tenon.S; S.opts.value = { ...S.opts.value, look: l }; }, look);

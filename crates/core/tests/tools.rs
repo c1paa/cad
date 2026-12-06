@@ -1386,3 +1386,46 @@ fn a_long_analysis_can_be_watched_and_stopped() {
     assert!(t.join().unwrap().contains("stopped"));
     assert_eq!(a.ok("jobs", json!({"doc": d}))["running"], json!([]));
 }
+
+#[test]
+fn an_animation_is_kept_with_eased_keys() {
+    let a = A::new("animation");
+    a.ok("doc_new", json!({"name": "Show"}));
+    for (n, x) in [("base", 0), ("lid", 30)] {
+        a.ok("component_add", json!({"name": n, "at": [x, 0, 0]}));
+        a.ok("feature_add", json!({"component": n, "type": "box", "params": {"size": [20, 20, 20]}}));
+    }
+    // a turntable goes once round: the last key is 360 degrees on from the first
+    let r = a.ok("animation", json!({"name": "spin", "preset": "turntable", "seconds": 4}));
+    assert_eq!(r["saved"], "spin", "{r}");
+    let s = a.ok("animation", json!({"name": "spin"}));
+    let k = s["keys"].as_array().unwrap();
+    assert_eq!((k.len(), s["seconds"].as_f64()), (2, Some(4.0)), "{s}");
+    near(&json!(k[1]["yaw"].as_f64().unwrap() - k[0]["yaw"].as_f64().unwrap()), 360.0);
+    assert_eq!(k[0]["ease"], "linear");
+    // keys by hand, out of order, by named views: the camera takes the short way round
+    a.ok("animation", json!({"name": "apart", "seconds": 3, "keys": [{"t": 3, "view": "iso2", "explode": 0}, {"t": 0, "view": "iso", "explode": 0}, {"t": 1.5, "view": [0, -1, 0.2], "explode": 1.2, "size": 80}]}));
+    let s = a.ok("animation", json!({"name": "apart"}));
+    let k = s["keys"].as_array().unwrap();
+    assert_eq!(k.iter().map(|x| x["t"].as_f64().unwrap()).collect::<Vec<_>>(), vec![0.0, 1.5, 3.0]);
+    near(&k[0]["yaw"], -45.0);
+    near(&k[1]["yaw"], -90.0);
+    near(&k[2]["yaw"], -135.0);
+    assert_eq!((k[1]["size"].as_f64(), k[1]["explode"].as_f64()), (Some(80.0), Some(1.2)));
+    // what is wrong is said
+    assert!(a.err("animation", json!({"name": "x", "seconds": 2, "keys": [{"t": 5}]})).contains("outside 0..2"));
+    assert!(a.err("animation", json!({"name": "x", "keys": [{"t": 0, "view": "sideways"}]})).contains("unknown view"));
+    assert!(a.err("animation", json!({"name": "x", "preset": "motion"})).contains("motion study"));
+    assert!(a.err("animation", json!({"name": "nope"})).contains("Kept: spin, apart"));
+    // listed, deleted
+    assert_eq!(a.ok("animation", json!({}))["animations"].as_array().unwrap().len(), 2);
+    a.ok("animation", json!({"action": "delete", "name": "spin"}));
+    assert_eq!(a.ok("animation", json!({"action": "list"}))["animations"].as_array().unwrap().len(), 1);
+    // a render from the window is written where people chose; nothing but pictures and videos
+    let p = std::env::temp_dir().join(format!("tenon-media-{}.png", std::process::id()));
+    let w = a.ok("media_save", json!({"path": p, "data": "data:image/png;base64,iVBORw0KGgo="}));
+    assert_eq!(std::fs::read(&p).unwrap(), b"\x89PNG\r\n\x1a\n");
+    assert_eq!(w["kb"], 1);
+    let _ = std::fs::remove_file(&p);
+    assert!(a.err("media_save", json!({"path": "/tmp/x.sh", "data": "aGk="})).contains("pictures and videos only"));
+}

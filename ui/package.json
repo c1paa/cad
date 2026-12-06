@@ -11,7 +11,9 @@
   "dependencies": {
     "@preact/signals": "^2.11.4",
     "preact": "^11.2.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "three-gpu-pathtracer": "0.0.28",
+    "three-mesh-bvh": "0.10.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

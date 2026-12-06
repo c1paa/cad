@@ -11,6 +11,8 @@ import * as Keys from "./keys";
 import { SketchLayer } from "./sketcher";
 import * as Lesson from "./lesson";
 import { LessonPane } from "./lesson";
+import { explodeOffsets } from "./explode";
+import * as Studio from "./studio";
 import * as S from "./store";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
@@ -190,7 +192,7 @@ function Canvas() {
       {S.doc.value ? <>
         {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
         <Handle /><MoveTool />
-        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
+        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><Studio.PhotoPanel /><Studio.AnimPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
         {h && <div class="pane hint">{h}</div>}
         {selBox.value && <div class="selbox" style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
@@ -347,10 +349,4 @@ effect(() => {
   const e = ev && S.doc.value?.explodes?.find(x => x.name === ev.name);
   if (e) v?.explodeBy(explodeOffsets(e.steps, ev!.t)); else v?.explode(k);
 });
-/** How far each part has moved after t steps of a kept exploded view; a fraction plays a step part way. */
-export function explodeOffsets(steps: { parts: string[]; move: number[] }[], t: number) {
-  const o: Record<string, number[]> = {};
-  steps.forEach((s, i) => { const k = Math.min(1, Math.max(0, t - i)); if (k > 0) for (const p of s.parts) { const q = (o[p] ??= [0, 0, 0]); for (let j = 0; j < 3; j++) q[j] += s.move[j] * k; } });
-  return o;
-}
 render(<App />, document.getElementById("app")!);

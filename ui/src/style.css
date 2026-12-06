@@ -114,3 +114,15 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 @media (prefers-reduced-motion: reduce) { .tb.hl, .finish.hl { animation: none; } }
 .drw { display: grid; grid-template-columns: 260px 1fr; gap: 12px; min-height: 420px; } .drw-opts { display: flex; flex-direction: column; gap: 4px; overflow: auto; max-height: 70vh; } .drw-opts .row { display: flex; gap: 6px; align-items: center; } .drw-sheet { background: #fff; border: 1px solid var(--line); border-radius: 6px; overflow: auto; } .drw-sheet svg { width: 100%; height: auto; display: block; } @media (max-width: 760px) { .drw { grid-template-columns: 1fr; } }
 .modes { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* render tab: the traced picture over the view, the animation strip at the bottom */
+.view canvas.photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; background: var(--bg); }
+.meter { height: 4px; border-radius: 2px; background: var(--hov); overflow: hidden; } .meter > div { height: 100%; background: var(--accent); transition: width .2s; }
+.pane.anim { left: 50%; transform: translateX(-50%); bottom: 64px; width: min(760px, calc(100% - 32px)); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.pane.anim .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .pane.anim .sp { flex: 1; }
+.pane.anim select, .pane.anim input[type=number] { height: 24px; }
+.pane.anim .chip.pri { background: var(--accent); color: #fff; }
+.pane.anim .track { position: relative; flex: 1; min-width: 160px; height: 26px; display: flex; align-items: center; }
+.pane.anim .track input { width: 100%; margin: 0; }
+.pane.anim .key { position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border-radius: 2px; background: var(--dim); border: 1px solid var(--pane); padding: 0; }
+.pane.anim .key.on, .pane.anim .key:hover { background: var(--accent); }
