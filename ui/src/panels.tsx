@@ -34,7 +34,7 @@ function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("sheet_metal"), F("flange"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
-      ["Surface", [F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch"), F("stitch")], 3],
+      ["Surface", [F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch"), F("trim_surface"), F("extend_surface"), F("stitch")], 3],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 2],
@@ -929,6 +929,8 @@ const ALIASES: Record<string, string[]> = {
   surface_revolve: ["Fusion: Revolve (surface)", "Onshape: Revolve surface", "SolidWorks: Revolved Surface"],
   surface_loft: ["Fusion: Loft (surface)", "Onshape: Loft surface", "SolidWorks: Lofted Surface", "boundary surface"],
   patch: ["Fusion: Patch", "Onshape: Fill", "SolidWorks: Filled Surface", "fill"],
+  trim_surface: ["Fusion: Trim", "Onshape: Split (surface)", "SolidWorks: Trim Surface", "cut surface"],
+  extend_surface: ["Fusion: Extend", "Onshape: Extend surface", "SolidWorks: Extend Surface"],
   stitch: ["Fusion: Stitch", "Onshape: Enclose", "SolidWorks: Knit Surface", "knit", "sew"],
   flange: ["Fusion: Flange on edge", "Onshape: Flange", "SolidWorks: Edge Flange"],
   offset_face: ["Fusion: Press Pull", "Onshape: Move face", "SolidWorks: Move Face", "push pull"],

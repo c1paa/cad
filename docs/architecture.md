@@ -94,7 +94,7 @@ browser test of the window in CI. Then: pipes through points in space, mouse sch
 box selection, command search by their names and a guide for people coming from them, assemblies taken apart in the view,
 more standard fasteners, and a first lesson inside the window. Then: sheet metal flanges on edges, exploded views kept as
 steps (played in the window, drawn on sheets), parts built against their neighbours in the assembly, and the browser test of
-the window passing end to end. Then: surfaces (extruded, revolved and lofted sheets, patches) stitched into solids
+the window passing end to end. Then: surfaces (extruded, revolved and lofted sheets, patches, trim and extend) stitched into solids
 or thickened.
 
 1. Try the Fusion add-in and the Onshape import on real projects and fix what they show.

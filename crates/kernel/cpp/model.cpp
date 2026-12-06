@@ -32,6 +32,8 @@
 #include <BRepGProp.hxx>
 #include <BRepGProp_Face.hxx>
 #include <BRepLib.hxx>
+#include <BRepTools_ReShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -66,7 +68,11 @@
 #include <gp_Circ.hxx>
 #include <gp_Elips.hxx>
 #include <gp_GTrsf.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <Geom2d_Curve.hxx>
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <cmath>
 #include <map>
 #include <set>
@@ -1082,6 +1088,152 @@ TnShape* tn_loft_surface(const TnShape* const* sec, int n, int ruled, const char
     TopoDS_Shape g;
     try { g = mk.GeneratedFace(ee.Current()); } catch (...) {}
     if (!g.IsNull() && sec[0]->names.IsBound(ee.Current()) && al.Contains(g)) bind_once(r->names, g, px + "." + sec[0]->names.Find(ee.Current()));
+  }
+  return finish(r, prefix);
+  TN_CATCH(nullptr)
+}
+
+// A point that lies on the face, not in a hole or outside a trimmed boundary.
+static gp_Pnt face_point(const TopoDS_Face& f) {
+  double u0, u1, v0, v1; BRepTools::UVBounds(f, u0, u1, v0, v1);
+  BRepAdaptor_Surface a(f);
+  for (int k = 0; k < 5; k++) for (int i = 0; i <= 2 * k; i++) for (int j = 0; j <= 2 * k; j++) {
+    double u = u0 + (u1 - u0) * (i + 0.5) / (2 * k + 1), v = v0 + (v1 - v0) * (j + 0.5) / (2 * k + 1);
+    BRepClass_FaceClassifier c(f, gp_Pnt2d(u, v), 1e-7);
+    if (c.State() == TopAbs_IN) return a.Value(u, v);
+  }
+  return a.Value((u0 + u1) / 2, (v0 + v1) / 2);
+}
+
+// Which side of a tool a point is on: the sign along the tool's normal at the nearest point.
+static double side_of(const gp_Pnt& p, const TopoDS_Shape& tool) {
+  BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), tool);
+  if (!d.IsDone() || d.NbSolution() == 0) return 0;
+  gp_Pnt q = d.PointOnShape2(1);
+  gp_Vec n;
+  if (d.SupportTypeShape2(1) == BRepExtrema_IsInFace) {
+    TopoDS_Face f = TopoDS::Face(d.SupportOnShape2(1));
+    double u, v; d.ParOnFaceS2(1, u, v);
+    BRepAdaptor_Surface a(f); gp_Pnt x; gp_Vec du, dv; a.D1(u, v, x, du, dv);
+    n = du.Crossed(dv);
+    if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+  } else {
+    // nearest to an edge or a corner of the tool: use the normal of the first face found there
+    TopExp_Explorer e(tool, TopAbs_FACE);
+    if (!e.More()) return 0;
+    TopoDS_Face f = TopoDS::Face(e.Current());
+    BRepAdaptor_Surface a(f); double u = (a.FirstUParameter() + a.LastUParameter()) / 2, v = (a.FirstVParameter() + a.LastVParameter()) / 2;
+    gp_Pnt x; gp_Vec du, dv; a.D1(u, v, x, du, dv);
+    n = du.Crossed(dv);
+    if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+  }
+  return gp_Vec(q, p).Dot(n);
+}
+
+// Cuts a sheet with a tool and keeps the pieces on one side: the side the tool's normal points to
+// (the other with flip), or the piece nearest to a given point.
+TnShape* tn_trim(const TnShape* s, const TnShape* tool, const double keep[3], int has_keep, int flip, const char* prefix) {
+  TN_TRY
+  std::string px = prefix;
+  ShapeList la, lt; la.Append(s->s); lt.Append(tool->s);
+  BRepAlgoAPI_Splitter mk;
+  mk.SetArguments(la); mk.SetTools(lt); mk.SetNonDestructive(true);
+  mk.Build();
+  if (!mk.IsDone() || mk.HasErrors()) TN_FAIL("trim failed");
+  TopoDS_Shape res = mk.Shape();
+  ShapeMap fm; TopExp::MapShapes(res, TopAbs_FACE, fm);
+  TopTools_IndexedDataMapOfShapeListOfShape ef; TopExp::MapShapesAndAncestors(res, TopAbs_EDGE, TopAbs_FACE, ef);
+  auto on_tool = [&](const TopoDS_Shape& e) {
+    BRepAdaptor_Curve c(TopoDS::Edge(e));
+    gp_Pnt m = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+    BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(m).Vertex(), tool->s);
+    return d.IsDone() && d.NbSolution() > 0 && d.Value() < 1e-4;
+  };
+  std::vector<int> up(fm.Extent() + 1);
+  for (size_t i = 0; i < up.size(); i++) up[i] = (int)i;
+  std::function<int(int)> root = [&](int i) { return up[i] == i ? i : up[i] = root(up[i]); };
+  for (int i = 1; i <= ef.Extent(); i++) {
+    const ShapeList& l = ef(i);
+    if (on_tool(ef.FindKey(i))) continue;
+    int a = -1;
+    for (ShapeList::Iterator it(l); it.More(); it.Next()) {
+      int k = fm.FindIndex(it.Value());
+      if (a < 0) a = k; else up[root(k)] = root(a);
+    }
+  }
+  std::map<int, std::vector<int>> comps;
+  for (int i = 1; i <= fm.Extent(); i++) comps[root(i)].push_back(i);
+  if (comps.size() < 2) TN_FAIL("the tool does not cut the surface");
+  std::set<int> kept;
+  if (has_keep) {
+    BRepBuilderAPI_MakeVertex kv(gp_Pnt(keep[0], keep[1], keep[2]));
+    double best = 1e300; int bk = -1;
+    for (auto& c : comps) for (int f : c.second) {
+      BRepExtrema_DistShapeShape d(kv.Vertex(), fm(f));
+      if (d.IsDone() && d.Value() < best) { best = d.Value(); bk = c.first; }
+    }
+    kept.insert(bk);
+  } else {
+    for (auto& c : comps) {
+      double sd = side_of(face_point(TopoDS::Face(fm(c.second[0]))), tool->s);
+      if ((sd > 0) != (flip != 0) && std::fabs(sd) > 1e-9) kept.insert(c.first);
+    }
+  }
+  if (kept.empty()) TN_FAIL("nothing of the surface is on that side of the tool");
+  TopoDS_Shell sh; BRep_Builder b; b.MakeShell(sh);
+  for (int k : kept) for (int f : comps[k]) b.Add(sh, fm(f));
+  TnShape* r = new TnShape; r->s = sh;
+  ShapeMap al = alive_of(r->s);
+  carry(*s, mk, al, r->names);
+  return finish(r, prefix);
+  TN_CATCH(nullptr)
+}
+
+// Makes a sheet larger past the given boundary edges, along the surface.
+TnShape* tn_extend(const TnShape* s, const int* edges, int n, double dist, const char* prefix) {
+  TN_TRY
+  ShapeMap em; TopExp::MapShapes(s->s, TopAbs_EDGE, em);
+  TopTools_IndexedDataMapOfShapeListOfShape ef; TopExp::MapShapesAndAncestors(s->s, TopAbs_EDGE, TopAbs_FACE, ef);
+  // per face: which of its four parameter bounds to extend
+  std::map<int, std::array<bool, 4>> want;
+  ShapeMap fm; TopExp::MapShapes(s->s, TopAbs_FACE, fm);
+  for (int i = 0; i < n; i++) {
+    if (edges[i] < 0 || edges[i] >= em.Extent()) TN_FAIL("edge index out of range");
+    const TopoDS_Edge& e = TopoDS::Edge(em(edges[i] + 1));
+    const ShapeList& l = ef.FindFromKey(e);
+    if (l.Extent() != 1) TN_FAIL("only an open edge of a surface can be extended");
+    TopoDS_Face f = TopoDS::Face(l.First());
+    double u0, u1, v0, v1; BRepTools::UVBounds(f, u0, u1, v0, v1);
+    double a, z; Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e, f, a, z);
+    if (pc.IsNull()) TN_FAIL("the edge has no curve on its face");
+    gp_Pnt2d m = pc->Value((a + z) / 2);
+    double d[4] = {std::fabs(m.X() - u0) / (u1 - u0), std::fabs(m.X() - u1) / (u1 - u0), std::fabs(m.Y() - v0) / (v1 - v0), std::fabs(m.Y() - v1) / (v1 - v0)};
+    int k = (int)(std::min_element(d, d + 4) - d);
+    if (d[k] > 1e-3) TN_FAIL("the edge is not along a side of its face: trimmed edges cannot be extended yet");
+    want[fm.FindIndex(f)][k] = true;
+  }
+  Handle(BRepTools_ReShape) rs = new BRepTools_ReShape;
+  NameMap names;
+  for (auto& w : want) {
+    TopoDS_Face f = TopoDS::Face(fm(w.first)), g;
+    BRepLib::ExtendFace(f, dist, w.second[0], w.second[1], w.second[2], w.second[3], g);
+    if (g.IsNull()) TN_FAIL("could not extend the surface");
+    g.Orientation(f.Orientation());
+    rs->Replace(f, g);
+    if (s->names.IsBound(f)) names.Bind(g, s->names.Find(f));
+  }
+  TopoDS_Shape out = rs->Apply(s->s);
+  TnShape* r = new TnShape; r->s = out;
+  ShapeMap al = alive_of(out);
+  for (NameMap::Iterator it(s->names); it.More(); it.Next()) if (al.Contains(it.Key())) bind_once(r->names, it.Key(), it.Value());
+  for (NameMap::Iterator it(names); it.More(); it.Next()) bind_once(r->names, it.Key(), it.Value());
+  if (fm.Extent() > 1) {
+    // neighbours lost their shared edges: sew them back
+    const TnShape* one[1] = {r};
+    TnShape* sewn = tn_sew(one, 1, 1e-3, 0, prefix);
+    delete r;
+    if (!sewn) return nullptr;
+    return sewn;
   }
   return finish(r, prefix);
   TN_CATCH(nullptr)

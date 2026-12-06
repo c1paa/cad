@@ -245,6 +245,21 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"boundary":["f3.edge_end"]}"#,
     },
     Spec {
+        ty: "trim_surface", label: "Trim Surface", group: "surface",
+        doc: "Cuts a surface with a plane, a face or another surface and keeps one side: where the tool's normal points, the other side with flip, or the piece nearest to the point keep.",
+        params: &[
+            req("surface", Ty::Bodies, "Surface", "the surface body to trim"), req("by", Ty::Any, "Tool", "plane, face or surface body that cuts"),
+            p("keep", Ty::Vec, "Keep near", "", "[x,y,z]: keep the piece nearest to this point"), p("flip", Ty::Bool, "Flip", "false", "keep the other side"),
+        ],
+        example: r#"{"surface":"Walls","by":"XY","flip":true}"#,
+    },
+    Spec {
+        ty: "extend_surface", label: "Extend Surface", group: "surface",
+        doc: "Makes a surface larger past its open edges, along the same surface.",
+        params: &[req("edges", Ty::Edges, "Edges", "open edges of a surface"), req("distance", Ty::Length, "Distance", "how far")],
+        example: r#"{"edges":{"ref":"f2.e1","at":[10,0,0]},"distance":10}"#,
+    },
+    Spec {
         ty: "stitch", label: "Stitch", group: "surface",
         doc: "Joins surfaces along shared edges into one; when they close up a volume the result is a solid.",
         params: &[

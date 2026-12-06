@@ -341,7 +341,14 @@ impl State {
         }
         match k {
             "edge" => self.by_name::<()>(s, at, "edge", |t| t.edges.iter().map(|e| (e.name.clone(), e.mid)).collect()),
-            "face" => Ok(self.edges_of(&face(s)?)), // all edges around a face
+            "face" => {
+                let l = self.edges_of(&face(s)?); // all edges around a face
+                // with a point: the edge of that face nearest to it
+                Ok(match at {
+                    Some(p) => l.into_iter().min_by(|a, b| self.topo(a.body).edges[a.idx].mid.distance(p).total_cmp(&self.topo(b.body).edges[b.idx].mid.distance(p))).into_iter().collect(),
+                    None => l,
+                })
+            }
             _ => Err(format!("'{s}' is a vertex, an edge is needed")),
         }
     }

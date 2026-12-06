@@ -7,7 +7,7 @@ A light, open CAD for the Mac that people and AI agents use together. [По-ру
   <img alt="Tenon: a planetary gearbox on a stepper motor, lid and carrier hidden" src="docs/img/window-light.jpg">
 </picture>
 
-- **Parametric solids.** Sketches with constraints and dimensions (trim, extend, fillet, chamfer, offset, mirror, and "define fully" in one click), a history of features, parameters and expressions, configurations, parts, sheet metal with flanges and flat patterns, surfaces (extruded, revolved, lofted, patches) stitched into solids or thickened, pipes bent through points in space, assemblies with joints, parts built against their neighbours in the assembly, gears and belts between joints, motion studies with collision checks, exploded views kept as steps, drawings with sections and a title block, parts lists. DXF drawings come in as sketches.
+- **Parametric solids.** Sketches with constraints and dimensions (trim, extend, fillet, chamfer, offset, mirror, and "define fully" in one click), a history of features, parameters and expressions, configurations, parts, sheet metal with flanges and flat patterns, surfaces (extruded, revolved, lofted, patches, trimmed and extended) stitched into solids or thickened, pipes bent through points in space, assemblies with joints, parts built against their neighbours in the assembly, gears and belts between joints, motion studies with collision checks, exploded views kept as steps, drawings with sections and a title block, parts lists. DXF drawings come in as sketches.
 - **Strength.** Supports and loads on faces, stresses in colour and a safety factor, checked against textbook cases to within a few per cent.
 - **Made for agents.** 54 tools over MCP, HTTP and the command line. An agent reads the model in words (`describe`) or looks at pictures when looks matter, refers to faces by names that survive changes, and gets errors that say what to do instead ("try r = 2.9"). Answers are short text, so a session costs few tokens.
 - **Checked against what was asked.** Requirements live in the document like tests in code (`holes(6.6) == 4`, `wall >= 1.5`, `mass < 120`) and are re-checked after every change, green or red in the window; `query` measures walls, gaps and overhangs; versions compare by geometry. A [benchmark](bench) of tasks with executable checks scores agents.
@@ -125,7 +125,7 @@ The guides are written for agents and people alike, are part of the program (too
 
 ## What is not there yet
 
-- CAM, and trimming or extending surfaces. Sheet metal bends a chain of lines and takes flanges on edges; flanges along the sides of a sheet are not in the flat pattern yet, and corners get no reliefs. Strength analysis is linear and static: no contact, buckling or vibration.
+- CAM. Surfaces are trimmed by one tool at a time and extended past the sides of their faces only. Sheet metal bends a chain of lines and takes flanges on edges; flanges along the sides of a sheet are not in the flat pattern yet, and corners get no reliefs. Strength analysis is linear and static: no contact, buckling or vibration.
 - Motion studies find collisions between parts but do not compute forces.
 - The Fusion add-in and the Onshape import are written to the published interfaces and tested on files made for that purpose. They
   have not been tried inside Fusion or with a real Onshape account yet. FreeCAD import was tested on real files.

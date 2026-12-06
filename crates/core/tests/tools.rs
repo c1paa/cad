@@ -1031,3 +1031,39 @@ fn a_revolved_or_lofted_sheet_is_thickened() {
     let d = a.ok("describe", json!({}));
     assert!(d.to_string().contains("a surface"), "{d}");
 }
+
+#[test]
+fn a_surface_is_trimmed_and_extended() {
+    let a = A::new("trim");
+    a.ok("doc_new", json!({"name": "Trim"}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Edge", "shapes": [{"type": "line", "a": [0, 0], "b": [20, 0], "fixed": true}]}));
+    let r = a.ok("feature_add", json!({"type": "surface_extrude", "name": "Wall", "params": {"curves": "Edge", "distance": 30}}));
+    let wall = r["id"].as_str().unwrap().to_string();
+    near(&a.ok("measure", json!({}))["area_mm2"], 600.0);
+    // the plane at z = 10 points up: keep what is above, then with flip what is below
+    a.ok("feature_add", json!({"type": "plane", "name": "Cut", "params": {"base": "XY", "offset": 10}}));
+    let r = a.ok("feature_add", json!({"type": "trim_surface", "name": "Trim", "params": {"surface": "Wall", "by": "Cut"}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    near(&m["area_mm2"], 400.0);
+    near(&m["min"][2], 10.0);
+    let t = r["id"].as_str().unwrap().to_string();
+    a.ok("feature_edit", json!({"feature": t, "params": {"flip": true}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["area_mm2"], 200.0);
+    near(&m["max"][2], 10.0);
+    // the piece nearest to a point
+    a.ok("feature_edit", json!({"feature": t, "params": {"flip": false, "keep": [5, 0, 25]}}));
+    near(&a.ok("measure", json!({}))["area_mm2"], 400.0);
+    // the cut edge is picked by its face and a point, and extended back down
+    let face = format!("{wall}.e1");
+    let r = a.ok("feature_add", json!({"type": "extend_surface", "params": {"edges": {"ref": face, "at": [10, 0, 10]}, "distance": 5}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    near(&m["area_mm2"], 500.0);
+    near(&m["min"][2], 5.0);
+    // a solid is neither trimmed nor extended
+    a.ok("feature_add", json!({"type": "box", "name": "Block", "params": {"size": [5, 5, 5], "op": "new"}}));
+    let e = a.err("feature_add", json!({"type": "trim_surface", "params": {"surface": "Block", "by": "Cut"}}));
+    assert!(e.contains("not a surface"), "{e}");
+}

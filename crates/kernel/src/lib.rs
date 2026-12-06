@@ -696,6 +696,17 @@ impl Shape {
     pub fn sew(l: &[Shape], tol: f64, solid: bool, prefix: &str) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_sew(ptrs(l).as_ptr(), l.len() as i32, tol, solid as i32, cs(prefix).as_ptr()) })
     }
+    /// Cuts this sheet with `tool` and keeps the pieces on the side its normal points to (the other with
+    /// `flip`), or the piece nearest to `keep`.
+    pub fn trim(&self, tool: &Shape, keep: Option<DVec3>, flip: bool, prefix: &str) -> Result<Shape> {
+        let k = keep.unwrap_or_default();
+        Shape::wrap(unsafe { ffi::tn_trim(self.p(), tool.p(), [k.x, k.y, k.z].as_ptr(), keep.is_some() as i32, flip as i32, cs(prefix).as_ptr()) })
+    }
+    /// Makes this sheet larger by `dist` past the given open edges.
+    pub fn extend(&self, edges: &[usize], dist: f64, prefix: &str) -> Result<Shape> {
+        let e: Vec<i32> = edges.iter().map(|x| *x as i32).collect();
+        Shape::wrap(unsafe { ffi::tn_extend(self.p(), e.as_ptr(), e.len() as i32, dist, cs(prefix).as_ptr()) })
+    }
     /// A face filling the closed loop of edges in this shape.
     pub fn fill(&self, prefix: &str) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_fill(self.p(), cs(prefix).as_ptr()) })
