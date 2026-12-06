@@ -92,7 +92,9 @@ fillet / chamfer / offset / mirror and "define fully", DXF import, sheet metal w
 block in drawings, keyboard layouts like Fusion and Onshape, commands next to the selection, a benchmark of agent tasks, and a
 browser test of the window in CI. Then: pipes through points in space, mouse schemes like Fusion, Onshape and SolidWorks with
 box selection, command search by their names and a guide for people coming from them, assemblies taken apart in the view,
-more standard fasteners, and a first lesson inside the window.
+more standard fasteners, and a first lesson inside the window. Then: sheet metal flanges on edges, exploded views kept as
+steps (played in the window, drawn on sheets), parts built against their neighbours in the assembly, and the browser test of
+the window passing end to end.
 
 1. Try the Fusion add-in and the Onshape import on real projects and fix what they show.
 2. Run the release workflow once on GitHub and fix what the Linux and Windows builds show; sign with a Developer ID.
