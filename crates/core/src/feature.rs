@@ -1014,6 +1014,9 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let shapes: Vec<Shape> = l.iter().map(|i| st.bodies[*i].shape.clone()).collect();
             let tol = p.opt("tolerance")?.unwrap_or(0.01);
             let r = Shape::sew(&shapes, tol, p.raw("solid").as_bool() != Some(false), id)?;
+            // what was joined: separate sheets and open edges before and after
+            let (sheets0, open0) = shapes.iter().map(sheets).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            let (sheets1, open1) = sheets(&r);
             let name = st.bodies[l[0]].name.clone();
             l.sort();
             for i in l.into_iter().rev() {
@@ -1023,7 +1026,11 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 add_bodies(st, id, &r, Some(&name))?;
             } else {
                 add_surface(st, id, &r, &name);
-                if p.raw("solid").as_bool() != Some(false) {
+                if sheets1 >= sheets0 && sheets0 > 0 {
+                    warn.push(format!("nothing was stitched: no two of the {sheets0} surfaces share an edge within {tol} mm, so they stay {sheets1} separate sheets with {open1} open edges. Move them edge to edge or raise the tolerance"));
+                } else if sheets1 > 1 {
+                    warn.push(format!("stitched {} edge pairs, but the result is still {sheets1} separate sheets with {open1} open edges", open0.saturating_sub(open1) / 2));
+                } else if p.raw("solid").as_bool() != Some(false) {
                     warn.push("the surfaces do not close up, so the result is still a surface: patch the openings or thicken it".into());
                 }
             }
@@ -1374,6 +1381,32 @@ fn curves_of(st: &State, v: &Value) -> R<(Shape, Option<DVec3>)> {
     }
     let l = st.edges(v).map_err(|e| format!("curves: {e}"))?;
     Ok((Shape::wire_from_edges(&l.iter().map(|a| (st.bodies[a.body].shape.clone(), a.idx)).collect::<Vec<_>>())?, None))
+}
+
+/// Separate connected sheets of faces in a shape, and its open edges (edges of one face only).
+fn sheets(s: &Shape) -> (usize, usize) {
+    let t = s.topo();
+    let mut up: Vec<usize> = (0..t.faces.len()).collect();
+    fn root(up: &mut [usize], mut i: usize) -> usize {
+        while up[i] != i {
+            up[i] = up[up[i]];
+            i = up[i];
+        }
+        i
+    }
+    let mut open = 0;
+    for e in &t.edges {
+        if e.faces.len() <= 1 {
+            open += (e.kind != "seam" && e.kind != "degenerate") as usize;
+            continue;
+        }
+        for w in e.faces.windows(2) {
+            let (a, b) = (root(&mut up, w[0]), root(&mut up, w[1]));
+            up[a] = b;
+        }
+    }
+    let n = (0..t.faces.len()).filter(|i| root(&mut up, *i) == *i).count();
+    (n, open)
 }
 
 fn add_surface(st: &mut State, id: &str, shape: &Shape, name: &str) {
