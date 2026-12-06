@@ -23,6 +23,7 @@ pub mod draw;
 pub mod dxf;
 pub mod export;
 pub mod import;
+pub mod meshfix;
 pub mod import_freecad;
 pub mod import_fusion;
 pub mod import_onshape;

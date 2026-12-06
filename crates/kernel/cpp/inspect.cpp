@@ -91,6 +91,18 @@ static void disambiguate(std::vector<std::string>& names, const std::vector<gp_P
 }
 
 static gp_Pnt face_point(const TopoDS_Face& f, gp_Dir* n) {
+  TopLoc_Location loc;
+  if (BRep_Tool::Surface(f, loc).IsNull()) {
+    // bare triangles: the first one stands for the face
+    occ::handle<Poly_Triangulation> tr = BRep_Tool::Triangulation(f, loc);
+    if (n) *n = gp_Dir(0, 0, 1);
+    if (tr.IsNull() || tr->NbTriangles() == 0) return gp_Pnt();
+    int i1, i2, i3; tr->Triangle(1).Get(i1, i2, i3);
+    gp_Pnt a = tr->Node(i1).Transformed(loc), b = tr->Node(i2).Transformed(loc), c = tr->Node(i3).Transformed(loc);
+    gp_Vec m = gp_Vec(a, b).Crossed(gp_Vec(a, c));
+    if (n && m.Magnitude() > 1e-12) *n = gp_Dir(m);
+    return gp_Pnt((a.XYZ() + b.XYZ() + c.XYZ()) / 3);
+  }
   BRepGProp_Face gf(f);
   double u1, u2, v1, v2;
   gf.Bounds(u1, u2, v1, v2);
@@ -192,6 +204,24 @@ char* tn_topology(const TnShape* t, int with_edges) {
   std::vector<double> fa(faces.Extent());
   for (int i = 1; i <= faces.Extent(); i++) {
     const TopoDS_Face& f = TopoDS::Face(faces(i));
+    TopLoc_Location loc;
+    if (BRep_Tool::Surface(f, loc).IsNull()) {
+      // a face of bare triangles (a mesh that does not close): measured from them
+      occ::handle<Poly_Triangulation> tr = BRep_Tool::Triangulation(f, loc);
+      gp_XYZ c(0, 0, 0), n(0, 0, 0);
+      double a = 0;
+      for (int k = 1; tr && k <= tr->NbTriangles(); k++) {
+        int i1, i2, i3; tr->Triangle(k).Get(i1, i2, i3);
+        gp_Pnt p1 = tr->Node(i1).Transformed(loc), p2 = tr->Node(i2).Transformed(loc), p3 = tr->Node(i3).Transformed(loc);
+        gp_XYZ m = (p2.XYZ() - p1.XYZ()).Crossed(p3.XYZ() - p1.XYZ());
+        double ak = m.Modulus() / 2;
+        a += ak; n += m; c += (p1.XYZ() + p2.XYZ() + p3.XYZ()) * (ak / 3);
+      }
+      fa[i - 1] = a;
+      fc[i - 1] = a > 0 ? gp_Pnt(c / a) : gp_Pnt();
+      if (n.Modulus() > 1e-12) fd[i - 1] = gp_Dir(n);
+      continue;
+    }
     GProp_GProps g;
     BRepGProp::SurfaceProperties(f, g);
     fa[i - 1] = g.Mass();
@@ -201,9 +231,16 @@ char* tn_topology(const TnShape* t, int with_edges) {
   disambiguate(fn, fc);
   for (int i = 1; i <= faces.Extent(); i++) {
     const TopoDS_Face& f = TopoDS::Face(faces(i));
-    BRepAdaptor_Surface s(f);
     if (i > 1) o += ',';
     o += "{\"n\":"; tn_jstr(o, fn[i - 1]);
+    if (BRep_Tool::Surface(f).IsNull()) {
+      o += ",\"t\":\"mesh\",\"a\":"; tn_jnum(o, fa[i - 1]);
+      o += ",\"c\":"; jvec(o, fc[i - 1].XYZ());
+      o += ",\"d\":"; jvec(o, fd[i - 1].XYZ());
+      o += ",\"e\":[]}";
+      continue;
+    }
+    BRepAdaptor_Surface s(f);
     const char* ty = "other";
     double r = 0, r2 = 0;
     gp_XYZ ax(0, 0, 0), org(0, 0, 0);
