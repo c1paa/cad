@@ -497,3 +497,18 @@ fn motion_says_what_it_checked() {
     let e = a.err("motion", json!({"joint": "small axle", "steps": 4}));
     assert!(e.contains("big axle") && e.contains("cannot be driven"), "{e}");
 }
+
+#[test]
+fn motions_kept_with_odd_steps_still_play() {
+    let a = A::new("motion-kept");
+    study(&a);
+    let id = a.ok("doc_list", json!({}))["open"][0]["doc"].as_str().unwrap().to_string();
+    let d = a.e.doc(&id).unwrap();
+    // as an older version kept it: steps 2.5 was then run as 24
+    a.e.edit(&d, "old motion", "tester", |_, _| Ok((vec![tenon_core::tools::set("mo1", "kind", json!("motion")), tenon_core::tools::set("mo1", "name", json!("old")), tenon_core::tools::set("mo1", "p", json!({"joint": "big axle", "steps": 2.5}))], ()))).unwrap();
+    let sc = tenon_core::publish::scene(&d.snap(), "root", "t").unwrap();
+    assert_eq!(sc.value["motions"][0]["frames"].as_array().unwrap().len(), 25);
+    // run by name it is refused with the reason, and runs with steps given
+    assert!(a.err("motion", json!({"name": "old"})).contains("steps"));
+    assert_eq!(a.ok("motion", json!({"name": "old", "steps": 4}))["checked"]["positions"], 5);
+}
