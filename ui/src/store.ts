@@ -4,7 +4,7 @@ import { lang, t } from "./i18n";
 
 export type V3 = [number, number, number];
 export interface Frame { o: V3; x: V3; y: V3; z: V3 }
-export interface BodyInfo { id: string; name: string; mesh: number; color: string; hidden: boolean; min: V3; max: V3; volume: number; by: string; is_mesh: boolean }
+export interface BodyInfo { id: string; name: string; mesh: number; color: string; hidden: boolean; min: V3; max: V3; volume: number; by: string; is_mesh: boolean; reference?: boolean }
 export interface Feature { id: string; component: string; type: string; name: string; suppressed?: boolean; params: any; entities?: [string, any][]; constraints?: [string, any][]; by?: string }
 export interface Status { id: string; state: "ok" | "warning" | "error" | "suppressed"; messages?: string[]; ms: number }
 export interface Instance { id: string; name: string; component: string; xf: number[]; at: V3; rot: V3; fixed: boolean; hidden: boolean }

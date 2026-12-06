@@ -27,6 +27,7 @@ what works differently. In the window, Cmd+K finds a command by its name in thos
 | Flange (on an edge) | Flange | Edge Flange | Flange: a bend and a leg on a long edge of the sheet's end |
 | Change Parameters | Variables | Equations | Parameters; any number field takes an expression |
 | Component | Part Studio / part | Part | Component |
+| Edit in place, project from another component | Derived in context | Edit Part in assembly, external references | Activate the part, then Use as reference on a neighbour (tool `reference`); Update when it changes |
 | Joint, As-built Joint | Mate (fastened, revolute…) | Mate | Joint (rigid, revolute, slider, cylindrical, pin_slot, planar, ball) |
 | Motion Link | Gear / screw relation | Gear Mate | Coupling (gear, belt, rack, screw) |
 | Motion Study | Animate | Motion Study | Motion Study, with collisions at each step |

@@ -6,6 +6,7 @@ use crate::feature::{external, sketch_frame};
 use crate::geo::State;
 use crate::sketch::{solve, Items, Maker, Solved};
 use crate::spec;
+use tenon_kernel::Shape;
 
 /// Solves entities and constraints as the sketch would see them in a given model state.
 pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope, ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> R<Solved> {
@@ -582,7 +583,122 @@ fn feature_types(_: &Cx, a: &Value) -> R<Reply> {
     Ok(json!({"types": l}).into())
 }
 
+/// The geometry of a neighbour as this part sees it: the neighbour's solids moved into this part's coordinates.
+fn reference_shape(s: &Snap, asm_id: &str, at: &str, from: &str) -> R<(Shape, String)> {
+    let occ = crate::asm::occurrences(&s.view, &s.results, asm_id, &s.placed);
+    let me = occ.iter().find(|o| o.path == at).ok_or("this part is no longer in the assembly where the reference was made")?;
+    let src = occ.iter().find(|o| o.path == from).ok_or("the part the reference comes from is no longer in the assembly")?;
+    let r = s.result(&src.comp)?;
+    let rel = me.xf.inv().mul(&src.xf);
+    let l: Vec<Shape> = r.state.bodies.iter().filter(|b| !b.mesh && !b.reference).map(|b| b.shape.transform(&rel)).collect::<Result<_, _>>()?;
+    if l.is_empty() {
+        return Err(format!("'{}' has no solid to refer to", s.view.comps[&src.comp].name));
+    }
+    let name = from.split('/').map(|i| s.view.instance(i).map(|x| x.name.clone()).unwrap_or_default()).collect::<Vec<_>>().join(" ");
+    Ok((Shape::compound(&l)?, name))
+}
+
+/// Finds an occurrence below an assembly by instance id, name, or a path of names joined with '/'.
+fn occurrence_path(s: &Snap, asm_id: &str, q: &str) -> R<String> {
+    let occ = crate::asm::occurrences(&s.view, &s.results, asm_id, &s.placed);
+    let names = |p: &str| p.split('/').map(|i| s.view.instance(i).map(|x| x.name.clone()).unwrap_or_default()).collect::<Vec<_>>().join("/");
+    let hit: Vec<&crate::asm::Occ> = occ.iter().filter(|o| !o.path.is_empty() && (o.path == q || names(&o.path).eq_ignore_ascii_case(q) || o.path.rsplit('/').next().and_then(|i| s.view.instance(i).ok()).is_some_and(|i| i.name.eq_ignore_ascii_case(q)))).collect();
+    match hit.len() {
+        1 => Ok(hit[0].path.clone()),
+        0 => Err(format!("no part '{q}' in the assembly. Parts: {}", occ.iter().filter(|o| !o.path.is_empty()).map(|o| names(&o.path)).collect::<Vec<_>>().join(", "))),
+        _ => Err(format!("'{q}' is there more than once, give the path: {}", hit.iter().map(|o| names(&o.path)).collect::<Vec<_>>().join(", "))),
+    }
+}
+
+fn reference(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let s = d.snap();
+    let act = a["action"].as_str().unwrap_or("add");
+    match act {
+        "add" => {
+            let comp = comp_id(&s.view, a)?;
+            if comp == crate::doc::ROOT {
+                return Err("say in 'component' which part you are working on; the reference is copied into it".into());
+            }
+            c.may_edit(&d, &comp)?;
+            let asm_id = match a["assembly"].as_str() {
+                Some(x) => s.view.comp(x)?.id.clone(),
+                None => crate::doc::ROOT.to_string(),
+            };
+            let at = match a["at"].as_str() {
+                Some(q) => occurrence_path(&s, &asm_id, q)?,
+                None => {
+                    let l: Vec<String> = crate::asm::occurrences(&s.view, &s.results, &asm_id, &s.placed).into_iter().filter(|o| o.comp == comp).map(|o| o.path).collect();
+                    match l.len() {
+                        1 => l[0].clone(),
+                        0 => return Err(format!("'{}' is not placed in that assembly", s.view.comps[&comp].name)),
+                        _ => return Err("this part is placed more than once: say in 'at' which instance you are working in".into()),
+                    }
+                }
+            };
+            let from = occurrence_path(&s, &asm_id, a["from"].as_str().ok_or("say in 'from' which neighbour to refer to")?)?;
+            if from == at || at.starts_with(&format!("{from}/")) || from.starts_with(&format!("{at}/")) {
+                return Err("a part cannot refer to itself or to an assembly it is in".into());
+            }
+            let (shape, name) = reference_shape(&s, &asm_id, &at, &from)?;
+            let bytes = shape.to_brep()?;
+            let mut a2 = a.clone();
+            if a2["name"].is_null() {
+                a2["name"] = json!(format!("Ref {name}").replace(['.', '|', '&', '(', ')', '#', '/'], " "));
+            }
+            let (id, snap, _) = c.e.edit(&d, &format!("reference to {name}"), c.by(), |st, v| {
+                let h = st.add_blob(bytes.clone());
+                let (id, mut sets) = new_feature(st, &v.comps[&comp], "reference", &a2, c.by())?;
+                for (k, x) in [("blob", json!(h)), ("from", json!(from)), ("assembly", json!(asm_id)), ("at", json!(at))] {
+                    sets.push(set(&id, &format!("p.{k}"), x));
+                }
+                Ok((sets, id))
+            })?;
+            Ok(report(&snap, &comp, &id).into())
+        }
+        "update" | "list" => {
+            let of = if a["component"].is_null() { None } else { Some(comp_id(&s.view, a)?) };
+            let refs: Vec<Feature> = s.view.comps.values().filter(|cm| of.as_ref().is_none_or(|o| *o == cm.id)).flat_map(|cm| cm.features.iter().filter(|f| f.ty == "reference").map(|f| (**f).clone())).filter(|f| a["feature"].as_str().is_none_or(|n| n == f.name || n == f.id)).collect();
+            let mut out = vec![];
+            let mut sets_all: Vec<(String, Vec<u8>)> = vec![];
+            for f in &refs {
+                let g = |k: &str| f.p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let now: R<Vec<u8>> = reference_shape(&s, &g("assembly"), &g("at"), &g("from")).and_then(|(x, _)| x.to_brep().map_err(|e| e.to_string()));
+                let row = match now {
+                    Ok(b) => {
+                        let same = crate::doc::hash_bytes(&b) == g("blob");
+                        if !same && act == "update" {
+                            sets_all.push((f.id.clone(), b));
+                        }
+                        json!({"feature": f.name, "component": s.view.comps[&f.comp].name, "up_to_date": same})
+                    }
+                    Err(e) => json!({"feature": f.name, "component": s.view.comps[&f.comp].name, "error": e}),
+                };
+                out.push(row);
+            }
+            if !sets_all.is_empty() {
+                c.e.edit(&d, "update references", c.by(), |st, _| {
+                    let mut sets = vec![];
+                    for (id, b) in &sets_all {
+                        let h = st.add_blob(b.clone());
+                        sets.push(set(id, "p.blob", json!(h)));
+                    }
+                    Ok((sets, ()))
+                })?;
+            }
+            Ok(json!({"references": out, "updated": sets_all.len()}).into())
+        }
+        x => Err(format!("unknown action '{x}' (add, update, list)")),
+    }
+}
+
 pub static TOOLS: &[Tool] = &[
+    Tool {
+        name: "reference", group: "model",
+        doc: "Builds a part in the context of its assembly: copies a neighbouring part, placed where it sits relative to this part, into this part as a see-through reference. Sketch on its faces, project its edges, extrude up to it; it is left out of mass, drawings and exports. When the neighbour changes, 'update' copies it again ('list' tells which are out of date).",
+        props: r#"{"doc":null,"component":{"type":"string","description":"the part you work on"},"from":{"type":"string","description":"the neighbour: instance name or path of names"},"assembly":{"type":"string","description":"assembly both are in; default the root"},"at":{"type":"string","description":"which instance of your part, when it is placed more than once"},"name":{"type":"string","description":"feature name"},"action":{"type":"string","enum":["add","update","list"],"description":"default add"},"feature":{"type":"string","description":"update or list only this reference"}}"#,
+        required: &[], read: false, run: reference,
+    },
     Tool {
         name: "feature_types", group: "modelling",
         doc: "Catalogue of feature types (extrude, revolve, hole, fillet, shell, patterns, datums, direct edits...) with parameters and examples.",

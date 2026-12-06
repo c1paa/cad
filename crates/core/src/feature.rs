@@ -272,6 +272,7 @@ fn add_bodies(st: &mut State, id: &str, shape: &Shape, name: Option<&str>) -> R<
             shape: s,
             by: id.into(),
             mesh: false,
+            reference: false,
         });
     }
     Ok(n)
@@ -294,7 +295,7 @@ fn replace_body(st: &mut State, i: usize, shape: &Shape, id: &str) -> R<()> {
             for (k, s) in it.enumerate() {
                 st.made += 1;
                 let n = st.bodies.iter().filter(|b| b.by == id).count() + 1;
-                st.bodies.push(Body { id: format!("{id}/{n}"), name: format!("{name}.{}", k + 2), shape: s, by: id.into(), mesh: false });
+                st.bodies.push(Body { id: format!("{id}/{n}"), name: format!("{name}.{}", k + 2), shape: s, by: id.into(), mesh: false, reference: false });
             }
         }
     }
@@ -319,7 +320,10 @@ fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, target
     if let Some(m) = cand.iter().find(|i| st.bodies[**i].mesh).filter(|_| explicit) {
         return Err(format!("'{}' is a mesh body and cannot be modelled", st.bodies[*m].name));
     }
-    cand.retain(|i| !st.bodies[*i].mesh);
+    if let Some(m) = cand.iter().find(|i| st.bodies[**i].reference).filter(|_| explicit) {
+        return Err(format!("'{}' is a reference copied from the assembly: change the part it comes from, or make a body of your own", st.bodies[*m].name));
+    }
+    cand.retain(|i| !st.bodies[*i].mesh && !st.bodies[*i].reference);
     if cand.is_empty() {
         return Err(match op {
             BoolOp::Join => "there is no body to join: use op \"new\"".into(),
@@ -1182,8 +1186,20 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 }
             } else {
                 st.made += 1;
-                st.bodies.push(Body { id: format!("{id}/1"), name: f.name.clone(), shape: s, by: id.into(), mesh: true });
+                st.bodies.push(Body { id: format!("{id}/1"), name: f.name.clone(), shape: s, by: id.into(), mesh: true, reference: false });
                 warn.push("this is an open surface or a mesh: it can be shown, measured and exported, but not modelled".into());
+            }
+        }
+        "reference" => {
+            let h = p.str("blob");
+            let b = cx.blobs.get(&h).ok_or("the geometry of this reference has not arrived yet")?;
+            let s = Shape::from_brep(b)?.with_names(id);
+            let l = s.solids()?;
+            let n = l.len();
+            for (i, x) in l.into_iter().enumerate() {
+                st.made += 1;
+                let name = if n == 1 { f.name.clone() } else { format!("{} {}", f.name, i + 1) };
+                st.bodies.push(Body { id: format!("{id}/{}", i + 1), name, shape: x, by: id.into(), mesh: false, reference: true });
             }
         }
         "custom" => {
@@ -1215,7 +1231,9 @@ pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
 }
 
 fn need_solid(st: &State, b: usize) -> R<()> {
-    if st.bodies[b].mesh {
+    if st.bodies[b].reference {
+        Err(format!("'{}' is a reference copied from the assembly: change the part it comes from; here, sketch on it, project its edges or extrude up to its faces", st.bodies[b].name))
+    } else if st.bodies[b].mesh {
         Err(format!("'{}' is a mesh or surface body and cannot be modelled", st.bodies[b].name))
     } else {
         Ok(())

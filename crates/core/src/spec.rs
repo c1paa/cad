@@ -319,6 +319,12 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"blob":"..."}"#,
     },
     Spec {
+        ty: "reference", label: "Reference", group: "insert",
+        doc: "A copy of a neighbouring part of the assembly, where it sits relative to this part, to build against: sketch on its faces, project its edges, extrude up to it. It is not part of this part's mass, drawings or exports. Made and updated by the tool reference.",
+        params: &[req("blob", Ty::Text, "Data", "content hash"), req("from", Ty::Text, "From", "instance path of the neighbour"), p("assembly", Ty::Text, "Assembly", "\"root\"", "assembly both parts are in"), p("at", Ty::Text, "Instance", "", "instance path of this part in that assembly")],
+        example: r#"{"blob":"...","from":"i3"}"#,
+    },
+    Spec {
         ty: "custom", label: "Custom Feature", group: "insert", doc: "Feature written in JavaScript: standard parts, gears and everything from the plugin library. See guide 'plugins'.",
         params: &[req("plugin", Ty::Text, "Plugin", "name of the plugin feature"), p("args", Ty::Any, "Arguments", "{}", "arguments that the plugin declares"),
             p("plane", Ty::Plane, "Plane", "\"XY\"", "base plane or flat face to stand on"), p("at", Ty::Vec, "Position", "[0,0,0]", "position in plane coordinates (x, y, height)"), p("angle", Ty::Angle, "Angle", "0", "turn about the normal"), OP, TARGETS],
