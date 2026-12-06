@@ -978,3 +978,56 @@ fn a_part_is_built_against_its_neighbour_in_the_assembly() {
     assert_eq!(a.ok("reference", json!({"action": "list"}))["references"][0]["up_to_date"], true);
     assert!(a.err("reference", json!({"component": "lid", "from": "lid"})).contains("itself"));
 }
+
+#[test]
+fn surfaces_are_stitched_into_a_solid() {
+    let a = A::new("surfaces");
+    a.ok("doc_new", json!({"name": "Shell"}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Base", "shapes": [{"type": "rect", "center": [0, 0], "w": 20, "h": 10}]}));
+    a.ok("sketch", json!({"plane": "XY", "offset": 15, "name": "Top", "shapes": [{"type": "rect", "center": [0, 0], "w": 20, "h": 10}]}));
+    let r = a.ok("feature_add", json!({"type": "surface_extrude", "name": "Walls", "params": {"curves": "Base", "distance": 15}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    near(&m["volume_mm3"], 0.0);
+    near(&m["area_mm2"], 60.0 * 15.0);
+    // a surface is not a solid to cut or fillet
+    let e = a.err("feature_add", json!({"type": "extrude", "params": {"profile": "Top", "distance": 5, "op": "join", "targets": "Walls"}}));
+    assert!(e.contains("surface"), "{e}");
+    a.ok("feature_add", json!({"type": "patch", "name": "Bottom", "params": {"boundary": "Base"}}));
+    a.ok("feature_add", json!({"type": "patch", "name": "Lid", "params": {"boundary": "Top"}}));
+    let r = a.ok("feature_add", json!({"type": "stitch", "params": {}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let m = a.ok("measure", json!({}));
+    assert_eq!(m["bodies"], 1, "{m}");
+    near(&m["volume_mm3"], 20.0 * 10.0 * 15.0);
+    // and the solid can be modelled again
+    let r = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Top", "distance": 5, "op": "join"}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    near(&a.ok("measure", json!({}))["volume_mm3"], 20.0 * 10.0 * 20.0);
+}
+
+#[test]
+fn a_revolved_or_lofted_sheet_is_thickened() {
+    let a = A::new("sheets");
+    a.ok("doc_new", json!({"name": "Sheets"}));
+    a.ok("sketch", json!({"plane": "XZ", "name": "Wall", "shapes": [{"type": "line", "a": [5, 0], "b": [5, 10], "fixed": true}]}));
+    let r = a.ok("feature_add", json!({"type": "surface_revolve", "name": "Tube", "params": {"curves": "Wall", "axis": "Z"}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let pi = std::f64::consts::PI;
+    near(&a.ok("measure", json!({}))["area_mm2"], 2.0 * pi * 5.0 * 10.0);
+    let tube = r["id"].as_str().unwrap().to_string();
+    let found = a.ok("find_geometry", json!({"query": {"faces": {"of": tube}}}))["found"].clone();
+    let f = found[0]["ref"].clone();
+    let r = a.ok("feature_add", json!({"type": "thicken", "params": {"faces": f, "t": 1, "op": "new"}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let v = a.ok("measure", json!({}))["volume_mm3"].as_f64().unwrap();
+    let (out, inn) = (pi * (36.0 - 25.0) * 10.0, pi * (25.0 - 16.0) * 10.0);
+    assert!((v - out).abs() < 0.5 || (v - inn).abs() < 0.5, "{v}");
+    // a ruled sheet between two open lines: a 10 x 20 rectangle
+    a.ok("sketch", json!({"plane": "XY", "offset": 30, "name": "L1", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0], "fixed": true}]}));
+    a.ok("sketch", json!({"plane": "XY", "offset": 50, "name": "L2", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0], "fixed": true}]}));
+    let r = a.ok("feature_add", json!({"type": "surface_loft", "name": "Sheet", "params": {"sections": ["L1", "L2"], "ruled": true}}));
+    assert_eq!(r["state"], "ok", "{r}");
+    let d = a.ok("describe", json!({}));
+    assert!(d.to_string().contains("a surface"), "{d}");
+}

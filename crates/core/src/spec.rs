@@ -215,6 +215,45 @@ pub static SPECS: &[Spec] = &[
         example: r#"{"faces":"f2.end","t":2,"op":"new"}"#,
     },
     Spec {
+        ty: "surface_extrude", label: "Extruded Surface", group: "surface",
+        doc: "A sheet made by moving curves, open or closed, in a straight line. Surfaces bound no volume: stitch them into a solid, or thicken them.",
+        params: &[
+            req("curves", Ty::Any, "Curves", "a sketch, some of its curves [\"f1.e2\"], or edges of bodies"), req("distance", Ty::Length, "Distance", "how far"),
+            p("direction", Ty::Vec, "Direction", "", "[x,y,z]; default the sketch normal"), p("symmetric", Ty::Bool, "Symmetric", "false", "half the distance to each side"), p("reverse", Ty::Bool, "Reverse", "false", "the other way"),
+        ],
+        example: r#"{"curves":"f1","distance":20}"#,
+    },
+    Spec {
+        ty: "surface_revolve", label: "Revolved Surface", group: "surface",
+        doc: "A sheet made by turning curves about an axis.",
+        params: &[
+            req("curves", Ty::Any, "Curves", "a sketch, some of its curves, or edges of bodies"), req("axis", Ty::Axis, "Axis", "X, Y, Z, a sketch line, a datum axis or an edge"),
+            p("angle", Ty::Angle, "Angle", "360", "degrees"),
+        ],
+        example: r#"{"curves":"f1","axis":"Y"}"#,
+    },
+    Spec {
+        ty: "surface_loft", label: "Lofted Surface", group: "surface",
+        doc: "A sheet blended through two or more curves, open or closed, without caps.",
+        params: &[req("sections", Ty::Any, "Sections", "ordered list of sketches or curve lists"), p("ruled", Ty::Bool, "Straight", "false", "straight between the sections")],
+        example: r#"{"sections":["f1","f2"]}"#,
+    },
+    Spec {
+        ty: "patch", label: "Patch", group: "surface",
+        doc: "Fills a closed loop of curves or edges with a face: flat when the loop is flat, smooth otherwise. Closes the openings of surfaces before stitching.",
+        params: &[req("boundary", Ty::Any, "Boundary", "a sketch, sketch curves or edges that make one closed loop")],
+        example: r#"{"boundary":["f3.edge_end"]}"#,
+    },
+    Spec {
+        ty: "stitch", label: "Stitch", group: "surface",
+        doc: "Joins surfaces along shared edges into one; when they close up a volume the result is a solid.",
+        params: &[
+            p("bodies", Ty::Bodies, "Surfaces", "", "surfaces to join; default all"), p("tolerance", Ty::Length, "Tolerance", "0.01", "largest gap to close"),
+            p("solid", Ty::Bool, "Make solid", "true", "make a solid when the surfaces enclose a volume"),
+        ],
+        example: r#"{"bodies":["Side","Top","Bottom"]}"#,
+    },
+    Spec {
         ty: "sheet_metal", label: "Sheet Metal", group: "create",
         doc: "A part bent from flat sheet: the lines of an open chain in a sketch are one face of the sheet, every corner becomes a bend with the inner radius. flat_pattern unfolds it.",
         params: &[

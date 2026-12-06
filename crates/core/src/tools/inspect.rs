@@ -182,7 +182,11 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
         let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
         let mut wsum = 0.0;
         for v in &l {
-            let p = crate::export::placed_props(v)?;
+            let mut p = crate::export::placed_props(v)?;
+            if !v.body.solid() {
+                // a sheet holds no material
+                p.volume = 0.0;
+            }
             let dn = crate::export::material_density(&s.view.comps[&v.comp].material).filter(|_| !s.view.comps[&v.comp].material.is_empty());
             known &= dn.is_some();
             let w = p.volume * dn.unwrap_or(1.0);
@@ -360,7 +364,7 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
             }
         }
         for b in &r.state.bodies {
-            if let Some(e) = b.shape.check().filter(|_| !b.mesh) {
+            if let Some(e) = b.shape.check().filter(|_| b.solid()) {
                 problems.push(json!({"component": cm.name, "body": b.id, "messages": [e]}));
             }
         }

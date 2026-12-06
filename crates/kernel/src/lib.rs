@@ -692,6 +692,18 @@ impl Shape {
     pub fn loft(l: &[Shape], ruled: bool, closed: bool, prefix: &str) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_loft(ptrs(l).as_ptr(), l.len() as i32, ruled as i32, closed as i32, cs(prefix).as_ptr()) })
     }
+    /// Joins faces along shared edges; a result that closes up becomes a solid when `solid`.
+    pub fn sew(l: &[Shape], tol: f64, solid: bool, prefix: &str) -> Result<Shape> {
+        Shape::wrap(unsafe { ffi::tn_sew(ptrs(l).as_ptr(), l.len() as i32, tol, solid as i32, cs(prefix).as_ptr()) })
+    }
+    /// A face filling the closed loop of edges in this shape.
+    pub fn fill(&self, prefix: &str) -> Result<Shape> {
+        Shape::wrap(unsafe { ffi::tn_fill(self.p(), cs(prefix).as_ptr()) })
+    }
+    /// A sheet lofted through curves, open or closed, without caps.
+    pub fn loft_surface(l: &[Shape], ruled: bool, prefix: &str) -> Result<Shape> {
+        Shape::wrap(unsafe { ffi::tn_loft_surface(ptrs(l).as_ptr(), l.len() as i32, ruled as i32, cs(prefix).as_ptr()) })
+    }
     pub fn helix(f: &Frame, r: f64, pitch: f64, turns: f64, taper_deg: f64, left: bool) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_helix(f.arr().as_ptr(), r, pitch, turns, taper_deg.to_radians(), left as i32) })
     }

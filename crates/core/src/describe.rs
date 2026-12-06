@@ -370,7 +370,7 @@ pub fn component(snap: &Snap, id: &str, full: bool) -> R<String> {
     if let Some(r) = snap.results.get(id) {
         for b in r.state.bodies.iter().take(12) {
             let p = b.shape.props();
-            let _ = writeln!(o, "body {} {}: {}, {} faces{}", b.id, c.bodies.get(&b.id).and_then(|m| m["name"].as_str()).unwrap_or(&b.name), size(p.max - p.min), b.shape.face_count(), if b.mesh { ", a mesh" } else { "" });
+            let _ = writeln!(o, "body {} {}: {}, {} faces{}", b.id, c.bodies.get(&b.id).and_then(|m| m["name"].as_str()).unwrap_or(&b.name), size(p.max - p.min), b.shape.face_count(), if b.mesh { ", a mesh" } else if b.surface { ", a surface" } else { "" });
             if !b.mesh {
                 body(&mut o, b, full);
             }
