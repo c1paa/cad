@@ -342,6 +342,15 @@ impl State {
         match k {
             "edge" => self.by_name::<()>(s, at, "edge", |t| t.edges.iter().map(|e| (e.name.clone(), e.mid)).collect()),
             "face" => {
+                // an open edge of a surface is named after its only face (f2.face#3): its exact name means that one edge,
+                // not every edge around the face of the same base name
+                let exact: Vec<(At, DVec3)> = (0..self.bodies.len()).flat_map(|b| self.topo(b).edges.iter().enumerate().filter(|(_, e)| e.name == s).map(|(idx, e)| (At { body: b, idx }, e.mid)).collect::<Vec<_>>()).collect();
+                if !exact.is_empty() {
+                    return Ok(match at {
+                        Some(p) if exact.len() > 1 => exact.iter().min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p))).map(|x| x.0).into_iter().collect(),
+                        _ => exact.into_iter().map(|x| x.0).collect(),
+                    });
+                }
                 let l = self.edges_of(&face(s)?); // all edges around a face
                 // with a point: the edge of that face nearest to it
                 Ok(match at {
