@@ -567,3 +567,44 @@ fn strength_keeps_small_displacements() {
     let e = a.err("analyze", json!({"loads": [{"faces": {"max": "X"}, "force": [100, 0, 0]}], "picture": false, "quality": "draft"}));
     assert!(e.contains("nothing holds"), "{e}");
 }
+
+#[test]
+fn sketch_shape_and_its_constraints_undo_together() {
+    let a = A::new("sketchundo");
+    a.ok("doc_new", json!({"name": "S"}));
+    let k = a.ok("sketch", json!({"shapes": [{"type": "line", "a": [0, 0], "b": [10, 0]}], "name": "K"}))["id"].as_str().unwrap().to_string();
+    let counts = || {
+        let g = a.ok("sketch_get", json!({"sketch": k}));
+        (g["entities"].as_object().unwrap().len(), g["constraints"].as_object().unwrap().len())
+    };
+    let first = a.ok("sketch_get", json!({"sketch": k}))["entities"].as_object().unwrap().keys().next().unwrap().clone();
+    let start = counts();
+    // the old way: two calls, two undo steps
+    let r = a.ok("sketch_edit", json!({"sketch": k, "label": "Draw: line", "add": [{"type": "line", "a": [10, 0], "b": [10, 8]}]}));
+    let id = r["added"][0][0].as_str().unwrap().to_string();
+    a.ok("sketch_edit", json!({"sketch": k, "constrain": [{"type": "coincident", "of": [format!("{id}.a"), format!("{first}.b")]}, {"type": "vertical", "of": [id]}]}));
+    let two = counts();
+    a.ok("undo", json!({}));
+    assert_eq!(counts().0, two.0, "one undo after two calls leaves the line");
+    a.ok("undo", json!({}));
+    assert_eq!(counts(), start);
+    // one call: the shape and its constraints by placeholder
+    let r = a.ok("sketch_edit", json!({"sketch": k, "label": "Draw: line", "add": [{"type": "line", "a": [10, 0], "b": [10, 8]}],
+        "constrain": [{"type": "coincident", "of": ["$1.a", format!("{first}.b")]}, {"type": "vertical", "of": ["$1"]}]}));
+    let id = r["added"][0][0].as_str().unwrap().to_string();
+    let g = a.ok("sketch_get", json!({"sketch": k}));
+    let of: Vec<Value> = g["constraints"].as_object().unwrap().values().map(|c| c["of"].clone()).collect();
+    assert!(of.contains(&json!([format!("{id}.a"), format!("{first}.b")])) && of.contains(&json!([id])), "{of:?}");
+    let one = counts();
+    assert_eq!(one, two);
+    a.ok("undo", json!({}));
+    assert_eq!(counts(), start, "one undo removes the line and its constraints");
+    a.ok("undo", json!({"redo": true}));
+    assert_eq!(counts(), one, "one redo brings both back");
+    // bad placeholders are refused and change nothing
+    for p in ["$2", "$1.5", "$0", "$x"] {
+        let e = a.err("sketch_edit", json!({"sketch": k, "add": [{"type": "line", "a": [0, 5], "b": [5, 5]}], "constrain": [{"type": "horizontal", "of": [p]}]}));
+        assert!(e.contains(p), "{e}");
+    }
+    assert_eq!(counts(), one);
+}
