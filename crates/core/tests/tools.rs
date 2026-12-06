@@ -1362,3 +1362,27 @@ fn heat_flows_through_a_part() {
     // a kept heat study runs again as heat
     assert!(a.ok("analyze", json!({"study": "warm", "picture": false}))["max_temperature_c"].is_number());
 }
+
+#[test]
+fn a_long_analysis_can_be_watched_and_stopped() {
+    let a = std::sync::Arc::new(A::new("jobs"));
+    let d = a.ok("doc_new", json!({"name": "Plate"}))["doc"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [200, 100, 5]}}));
+    a.ok("component_edit", json!({"material": "steel"}));
+    assert_eq!(a.ok("jobs", json!({"doc": d}))["running"], json!([]));
+    let b = a.clone();
+    let t = std::thread::spawn(move || b.err("analyze", json!({"supports": [{"faces": {"faces": {"min": "X"}}}], "loads": [{"faces": {"faces": {"max": "X"}}, "force": 10}], "quality": "fine", "picture": false})));
+    // wait for it to be under way, then stop it
+    let mut seen = json!([]);
+    for _ in 0..600 {
+        seen = a.ok("jobs", json!({"doc": d}))["running"].clone();
+        if seen.as_array().unwrap().iter().any(|j| j["rounds"].as_u64().unwrap_or(0) > 0) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(seen[0]["what"], "strength", "{seen}");
+    assert_eq!(a.ok("jobs", json!({"doc": d, "stop": true}))["stopped"], 1);
+    assert!(t.join().unwrap().contains("stopped"));
+    assert_eq!(a.ok("jobs", json!({"doc": d}))["running"], json!([]));
+}

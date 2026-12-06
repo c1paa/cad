@@ -616,7 +616,22 @@ fn compare(c: &Cx, a: &Value) -> R<Reply> {
     .into())
 }
 
+fn jobs(c: &Cx, a: &Value) -> R<Reply> {
+    let doc = if a["doc"].is_null() { None } else { Some(c.doc(a)?.id.clone()) };
+    if a["stop"].is_null() || a["stop"] == false {
+        return Ok(json!({"running": crate::jobs::list(doc.as_deref())}).into());
+    }
+    let n = crate::jobs::stop(a["stop"].as_u64(), doc.as_deref());
+    Ok(json!({"stopped": n}).into())
+}
+
 pub static TOOLS: &[Tool] = &[
+    Tool {
+        name: "jobs", group: "inspect",
+        doc: "Long work in progress (strength, vibration and heat analyses): what runs, for how long and how many rounds of the solver it has done. 'stop' ends one by id, or with true every one (of 'doc' if given); the stopped call answers with an error.",
+        props: r#"{"doc":null,"stop":{"description":"id of a job, or true for all"}}"#,
+        required: &[], read: true, run: jobs,
+    },
     Tool {
         name: "analyze", group: "inspect",
         doc: "Strength analysis: where a part or assembly bends and how close it comes to breaking; with modes, its natural frequencies instead; with heat: true, how warm it gets when heat flows through it. Materials come from the components. Faces are references or selectors, as in features; in an assembly add 'on': instance. Parts that touch are bonded. Answers in words with the safety factor, and a picture in stress colours. 'save' keeps the study in the document, 'study' runs a kept one again after changes.",

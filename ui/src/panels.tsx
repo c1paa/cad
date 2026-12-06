@@ -1,5 +1,5 @@
 // Everything around the view: title bar, toolbar, browser, timeline, dialogs.
-import { useSignal } from "@preact/signals";
+import { signal, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
@@ -507,6 +507,17 @@ export function CommandPanel() {
 }
 
 /** Sliders for the joint that is selected. */
+/** How far the running analysis has come, asked while it runs; the window stays free meanwhile. */
+const going = signal<{ seconds: number; rounds: number } | null>(null);
+async function watchJobs(on: () => boolean) {
+  while (on()) {
+    await new Promise(r => setTimeout(r, 600));
+    const j = await api.tool("jobs", { doc: S.docId.value }).catch(() => null);
+    going.value = on() && j?.running?.[0] ? j.running[0] : null;
+  }
+  going.value = null;
+}
+
 /** Strength: supports, loads, run, colours. */
 export function StudyPanel() {
   const c = S.cmd.value, ru = lang.value === "ru";
@@ -520,6 +531,7 @@ export function StudyPanel() {
   const mode = async (k: number) => { const r = await S.run("analyze", { mode: k }); if (r) { set({ result: { ...S.cmd.value.result, mode_shown: k } }); draw(S.cmd.value.scale || 0.5); } };
   const run = async () => {
     set({ busy: true });
+    watchJobs(() => !!S.cmd.value?.busy);
     if (ht) {
       // supports and loads are kept in the shape the tool takes: {temperature} or {air}, and {watts}
       const r = await S.run("analyze", { component: c.comp, heat: true, supports: c.supports.map(({ kind, ...x }: any) => x), loads: c.loads.map(({ mode, value, force, ...x }: any) => x), quality: c.quality, picture: false, save: "study" });
@@ -549,7 +561,8 @@ export function StudyPanel() {
       {!vib && !ht && <><div class="row"><b class="grow">{ru ? "Нагрузки" : "Loads"}</b><button class={"btn" + (c.field === "load" ? " pri" : "")} onClick={() => set({ field: "load" })}>{ru ? "Указать грани" : "Pick faces"}</button></div>
       {c.loads.map((x: any, i: number) => row(c.loads, "loads", i, <><select value={x.mode ?? (x.pressure != null ? "pressure" : "force")} onChange={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, mode: e.currentTarget.value } : y)) })}><option value="force">{ru ? "сила, Н" : "force, N"}</option><option value="pressure">{ru ? "давление, МПа" : "pressure, MPa"}</option></select><input style={{ width: "74px" }} title={ru ? "Число давит в грань; x, y, z задают направление" : "A number pushes into the face; x, y, z give a direction"} value={x.value ?? (Array.isArray(x.force) ? x.force.join(", ") : x.force ?? x.pressure)} onInput={e => set({ loads: c.loads.map((y: any, j: number) => (j === i ? { ...y, value: e.currentTarget.value } : y)) })} /></>))}</>}
       <div class="row"><span class="grow">{ru ? "Точность" : "Quality"}</span><select value={c.quality} onChange={e => set({ quality: e.currentTarget.value })}><option value="draft">{ru ? "черновая" : "draft"}</option><option value="normal">{ru ? "обычная" : "normal"}</option><option value="fine">{ru ? "точная" : "fine"}</option></select></div>
-      <button class="btn pri" disabled={c.busy || !c.supports.length || (!vib && !ht && !c.loads.length)} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Рассчитать" : "Run"}</button>
+      {c.busy ? <div class="row"><span class="grow" style={{ color: "var(--dim)" }}>{ru ? "Считаю" : "Computing"}{going.value ? ` · ${num(going.value.seconds, 0)} ${ru ? "с" : "s"} · ${going.value.rounds} ${ru ? "шагов" : "rounds"}` : "…"}</span><button class="btn" onClick={() => api.tool("jobs", { doc: S.docId.value, stop: true }).catch(() => null)}>{ru ? "Стоп" : "Stop"}</button></div>
+        : <button class="btn pri" disabled={!c.supports.length || (!vib && !ht && !c.loads.length)} onClick={run}>{ru ? "Рассчитать" : "Run"}</button>}
       {r?.frequencies_hz && <>
         <div class="modes">{r.frequencies_hz.map((f: number, i: number) => <button class={"btn" + (r.mode_shown === i + 1 ? " pri" : "")} onClick={() => mode(i + 1)}>{i + 1}: {f} {ru ? "Гц" : "Hz"}</button>)}</div>
         <p style={{ margin: 0, color: "var(--dim)" }}>{ru ? (r.frequencies_hz[0] < 50 ? "Низшая частота меньше 50 Гц: моторы, вентиляторы и шаги могут её раскачать." : r.frequencies_hz[0] < 200 ? "Держите обороты и другие источники тряски подальше от этих частот." : "Жёсткая деталь: то, что работает рядом, обычно до этих частот не достаёт.") : r.summary}</p>
