@@ -47,6 +47,9 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRepTools.hxx>
+#include <Geom_Plane.hxx>
+#include <gp_Ax3.hxx>
+#include <gp_Pln.hxx>
 #include <BRepTools_History.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <Bnd_Box.hxx>
@@ -1196,27 +1199,71 @@ TnShape* tn_extend(const TnShape* s, const int* edges, int n, double dist, const
   TopTools_IndexedDataMapOfShapeListOfShape ef; TopExp::MapShapesAndAncestors(s->s, TopAbs_EDGE, TopAbs_FACE, ef);
   // per face: which of its four parameter bounds to extend
   std::map<int, std::array<bool, 4>> want;
+  // faces worked on: a flat face whose sides do not run along the axes of its plane gets a plane turned to them
+  std::map<int, TopoDS_Face> work;
   ShapeMap fm; TopExp::MapShapes(s->s, TopAbs_FACE, fm);
+  // which parameter bound the whole edge lies on (start, middle and end), or -1
+  auto side_of = [](const TopoDS_Edge& e, const TopoDS_Face& f) -> int {
+    double u0, u1, v0, v1; BRepTools::UVBounds(f, u0, u1, v0, v1);
+    double a, z; Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e, f, a, z);
+    if (pc.IsNull() || u1 - u0 < 1e-12 || v1 - v0 < 1e-12) return -1;
+    double worst[4] = {0, 0, 0, 0};
+    for (double t : {a, (a + z) / 2, z}) {
+      gp_Pnt2d m = pc->Value(t);
+      double d[4] = {std::fabs(m.X() - u0) / (u1 - u0), std::fabs(m.X() - u1) / (u1 - u0), std::fabs(m.Y() - v0) / (v1 - v0), std::fabs(m.Y() - v1) / (v1 - v0)};
+      for (int k = 0; k < 4; k++) worst[k] = std::max(worst[k], d[k]);
+    }
+    int k = (int)(std::min_element(worst, worst + 4) - worst);
+    return worst[k] > 1e-3 ? -1 : k;
+  };
+  // the face fills its parameter rectangle: extending rebuilds it from that rectangle, so a trimmed outline would be lost
+  auto untrimmed = [&](const TopoDS_Face& f) -> bool {
+    int wires = 0;
+    for (TopExp_Explorer x(f, TopAbs_WIRE); x.More(); x.Next()) wires++;
+    if (wires != 1) return false;
+    for (TopExp_Explorer x(f, TopAbs_EDGE); x.More(); x.Next()) {
+      const TopoDS_Edge& e = TopoDS::Edge(x.Current());
+      if (!BRep_Tool::Degenerated(e) && side_of(e, f) < 0) return false;
+    }
+    return true;
+  };
   for (int i = 0; i < n; i++) {
     if (edges[i] < 0 || edges[i] >= em.Extent()) TN_FAIL("edge index out of range");
     const TopoDS_Edge& e = TopoDS::Edge(em(edges[i] + 1));
     const ShapeList& l = ef.FindFromKey(e);
     if (l.Extent() != 1) TN_FAIL("only an open edge of a surface can be extended");
-    TopoDS_Face f = TopoDS::Face(l.First());
-    double u0, u1, v0, v1; BRepTools::UVBounds(f, u0, u1, v0, v1);
-    double a, z; Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e, f, a, z);
-    if (pc.IsNull()) TN_FAIL("the edge has no curve on its face");
-    gp_Pnt2d m = pc->Value((a + z) / 2);
-    double d[4] = {std::fabs(m.X() - u0) / (u1 - u0), std::fabs(m.X() - u1) / (u1 - u0), std::fabs(m.Y() - v0) / (v1 - v0), std::fabs(m.Y() - v1) / (v1 - v0)};
-    int k = (int)(std::min_element(d, d + 4) - d);
-    if (d[k] > 1e-3) TN_FAIL("the edge is not along a side of its face: trimmed edges cannot be extended yet");
-    want[fm.FindIndex(f)][k] = true;
+    int fi = fm.FindIndex(l.First());
+    TopoDS_Face f = work.count(fi) ? work[fi] : TopoDS::Face(l.First());
+    int k = untrimmed(f) ? side_of(e, f) : -1;
+    if (k < 0 && !want.count(fi)) {
+      // a flat face turned in its plane: the same plane with its x axis along this straight edge
+      TopLoc_Location loc;
+      Handle(Geom_Plane) pl = Handle(Geom_Plane)::DownCast(BRep_Tool::Surface(f, loc));
+      BRepAdaptor_Curve c(e);
+      if (!pl.IsNull() && c.GetType() == GeomAbs_Line) {
+        gp_Pln p = pl->Pln().Transformed(loc.Transformation());
+        gp_Dir x = c.Line().Direction();
+        if (std::fabs(x.Dot(p.Axis().Direction())) < 1e-9) {
+          gp_Ax3 ax(p.Location(), p.Axis().Direction(), x);
+          if (!p.Direct()) ax.YReverse(); // the same normal as before
+          BRepBuilderAPI_MakeFace mf(gp_Pln(ax), BRepTools::OuterWire(f));
+          if (mf.IsDone()) {
+            // the outline must be a rectangle in the turned plane, so that this edge is a parameter bound
+            TopoDS_Face g = mf.Face();
+            int k2 = untrimmed(g) ? side_of(e, g) : -1;
+            if (k2 >= 0) { f = g; k = k2; work[fi] = g; }
+          }
+        }
+      }
+    }
+    if (k < 0) TN_FAIL("this edge cannot be extended alone: only a side of a four-sided sheet whose sides follow the surface can be extended; trimmed outlines and holes are not supported yet, and nothing was changed");
+    want[fi][k] = true;
   }
   Handle(BRepTools_ReShape) rs = new BRepTools_ReShape;
   NameMap names;
   for (auto& w : want) {
     TopoDS_Face f = TopoDS::Face(fm(w.first)), g;
-    BRepLib::ExtendFace(f, dist, w.second[0], w.second[1], w.second[2], w.second[3], g);
+    BRepLib::ExtendFace(work.count(w.first) ? work[w.first] : f, dist, w.second[0], w.second[1], w.second[2], w.second[3], g);
     if (g.IsNull()) TN_FAIL("could not extend the surface");
     g.Orientation(f.Orientation());
     rs->Replace(f, g);

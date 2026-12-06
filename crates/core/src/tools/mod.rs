@@ -215,6 +215,10 @@ pub fn report(snap: &Snap, comp: &str, id: &str) -> Value {
         if !s.messages.is_empty() {
             o["messages"] = json!(s.messages);
         }
+        // which bodies it actually cut, joined, made or removed: a cut with default targets reaches every body it touches
+        if let Some(x) = &s.affected {
+            o["affected"] = json!(x);
+        }
     }
     o["bodies"] = Value::Array(r.state.bodies.iter().take(30).map(|b| body_info(c, b)).collect());
     let (a, b) = (format!("{id}."), format!("{id}("));

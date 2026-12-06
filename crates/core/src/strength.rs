@@ -246,11 +246,11 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     let mut o = json!({
         "max_stress_mpa": (smax * 10.0).round() / 10.0, "where": crate::tools::v3(pt(w)), "on": face_at(w), "material": mat.name, "strength_mpa": mat.strength,
         "safety_factor": (sf * 100.0).round() / 100.0,
-        "max_displacement_mm": (umax * 1e4).round() / 1e4, "displacement_at": crate::tools::v3(pt(iu)),
+        "max_displacement_mm": sig(umax, 4), "displacement_at": crate::tools::v3(pt(iu)),
         "reactions_n": r.reactions.iter().map(|x| crate::tools::v3(*x)).collect::<Vec<_>>(),
         "grid": {"cells": r.cells, "cell_mm": n(r.cell.max_element()), "unknowns": r.unknowns, "ms": ms},
     });
-    let mut text = format!("Highest stress {} MPa at {} on {} ({}, {} MPa: safety factor {}). Largest displacement {} mm at {}.", n(smax), p3(pt(w)), face_at(w), mat.name, n(mat.strength), n(sf), n(umax), p3(pt(iu)));
+    let mut text = format!("Highest stress {} MPa at {} on {} ({}, {} MPa: safety factor {}). Largest displacement {} mm at {}.", n(smax), p3(pt(w)), face_at(w), mat.name, n(mat.strength), n(sf), small(umax), p3(pt(iu)));
     if wa != w && f.s[wa] as f64 > smax * 1.15 {
         let _ = std::fmt::Write::write_fmt(&mut text, format_args!(" At a support it reaches {} MPa, but there it depends on how ideal the support is.", n(f.s[wa] as f64)));
         o["at_support_mpa"] = json!((f.s[wa] as f64 * 10.0).round() / 10.0);
@@ -324,6 +324,20 @@ fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &
     Ok((o, shown))
 }
 
+/// A value rounded to `digits` significant digits: small displacements must not round to nothing.
+pub fn sig(v: f64, digits: i32) -> f64 {
+    if v == 0.0 || !v.is_finite() {
+        return v;
+    }
+    let k = 10f64.powi(digits - 1 - v.abs().log10().floor() as i32);
+    (v * k).round() / k
+}
+
+/// As n(), but a small non-zero value keeps two significant digits instead of becoming 0.
+fn small(v: f64) -> String {
+    if v != 0.0 && v.abs() < 0.1 { format!("{}", sig(v, 2)) } else { n(v) }
+}
+
 fn stopped(e: String) -> String {
     if e == "stopped" { "the analysis was stopped".into() } else { e }
 }
@@ -339,4 +353,18 @@ pub fn ramp(t: f64) -> [u8; 3] {
     let i = ((t * 4.0).floor() as usize).min(3);
     let f = (t - k[i].0) * 4.0;
     std::array::from_fn(|c| (k[i].1[c] + (k[i + 1].1[c] - k[i].1[c]) * f) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn small_values_keep_their_digits() {
+        assert_eq!(small(0.0005), "0.0005");
+        assert_eq!(small(0.000512345), "0.00051");
+        assert_eq!(small(0.0), "0");
+        assert_eq!(small(1.234), "1.23");
+        assert_eq!(sig(0.00049999, 4), 0.0005);
+        assert_eq!(sig(12.3456, 4), 12.35);
+    }
 }
