@@ -22,6 +22,8 @@ pub struct Material {
     /// where the material yields or breaks
     pub strength: f64,
     pub density: f64,
+    /// heat conductivity, W/(m K)
+    pub conduct: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -30,6 +32,10 @@ pub enum Hold {
     Fixed,
     /// cannot leave the face, may slide along it
     Slide,
+    /// heat: the face is kept at this temperature, °C
+    Temp(f64),
+    /// heat: the face gives heat to the air around it; W/(m² K) and the temperature of the air
+    Film(f64, f64),
 }
 #[derive(Clone, Debug)]
 pub enum Push {
@@ -39,6 +45,8 @@ pub enum Push {
     Pressure(f64),
     /// N mm about an axis
     Moment(DVec3, DVec3, f64),
+    /// heat: watts flowing in through the faces
+    Heat(f64),
 }
 /// (part, face)
 pub type Faces = Vec<(u32, u32)>;
@@ -53,6 +61,8 @@ pub struct Problem {
     pub cells: usize,
     /// how many natural frequencies to find; 0 for the static answer to the loads
     pub modes: usize,
+    /// steady heat flow instead of strength: the field holds temperatures, holds are temperatures and air, pushes are heat
+    pub heat: bool,
 }
 
 /// Surface with results in every point, for pictures and for finding the worst place.
@@ -67,7 +77,7 @@ pub struct Field {
     pub part: Vec<u32>,
     /// displacement in mm
     pub u: Vec<[f32; 3]>,
-    /// von Mises stress in MPa
+    /// von Mises stress in MPa; for heat the temperature in °C
     pub s: Vec<f32>,
     /// closer to a support than one cell: stress there depends on the idealisation
     pub near: Vec<bool>,
@@ -79,7 +89,7 @@ pub struct Answer {
     pub cells: usize,
     pub unknowns: usize,
     pub rounds: usize,
-    /// newtons held by each support
+    /// newtons held by each support; for heat, the watts leaving through it along x
     pub reactions: Vec<DVec3>,
     pub applied: DVec3,
     /// N mm, work of the loads: grows towards the exact value when the grid is refined
@@ -132,7 +142,7 @@ impl Slopes {
             }
         }
     }
-    fn stiffness(&self, m: &Material, out: &mut [f64]) {
+    fn stiffness(&self, m: &Material, heat: bool, out: &mut [f64]) {
         let mut g = vec![0.0; M * M];
         for r in self.rows.chunks_exact(M) {
             for i in 0..M {
@@ -147,6 +157,17 @@ impl Slopes {
             for j in 0..i {
                 g[i * M + j] = g[j * M + i];
             }
+        }
+        if heat {
+            // the same conduction in each of the three unknowns of a node: only the first carries heat, the others stay 0
+            let k = m.conduct * 1e-3;
+            for i in 0..N {
+                for j in 0..N {
+                    let tr = (0..3).map(|c| g[(3 * i + c) * M + 3 * j + c]).sum::<f64>() * k;
+                    (0..3).for_each(|a| out[(3 * i + a) * M + 3 * j + a] += tr);
+                }
+            }
+            return;
         }
         let mu = m.e / (2.0 * (1.0 + m.nu));
         let la = m.e * m.nu / ((1.0 + m.nu) * (1.0 - 2.0 * m.nu));
@@ -365,6 +386,14 @@ pub fn solve(p: &Problem) -> R<Answer> {
     if p.parts.is_empty() {
         return Err("there is nothing to analyse".into());
     }
+    let heat_kind = |k: &Hold| matches!(k, Hold::Temp(_) | Hold::Film(..));
+    if p.heat {
+        if p.modes > 0 || p.gravity != DVec3::ZERO || p.holds.iter().any(|h| !heat_kind(&h.1)) || p.pushes.iter().any(|x| !matches!(x.1, Push::Heat(_))) {
+            return Err("heat takes temperatures, air and heat flows only".into());
+        }
+    } else if p.holds.iter().any(|h| heat_kind(&h.1)) || p.pushes.iter().any(|x| matches!(x.1, Push::Heat(_))) {
+        return Err("temperatures and heat belong to a heat study".into());
+    }
     let refs: Vec<(&Mesh, Xf)> = p.parts.iter().map(|x| (&*x.0, x.1)).collect();
     let tris = Tris::new(&refs);
     let (lo, hi) = tris.bounds();
@@ -398,7 +427,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 }
             }
             let mut k = vec![0.0; M * M];
-            s.stiffness(m, &mut k);
+            s.stiffness(m, p.heat, &mut k);
             k
         })
         .collect();
@@ -531,7 +560,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
             // a trace of material outside keeps the equations solvable
             let mut k: Vec<f64> = full[main].iter().map(|x| x * 1e-6).collect();
             for (m, s, _) in &per_mat {
-                s.stiffness(&p.parts[*m].2, &mut k);
+                s.stiffness(&p.parts[*m].2, p.heat, &mut k);
             }
             Some(Cell { at: c, k: Stiff::Own(k.into_boxed_slice()), nodes: [0; N], part, mat: main, spots: oct.into_iter().filter(|o| o.1 > 1e-9).map(|(p, w, m)| (p.map(|x| x / w), w, m)).collect() })
         })
@@ -583,8 +612,14 @@ pub fn solve(p: &Problem) -> R<Answer> {
     let mid = (lo + hi) / 2.0;
     let len = size.length() / 2.0;
     let held: Vec<(Vec<([DVec3; 3], DVec3)>, Hold)> = p.holds.iter().map(|(f, k)| (pieces(f), *k)).collect();
-    let stiffest = p.parts.iter().map(|x| x.2.e).fold(0.0, f64::max);
+    let stiffest = p.parts.iter().map(|x| if p.heat { x.2.conduct * 1e-3 } else { x.2.e }).fold(0.0, f64::max);
     let beta = 2e3 * stiffest / g.h.min_element();
+    // how strongly a support holds per mm², and what it holds to
+    let grip = |k: &Hold| match k {
+        Hold::Film(hc, t) => (hc * 1e-6, *t),
+        Hold::Temp(t) => (beta, *t),
+        _ => (beta, 0.0),
+    };
     let mut extra: std::collections::HashMap<usize, Vec<f64>> = Default::default();
     for (t, k) in &held {
         for (tri, nr) in t {
@@ -594,12 +629,16 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 let Some((ci, q)) = cell_of(x, *nr) else { continue };
                 let s = shape(q, g.h);
                 let e = extra.entry(ci).or_insert_with(|| vec![0.0; M * M]);
-                let b = beta * a / 3.0;
+                let (gr, to) = grip(k);
+                let b = gr * a / 3.0;
+                for (l, nd) in cells[ci].nodes.iter().enumerate() {
+                    rhs[3 * *nd as usize] += b * s.n[l] * to;
+                }
                 for i in 0..N {
                     for j in 0..N {
                         let v = b * s.n[i] * s.n[j];
                         for c in 0..3 {
-                            if *k == Hold::Fixed {
+                            if *k != Hold::Slide {
                                 e[(3 * i + c) * M + 3 * j + c] += v;
                             } else {
                                 for d in 0..3 {
@@ -640,6 +679,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
                     Push::Force(v) => *v / area,
                     Push::Pressure(v) => -*nr * *v,
                     Push::Moment(o, d, v) => d.cross(x - *o) * (*v / polar),
+                    Push::Heat(w) => DVec3::X * (*w / area),
                 } * (a / 3.0);
                 applied += tr;
                 let Some((ci, q)) = cell_of(x, *nr) else { continue };
@@ -693,7 +733,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 let Some((ci, _)) = cell_of(x, *nr) else { continue };
                 let r = (x - mid) / len;
                 let m = stiff.entry(root(&mut up, cells[ci].nodes[0])).or_insert([[0.0; 6]; 6]);
-                for d in if *k == Hold::Fixed { vec![DVec3::X, DVec3::Y, DVec3::Z] } else { vec![*nr] } {
+                for d in if *k != Hold::Slide { vec![DVec3::X, DVec3::Y, DVec3::Z] } else { vec![*nr] } {
                     let rd = r.cross(d);
                     let v = [d.x, d.y, d.z, rd.x, rd.y, rd.z];
                     for i in 0..6 {
@@ -714,8 +754,14 @@ pub fn solve(p: &Problem) -> R<Answer> {
         }
         for (r, _) in &groups {
             let Some(m) = stiff.get(r) else {
+                if p.heat {
+                    return Err(if groups.len() == 1 { "nothing sets the temperature: give a face a temperature or let faces give heat to the air" } else { "a part has no face with a temperature or air: parts conduct heat where they touch, so check that they do" }.into());
+                }
                 return Err(if groups.len() == 1 { "nothing holds the part: add a support".into() } else { "a part is connected to no support: parts are bonded where they touch, so check that they do, or add a support to each".into() });
             };
+            if p.heat {
+                continue;
+            }
             let (w, v) = eigen(*m);
             let top = w.iter().fold(0.0f64, |a, b| a.max(*b));
             if let Some(i) = (0..6).find(|i| w[*i] < 1e-7 * top) {
@@ -754,9 +800,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
     const S: f64 = 0.21132486540518713;
     let usual: Vec<([f64; 3], Shape27)> = (0..8).map(|i| { let p = [0, 1, 2].map(|d| if i >> d & 1 == 1 { 1.0 - S } else { S }); (p, shape(p, g.h)) }).collect();
     type Spot = (DVec3, [f64; 6], f64, usize);
-    let spots: Vec<Vec<Spot>> = sys
-        .cells
-        .par_iter()
+    let spots: Vec<Vec<Spot>> = if p.heat { vec![] } else { sys.cells.par_iter()
         .map(|c| {
             let o = g.corner(c.at);
             let pt = |q: [f64; 3]| o + g.h * DVec3::from_array(q);
@@ -767,7 +811,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 c.spots.iter().map(|(q, w, m)| (pt(*q), stress(&shape(*q, g.h), c, &u, &p.parts[*m].2), w * c.part, *m)).collect()
             }
         })
-        .collect();
+        .collect() };
     let smooth = |x: DVec3, at: [usize; 3], part: usize| -> [f64; 6] {
         let mut a = [[0.0; 10]; 10];
         let mut b = [[0.0; 6]; 10];
@@ -870,8 +914,11 @@ pub fn solve(p: &Problem) -> R<Answer> {
             let c = &sys.cells[ci];
             let s = shape(q, g.h);
             let d: DVec3 = c.nodes.iter().enumerate().map(|(l, nd)| { let k = 3 * *nd as usize; DVec3::new(u[k], u[k + 1], u[k + 2]) * s.n[l] }).sum();
-            let sg = smooth(x, c.at, fl.part[i] as usize);
             let near = hold_tris.distance_to(x, 1.5 * g.h.max_element()).is_some();
+            if p.heat {
+                return ([0.0; 3], d.x as f32, near);
+            }
+            let sg = smooth(x, c.at, fl.part[i] as usize);
             (d.as_vec3().to_array(), mises(&sg) as f32, near)
         })
         .collect();
@@ -911,7 +958,12 @@ pub fn solve(p: &Problem) -> R<Answer> {
                     let Some((ci, q)) = cell_of(x, *nr) else { continue };
                     let s = shape(q, g.h);
                     let d: DVec3 = sys.cells[ci].nodes.iter().enumerate().map(|(l, nd)| { let k = 3 * *nd as usize; DVec3::new(u[k], u[k + 1], u[k + 2]) * s.n[l] }).sum();
-                    f -= (if *k == Hold::Fixed { d } else { *nr * d.dot(*nr) }) * (beta * a / 3.0);
+                    let (gr, to) = grip(k);
+                    f -= match k {
+                        Hold::Fixed => d,
+                        Hold::Slide => *nr * d.dot(*nr),
+                        _ => DVec3::X * (to - d.x),
+                    } * (gr * a / 3.0);
                 }
             }
             f
@@ -1296,12 +1348,12 @@ mod tests {
     use tenon_kernel::{BoolOp, Frame, Shape};
 
     fn steel() -> Material {
-        Material { name: "steel".into(), e: 210_000.0, nu: 0.3, strength: 235.0, density: 7.85 }
+        Material { name: "steel".into(), e: 210_000.0, nu: 0.3, strength: 235.0, density: 7.85, conduct: 50.0 }
     }
     fn problem(s: &Shape, cells: usize, hold: impl Fn(DVec3, DVec3) -> bool, push: impl Fn(DVec3, DVec3) -> bool, p: Push) -> Problem {
         let t = s.topo();
         let f = |g: &dyn Fn(DVec3, DVec3) -> bool| -> Faces { t.faces.iter().enumerate().filter(|(_, f)| f.kind == "plane" && g(f.center, f.normal)).map(|(i, _)| (0, i as u32)).collect() };
-        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells, modes: 0 }
+        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells, modes: 0, heat: false }
     }
     fn near(a: f64, b: f64, tol: f64, what: &str) {
         println!("{what}: {a:.5} expected {b:.5}, {:+.2}%", (a / b - 1.0) * 100.0);
@@ -1408,6 +1460,51 @@ mod tests {
         // the free end moves most
         let tip = r.field.pos.iter().zip(&r.modes[0].1).filter(|(p, _)| p[0] > 99.9).map(|(_, u)| glam::Vec3::from_array(*u).length()).fold(0.0, f32::max);
         assert!(tip > 0.95, "{tip}");
+    }
+
+    /// Heat along a bar between two temperatures, straight and turned; heat into a cube that the air cools.
+    #[test]
+    fn steady_heat() {
+        tenon_kernel::init();
+        let (l, b) = (100.0, 10.0);
+        for (name, x) in [("straight", Xf::IDENTITY), ("turned", Xf::rotate(DVec3::ZERO, DVec3::new(1.0, 2.0, 0.5).normalize(), 31.0))] {
+            let s = Shape::cuboid(&Frame { o: DVec3::new(0.0, -b / 2.0, -b / 2.0), ..Frame::XY }, DVec3::new(l, b, b), "a").unwrap().transform(&x).unwrap();
+            let d = x.dir(DVec3::X);
+            let t = s.topo();
+            let f = |g: &dyn Fn(DVec3) -> bool| -> Faces { t.faces.iter().enumerate().filter(|(_, f)| g(f.normal)).map(|(i, _)| (0, i as u32)).collect() };
+            let mut p = problem(&s, 1500, |_, _| false, |_, _| false, Push::Heat(0.0));
+            p.heat = true;
+            p.pushes.clear();
+            p.holds = vec![(f(&|n| n.dot(d) < -0.99), Hold::Temp(100.0)), (f(&|n| n.dot(d) > 0.99), Hold::Temp(0.0))];
+            let r = solve(&p).unwrap();
+            // steel 50 W/(m K): 0.05 W/(mm K) * 100 mm² * 100 K / 100 mm
+            near(r.reactions[1].x, 5.0, 0.02, &format!("{name}: heat through"));
+            near(-r.reactions[0].x, 5.0, 0.02, &format!("{name}: heat in"));
+            let mid: Vec<f64> = r.field.pos.iter().zip(&r.field.s).filter(|(q, _)| (x.inv().pt(glam::Vec3::from_array(**q).as_dvec3()).x - 50.0).abs() < 1.0).map(|x| *x.1 as f64).collect();
+            near(mid.iter().sum::<f64>() / mid.len() as f64, 50.0, 0.02, &format!("{name}: middle"));
+            // heat pushed in at the far end instead
+            p.holds.truncate(1);
+            p.holds[0].1 = Hold::Temp(20.0);
+            p.pushes = vec![(f(&|n| n.dot(d) > 0.99), Push::Heat(5.0))];
+            let r = solve(&p).unwrap();
+            let hot = r.field.s.iter().copied().fold(f32::MIN, f32::max) as f64;
+            near(hot, 120.0, 0.01, &format!("{name}: hot end"));
+        }
+        // copper cube, 1 W in at the top, the other sides in still air: nearly one temperature, 1 W / (10 W/(m² K) * 2000 mm²)
+        let s = Shape::cuboid(&Frame::XY, DVec3::splat(20.0), "c").unwrap();
+        let t = s.topo();
+        let mut p = problem(&s, 500, |_, _| false, |_, _| false, Push::Heat(1.0));
+        p.parts[0].2.conduct = 390.0;
+        p.heat = true;
+        p.holds = vec![(t.faces.iter().enumerate().filter(|(_, f)| f.normal.z < 0.9).map(|(i, _)| (0, i as u32)).collect(), Hold::Film(10.0, 20.0))];
+        p.pushes = vec![(t.faces.iter().enumerate().filter(|(_, f)| f.normal.z > 0.9).map(|(i, _)| (0, i as u32)).collect(), Push::Heat(1.0))];
+        let r = solve(&p).unwrap();
+        let mean = r.field.s.iter().map(|v| *v as f64).sum::<f64>() / r.field.s.len() as f64;
+        near(mean, 70.0, 0.01, "cube in air");
+        near(r.reactions[0].x, 1.0, 0.01, "heat to the air");
+        // nothing to lose heat to
+        p.holds.clear();
+        assert!(solve(&p).err().unwrap().contains("nothing sets the temperature"));
     }
 
     #[test]

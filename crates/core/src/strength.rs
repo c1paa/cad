@@ -13,46 +13,47 @@ use std::sync::Arc;
 
 type R<T> = Result<T, String>;
 
-/// E and Poisson's ratio of the material, and the stress at which it yields (metals) or breaks (plastics, wood).
+/// E and Poisson's ratio of the material, the stress at which it yields (metals) or breaks (plastics, wood), and how
+/// well it conducts heat, W/(m K).
 pub fn material(name: &str) -> Option<Material> {
-    const T: &[(&str, f64, f64, f64)] = &[
-        ("stainless", 193_000.0, 0.29, 215.0),
-        ("titanium", 114_000.0, 0.34, 880.0),
-        ("aluminium", 69_000.0, 0.33, 240.0),
-        ("aluminum", 69_000.0, 0.33, 240.0),
-        ("cast iron", 110_000.0, 0.26, 150.0),
-        ("steel", 210_000.0, 0.30, 235.0),
-        ("brass", 100_000.0, 0.34, 200.0),
-        ("copper", 117_000.0, 0.34, 70.0),
-        ("magnesium", 45_000.0, 0.35, 150.0),
-        ("zinc", 96_000.0, 0.25, 110.0),
-        ("pla", 3_500.0, 0.36, 50.0),
-        ("petg", 2_100.0, 0.38, 45.0),
-        ("abs", 2_200.0, 0.35, 40.0),
-        ("asa", 2_000.0, 0.35, 42.0),
-        ("nylon", 2_700.0, 0.39, 50.0),
-        ("pa12", 1_700.0, 0.39, 45.0),
-        ("pom", 2_900.0, 0.35, 60.0),
-        ("delrin", 2_900.0, 0.35, 60.0),
-        ("pc", 2_400.0, 0.37, 60.0),
-        ("acrylic", 3_000.0, 0.37, 65.0),
-        ("pmma", 3_000.0, 0.37, 65.0),
-        ("peek", 3_600.0, 0.40, 95.0),
-        ("tpu", 30.0, 0.48, 25.0),
-        ("resin", 2_500.0, 0.38, 50.0),
-        ("carbon", 70_000.0, 0.10, 600.0),
-        ("fr4", 22_000.0, 0.14, 300.0),
-        ("glass", 70_000.0, 0.22, 40.0),
-        ("oak", 11_000.0, 0.35, 50.0),
-        ("pine", 9_000.0, 0.35, 40.0),
-        ("plywood", 7_000.0, 0.30, 30.0),
-        ("mdf", 3_500.0, 0.25, 15.0),
-        ("concrete", 30_000.0, 0.20, 3.0),
-        ("rubber", 5.0, 0.49, 15.0),
+    const T: &[(&str, f64, f64, f64, f64)] = &[
+        ("stainless", 193_000.0, 0.29, 215.0, 16.0),
+        ("titanium", 114_000.0, 0.34, 880.0, 7.0),
+        ("aluminium", 69_000.0, 0.33, 240.0, 200.0),
+        ("aluminum", 69_000.0, 0.33, 240.0, 200.0),
+        ("cast iron", 110_000.0, 0.26, 150.0, 50.0),
+        ("steel", 210_000.0, 0.30, 235.0, 50.0),
+        ("brass", 100_000.0, 0.34, 200.0, 110.0),
+        ("copper", 117_000.0, 0.34, 70.0, 390.0),
+        ("magnesium", 45_000.0, 0.35, 150.0, 150.0),
+        ("zinc", 96_000.0, 0.25, 110.0, 115.0),
+        ("pla", 3_500.0, 0.36, 50.0, 0.13),
+        ("petg", 2_100.0, 0.38, 45.0, 0.2),
+        ("abs", 2_200.0, 0.35, 40.0, 0.17),
+        ("asa", 2_000.0, 0.35, 42.0, 0.17),
+        ("nylon", 2_700.0, 0.39, 50.0, 0.25),
+        ("pa12", 1_700.0, 0.39, 45.0, 0.22),
+        ("pom", 2_900.0, 0.35, 60.0, 0.31),
+        ("delrin", 2_900.0, 0.35, 60.0, 0.31),
+        ("pc", 2_400.0, 0.37, 60.0, 0.2),
+        ("acrylic", 3_000.0, 0.37, 65.0, 0.19),
+        ("pmma", 3_000.0, 0.37, 65.0, 0.19),
+        ("peek", 3_600.0, 0.40, 95.0, 0.25),
+        ("tpu", 30.0, 0.48, 25.0, 0.2),
+        ("resin", 2_500.0, 0.38, 50.0, 0.2),
+        ("carbon", 70_000.0, 0.10, 600.0, 5.0),
+        ("fr4", 22_000.0, 0.14, 300.0, 0.3),
+        ("glass", 70_000.0, 0.22, 40.0, 1.0),
+        ("oak", 11_000.0, 0.35, 50.0, 0.17),
+        ("pine", 9_000.0, 0.35, 40.0, 0.12),
+        ("plywood", 7_000.0, 0.30, 30.0, 0.13),
+        ("mdf", 3_500.0, 0.25, 15.0, 0.1),
+        ("concrete", 30_000.0, 0.20, 3.0, 1.7),
+        ("rubber", 5.0, 0.49, 15.0, 0.15),
     ];
     let l = name.to_lowercase();
-    let (k, e, nu, s) = T.iter().find(|x| l.contains(x.0))?;
-    Some(Material { name: k.to_string(), e: *e, nu: *nu, strength: *s, density: crate::export::material_density(k).unwrap_or(1.0) })
+    let (k, e, nu, s, c) = T.iter().find(|x| l.contains(x.0))?;
+    Some(Material { name: k.to_string(), e: *e, nu: *nu, strength: *s, density: crate::export::material_density(k).unwrap_or(1.0), conduct: *c })
 }
 
 /// The last result of each document, for the window.
@@ -146,6 +147,10 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         x => return Err(format!("unknown quality '{x}' (draft, normal, fine)")),
     };
     let meshes: Vec<_> = parts.iter().map(|v| { let (l, ang) = mesh_tol(&v.body.shape); v.body.shape.mesh(l * 0.5, ang * 0.6) }).collect::<Result<_, _>>()?;
+    let heat = a["heat"] == true;
+    if heat {
+        return run_heat(snap, doc, top, a, &parts, &mats, meshes, q);
+    }
     let mut holds = vec![];
     for s in a["supports"].as_array().into_iter().flatten() {
         let k = match s["kind"].as_str().unwrap_or("fixed") {
@@ -204,7 +209,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     }
     // vibration takes a solve per vector and round: a coarser grid by default
     let q = if modes > 0 && a["quality"].is_null() { 2500 } else { q };
-    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q, modes };
+    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q, modes, heat: false };
     let t = std::time::Instant::now();
     let r = fem::solve(&p)?;
     let ms = t.elapsed().as_millis();
@@ -259,6 +264,65 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     LAST.lock().get_or_insert_default().insert(doc.to_string(), shown.clone());
     Ok((o, shown))
 }
+/// Steady heat: faces kept at a temperature, faces in air, heat flowing in. The colours run from the coolest to the
+/// hottest point.
+#[allow(clippy::too_many_arguments)]
+fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &[Material], meshes: Vec<Arc<tenon_kernel::Mesh>>, q: usize) -> R<(Value, Arc<Shown>)> {
+    let mut holds = vec![];
+    let mut names = vec![];
+    for s in a["supports"].as_array().into_iter().flatten() {
+        let k = if !s["temperature"].is_null() {
+            Hold::Temp(snap.scope.num(&s["temperature"])?)
+        } else if !s["air"].is_null() && s["air"] != false {
+            // still air about 10 W/(m² K), a fan 25 to 100
+            let h = if s["air"] == true { 10.0 } else { snap.scope.num(&s["air"])? };
+            if h <= 0.0 {
+                return Err("air: the heat transfer coefficient in W/(m² K) is above 0: about 10 in still air, 25 to 100 with a fan".into());
+            }
+            Hold::Film(h, if s["air_temperature"].is_null() { 20.0 } else { snap.scope.num(&s["air_temperature"])? })
+        } else {
+            return Err("in a heat study a support is 'temperature' (°C, the face is kept at it) or 'air' (true, or W/(m² K); with 'air_temperature', 20 °C if not given)".into());
+        };
+        names.push(match k { Hold::Temp(t) => format!("{} at {} °C", s["faces"], n(t)), Hold::Film(h, t) => format!("{} in air {} W/(m² K) at {} °C", s["faces"], n(h), n(t)), _ => String::new() });
+        holds.push((faces_of(snap, top, parts, s)?, k));
+    }
+    if holds.is_empty() {
+        return Err("give faces a temperature or air to lose heat to: supports [{faces, temperature}] or [{faces, air: true}]".into());
+    }
+    let mut pushes = vec![];
+    for l in a["loads"].as_array().into_iter().flatten() {
+        let w = l.get("watts").or(l.get("heat")).filter(|v| !v.is_null()).ok_or("in a heat study a load is heat flowing in: {faces, watts}")?;
+        pushes.push((faces_of(snap, top, parts, l)?, Push::Heat(snap.scope.num(w)?)));
+    }
+    let p = fem::Problem { parts: meshes.into_iter().zip(parts).zip(mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity: DVec3::ZERO, cells: q, modes: 0, heat: true };
+    let t = std::time::Instant::now();
+    let r = fem::solve(&p)?;
+    let ms = t.elapsed().as_millis();
+    let mut f = r.field;
+    let pt = |i: usize| glam::Vec3::from_array(f.pos[i]).as_dvec3();
+    let (hi, lo) = (0..f.s.len()).fold((0, 0), |(h, l), i| (if f.s[i] > f.s[h] { i } else { h }, if f.s[i] < f.s[l] { i } else { l }));
+    let (th, tl) = (f.s[hi] as f64, f.s[lo] as f64);
+    let out: Vec<f64> = r.reactions.iter().map(|x| (x.x * 1000.0).round() / 1000.0).collect();
+    let text = format!(
+        "Hottest {} °C at {}, coolest {} °C at {}. Heat leaving through each support: {} W.",
+        n(th),
+        p3(pt(hi)),
+        n(tl),
+        p3(pt(lo)),
+        out.iter().map(|w| n(*w)).collect::<Vec<_>>().join(", ")
+    );
+    let o = json!({
+        "max_temperature_c": (th * 10.0).round() / 10.0, "where": crate::tools::v3(pt(hi)), "min_temperature_c": (tl * 10.0).round() / 10.0, "coolest_at": crate::tools::v3(pt(lo)),
+        "heat_out_w": out, "supports": names, "materials": mats.iter().map(|m| format!("{} {} W/(m K)", m.name, n(m.conduct))).collect::<Vec<_>>(),
+        "summary": text, "grid": {"cells": r.cells, "cell_mm": n(r.cell.max_element()), "unknowns": r.unknowns, "ms": ms},
+    });
+    // colours from the coolest point: the field holds the rise above it
+    f.s.iter_mut().for_each(|v| *v -= tl as f32);
+    let shown = Arc::new(Shown { field: f, max_s: (th - tl).max(1e-9), max_u: 0.0, strength: 0.0, time: crate::doc::now_ms(), modes: vec![] });
+    LAST.lock().get_or_insert_default().insert(doc.to_string(), shown.clone());
+    Ok((o, shown))
+}
+
 fn p3(p: DVec3) -> String {
     format!("({}, {}, {})", n(p.x), n(p.y), n(p.z))
 }
