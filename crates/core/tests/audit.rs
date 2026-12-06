@@ -608,3 +608,31 @@ fn sketch_shape_and_its_constraints_undo_together() {
     }
     assert_eq!(counts(), one);
 }
+
+#[test]
+fn two_kept_milling_programs_are_listed_and_opened() {
+    let a = A::new("camtwo");
+    let path = std::env::temp_dir().join(format!("tenon-audit-cam-{}.tenon", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    a.ok("doc_new", json!({"name": "Plate", "path": path}));
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [60, 40, 20]}}));
+    a.ok("cam", json!({"action": "save", "name": "A-demo", "ops": [{"type": "face", "tool": 10}]}));
+    a.ok("cam", json!({"action": "save", "name": "B-demo", "ops": [{"type": "face", "tool": 6}, {"type": "profile", "tool": 6}], "post": "linuxcnc"}));
+    a.ok("doc_close", json!({}));
+    a.ok("doc_open", json!({"path": path}));
+    let l = a.ok("cam", json!({"action": "list"}))["programs"].clone();
+    let names: Vec<&str> = l.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["A-demo", "B-demo"], "{l}");
+    assert_eq!((l[0]["ops"].clone(), l[1]["ops"].clone()), (json!(1), json!(2)));
+    let ids: Vec<String> = l.as_array().unwrap().iter().map(|p| p["id"].as_str().expect("list gives ids").to_string()).collect();
+    assert_ne!(ids[0], ids[1]);
+    for (key, ops) in [(&json!("A-demo"), 1), (&json!("B-demo"), 2), (&json!(ids[0]), 1), (&json!(ids[1]), 2)] {
+        let r = a.ok("cam", json!({"name": key, "gcode": true}));
+        assert_eq!(r["ops"].as_array().map(|o| o.len()), Some(ops), "{key}: {r}");
+        assert_eq!(r["post"], if ops == 1 { "grbl" } else { "linuxcnc" }, "{key}");
+    }
+    assert!(a.ok("cam", json!({"name": "B-demo", "gcode": true}))["gcode"].as_str().unwrap().len() > 100);
+    let e = a.err("cam", json!({"name": "C-demo"}));
+    assert!(e.contains("A-demo") && e.contains("B-demo"), "{e}");
+    let _ = std::fs::remove_file(&path);
+}
