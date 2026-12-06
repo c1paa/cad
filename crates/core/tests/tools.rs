@@ -1296,3 +1296,21 @@ fn drawings_carry_tolerances_datums_and_a_detail() {
     assert!(a.err("drawing", json!({"detail": {"at": [500, 500, 500], "radius": 2}})).contains("catches nothing"));
     assert!(a.err("drawing", json!({"section": "XZ", "detail": {"at": [0, 0, 0]}})).contains("two drawings"));
 }
+
+#[test]
+fn a_held_part_has_natural_frequencies() {
+    let a = A::new("modes");
+    a.ok("doc_new", json!({"name": "Beam"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 10, 8]}}))["id"].as_str().unwrap().to_string();
+    a.ok("component_edit", json!({"material": "steel"}));
+    let held = json!([{"faces": {"faces": {"min": "X"}}}]);
+    let r = a.ok("analyze", json!({"supports": held, "modes": 2, "picture": false}));
+    let f: Vec<f64> = r["frequencies_hz"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    // a steel cantilever 100 x 10 x 8: 668 and 835 Hz by beam theory
+    assert!((f[0] / 668.4 - 1.0).abs() < 0.06 && (f[1] / 835.5 - 1.0).abs() < 0.06, "{f:?}");
+    assert_eq!(a.ok("analyze", json!({"mode": 2}))["frequency_hz"].as_f64().unwrap(), f[1]);
+    assert!(a.err("analyze", json!({"mode": 5})).contains("1 to 2"));
+    assert!(a.err("analyze", json!({"modes": 2})).contains("support"));
+    // the weight of a part is its mass times g
+    let _ = id;
+}

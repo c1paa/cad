@@ -62,6 +62,35 @@ pub struct Shown {
     pub max_u: f64,
     pub strength: f64,
     pub time: u64,
+    /// natural frequencies in Hz with the movement of the surface in each, when vibration was asked for
+    pub modes: Vec<(f64, Vec<[f32; 3]>)>,
+}
+
+/// The field of one vibration mode (from 1): movement, coloured by how far each point goes.
+fn mode_field(f: &Field, modes: &[(f64, Vec<[f32; 3]>)], k: usize) -> Field {
+    let mut f = f.clone();
+    f.u = modes[k - 1].1.clone();
+    f.s = f.u.iter().map(|u| glam::Vec3::from_array(*u).length()).collect();
+    f
+}
+
+/// Shows another mode of the last vibration result without computing again.
+pub fn show_mode(doc: &str, k: usize) -> R<Value> {
+    let mut l = LAST.lock();
+    let m = l.get_or_insert_default();
+    let x = m.get(doc).cloned().ok_or("there is no vibration result yet: run analyze with 'modes'")?;
+    if x.modes.is_empty() {
+        return Err("the last result is not a vibration: run analyze with 'modes'".into());
+    }
+    if k == 0 || k > x.modes.len() {
+        return Err(format!("mode {k} was not computed: 1 to {}", x.modes.len()));
+    }
+    let s = Shown { field: mode_field(&x.field, &x.modes, k), max_s: 1.0, max_u: 1.0, strength: x.strength, time: crate::doc::now_ms(), modes: x.modes.clone() };
+    m.insert(doc.to_string(), Arc::new(s));
+    Ok(json!({"mode": k, "frequency_hz": r1(x.modes[k - 1].0)}))
+}
+fn r1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
 }
 pub static LAST: Mutex<Option<HashMap<String, Arc<Shown>>>> = Mutex::new(None);
 
@@ -162,13 +191,36 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         Value::Array(_) => vec3(snap, &a["gravity"])? * 1000.0,
         _ => DVec3::ZERO,
     };
-    if pushes.is_empty() && gravity == DVec3::ZERO {
-        return Err("give at least one load, or gravity: true".into());
+    let modes = match &a["modes"] {
+        Value::Null | Value::Bool(false) => 0,
+        Value::Bool(true) => 4,
+        v => v.as_u64().filter(|n| (1..=12).contains(n)).ok_or("modes: how many natural frequencies, 1 to 12")? as usize,
+    };
+    if modes == 0 && pushes.is_empty() && gravity == DVec3::ZERO {
+        return Err("give at least one load, or gravity: true, or modes to find natural frequencies".into());
     }
-    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q };
+    if holds.is_empty() && modes > 0 {
+        return Err("vibration is computed for a held part: add a support where it is mounted".into());
+    }
+    // vibration takes a solve per vector and round: a coarser grid by default
+    let q = if modes > 0 && a["quality"].is_null() { 2500 } else { q };
+    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q, modes };
     let t = std::time::Instant::now();
     let r = fem::solve(&p)?;
     let ms = t.elapsed().as_millis();
+    if modes > 0 {
+        let hz: Vec<f64> = r.modes.iter().map(|m| r1(m.0)).collect();
+        let mat = &mats[0];
+        let text = format!(
+            "Natural frequencies: {} Hz. {}",
+            hz.iter().map(|f| n(*f)).collect::<Vec<_>>().join(", "),
+            if hz[0] < 50.0 { "The lowest is below 50 Hz: motors, fans and footsteps can shake it, so stiffen it or move the support." } else if hz[0] < 200.0 { "Keep running speeds and other sources of shaking away from these." } else { "Stiff: little that runs nearby reaches these." }
+        );
+        let o = json!({"frequencies_hz": hz, "mode_shown": 1, "material": mat.name, "summary": text, "grid": {"cells": r.cells, "cell_mm": n(r.cell.max_element()), "unknowns": r.unknowns, "rounds": r.rounds, "ms": ms}});
+        let shown = Arc::new(Shown { field: mode_field(&r.field, &r.modes, 1), max_s: 1.0, max_u: 1.0, strength: mat.strength, time: crate::doc::now_ms(), modes: r.modes });
+        LAST.lock().get_or_insert_default().insert(doc.to_string(), shown.clone());
+        return Ok((o, shown));
+    }
     let f = &r.field;
     let pt = |i: usize| glam::Vec3::from_array(f.pos[i]).as_dvec3();
     let face_at = |i: usize| -> String {
@@ -203,7 +255,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     }
     o["summary"] = json!(text);
     let max_s = f.s.iter().copied().fold(0.0, f32::max) as f64;
-    let shown = Arc::new(Shown { field: r.field, max_s: smax.max(1e-9).min(max_s), max_u: umax, strength: mat.strength, time: crate::doc::now_ms() });
+    let shown = Arc::new(Shown { field: r.field, max_s: smax.max(1e-9).min(max_s), max_u: umax, strength: mat.strength, time: crate::doc::now_ms(), modes: vec![] });
     LAST.lock().get_or_insert_default().insert(doc.to_string(), shown.clone());
     Ok((o, shown))
 }

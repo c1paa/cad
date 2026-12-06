@@ -113,3 +113,4 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 @keyframes hl { 50% { outline-color: transparent; } }
 @media (prefers-reduced-motion: reduce) { .tb.hl, .finish.hl { animation: none; } }
 .drw { display: grid; grid-template-columns: 260px 1fr; gap: 12px; min-height: 420px; } .drw-opts { display: flex; flex-direction: column; gap: 4px; overflow: auto; max-height: 70vh; } .drw-opts .row { display: flex; gap: 6px; align-items: center; } .drw-sheet { background: #fff; border: 1px solid var(--line); border-radius: 6px; overflow: auto; } .drw-sheet svg { width: 100%; height: auto; display: block; } @media (max-width: 760px) { .drw { grid-template-columns: 1fr; } }
+.modes { display: flex; flex-wrap: wrap; gap: 4px; }
