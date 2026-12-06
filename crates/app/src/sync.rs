@@ -13,9 +13,7 @@ use tenon_core::doc::{secret, Op, Store};
 use tenon_core::engine::{data_dir, Doc, Engine, Event, MAY_COMMENT, MAY_EDIT, MAY_LOOK};
 use tenon_core::publish;
 use tenon_relay::access::{write_private, Access, Role};
-use tenon_relay::room::{
-    blob_refs, is_empty, pack_blobs, state_msg, unpack_blobs, Back, Config, Room, Rooms, VERSION,
-};
+use tenon_relay::room::{blob_refs, is_empty, pack_blobs, state_msg, unpack_blobs, Back, Config, Room, Rooms, VERSION};
 use tenon_relay::web;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
@@ -54,13 +52,8 @@ impl Back for Live {
         self.shot().map(|s| s.value.clone())
     }
     fn mesh(&self, h: &str) -> Option<Vec<u8>> {
-        let kept = self
-            .last
-            .lock()
-            .as_ref()
-            .and_then(|(_, s)| s.meshes.get(h).cloned());
-        kept.or_else(|| self.shot()?.meshes.get(h).cloned())
-            .map(|b| b.to_vec())
+        let kept = self.last.lock().as_ref().and_then(|(_, s)| s.meshes.get(h).cloned());
+        kept.or_else(|| self.shot()?.meshes.get(h).cloned()).map(|b| b.to_vec())
     }
     /// guests offer pictures to servers; here the own one is better
     fn put_scene(&self, _: &Value) -> Result<Vec<String>, String> {
@@ -91,11 +84,7 @@ impl Place {
         if host.is_empty() || doc.is_empty() {
             return Err(bad());
         }
-        Ok(Place {
-            base: format!("{sch}://{host}"),
-            doc: doc.into(),
-            key: key.into(),
-        })
+        Ok(Place { base: format!("{sch}://{host}"), doc: doc.into(), key: key.into() })
     }
     pub fn url(&self, key: &str) -> String {
         format!("{}/v/{}#{}", self.base, self.doc, key)
@@ -103,22 +92,8 @@ impl Place {
 }
 /// `example.com`, `http://10.0.0.5:7719/` -> address without a path
 pub fn server_base(u: &str) -> Result<String, String> {
-    let u = u
-        .trim()
-        .trim_end_matches('/')
-        .replace("wss://", "https://")
-        .replace("ws://", "http://");
-    let u = if u.contains("://") {
-        u
-    } else if u.starts_with("localhost")
-        || u.split(['.', ':'])
-            .next()
-            .is_some_and(|x| x.parse::<u8>().is_ok())
-    {
-        format!("http://{u}")
-    } else {
-        format!("https://{u}")
-    };
+    let u = u.trim().trim_end_matches('/').replace("wss://", "https://").replace("ws://", "http://");
+    let u = if u.contains("://") { u } else if u.starts_with("localhost") || u.split(['.', ':']).next().is_some_and(|x| x.parse::<u8>().is_ok()) { format!("http://{u}") } else { format!("https://{u}") };
     let host = u.split_once("://").map_or("", |x| x.1);
     if host.is_empty() || host.contains('/') {
         return Err("give the address of the server, such as https://cad.example.com".into());
@@ -145,11 +120,7 @@ fn file(n: &str) -> PathBuf {
     data_dir().join(n)
 }
 fn load(n: &str) -> Value {
-    std::fs::read_to_string(file(n))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .filter(|v: &Value| v.is_object())
-        .unwrap_or_else(|| json!({}))
+    std::fs::read_to_string(file(n)).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(|v: &Value| v.is_object()).unwrap_or_else(|| json!({}))
 }
 fn change(n: &str, k: &str, v: Value) -> Result<(), String> {
     let mut o = load(n);
@@ -161,38 +132,17 @@ fn change(n: &str, k: &str, v: Value) -> Result<(), String> {
     write_private(&file(n), &o.to_string())
 }
 pub fn token_for(base: &str) -> String {
-    load("servers.json")[base]["token"]
-        .as_str()
-        .unwrap_or("")
-        .into()
+    load("servers.json")[base]["token"].as_str().unwrap_or("").into()
 }
 /// Servers where somebody is signed in, without their tokens.
 pub fn servers() -> Vec<Value> {
-    load("servers.json")
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(b, v)| json!({"url": b, "name": v["name"]}))
-        .collect()
+    load("servers.json").as_object().into_iter().flatten().map(|(b, v)| json!({"url": b, "name": v["name"]})).collect()
 }
 
 /// A request to a server or another computer.
-pub fn http(
-    method: &str,
-    base: &str,
-    path: &str,
-    key: &str,
-    body: Option<&[u8]>,
-) -> Result<Vec<u8>, String> {
-    let a: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .timeout_connect(Some(Duration::from_secs(8)))
-        .build()
-        .into();
-    let mut q = ureq::http::Request::builder()
-        .method(method)
-        .uri(format!("{base}{path}"));
+pub fn http(method: &str, base: &str, path: &str, key: &str, body: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let a: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(60))).timeout_connect(Some(Duration::from_secs(8))).build().into();
+    let mut q = ureq::http::Request::builder().method(method).uri(format!("{base}{path}"));
     if !key.is_empty() {
         q = q.header("x-key", key);
     }
@@ -201,43 +151,20 @@ pub fn http(
         q = q.header("authorization", format!("Bearer {t}"));
     }
     let r = match body {
-        Some(b) => a.run(
-            q.header("content-type", "application/json")
-                .body(b)
-                .map_err(|e| e.to_string())?,
-        ),
+        Some(b) => a.run(q.header("content-type", "application/json").body(b).map_err(|e| e.to_string())?),
         None => a.run(q.body(()).map_err(|e| e.to_string())?),
     };
     let mut r = r.map_err(|e| format!("{base}: {e}"))?;
     let st = r.status().as_u16();
-    let b = r
-        .body_mut()
-        .with_config()
-        .limit(1 << 30)
-        .read_to_vec()
-        .map_err(|e| e.to_string())?;
+    let b = r.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| e.to_string())?;
     if st >= 400 {
-        let m = serde_json::from_slice::<Value>(&b)
-            .ok()
-            .and_then(|v| v["error"].as_str().map(String::from));
+        let m = serde_json::from_slice::<Value>(&b).ok().and_then(|v| v["error"].as_str().map(String::from));
         return Err(m.unwrap_or_else(|| format!("{base} answered {st}")));
     }
     Ok(b)
 }
-pub fn api(
-    method: &str,
-    base: &str,
-    path: &str,
-    key: &str,
-    body: Option<&Value>,
-) -> Result<Value, String> {
-    let b = http(
-        method,
-        base,
-        path,
-        key,
-        body.map(|v| v.to_string()).as_deref().map(str::as_bytes),
-    )?;
+pub fn api(method: &str, base: &str, path: &str, key: &str, body: Option<&Value>) -> Result<Value, String> {
+    let b = http(method, base, path, key, body.map(|v| v.to_string()).as_deref().map(str::as_bytes))?;
     serde_json::from_slice(&b).map_err(|_| format!("{base} is not a Tenon server"))
 }
 
@@ -260,10 +187,7 @@ impl Hub {
         let u2 = ui.clone();
         let h = Arc::new(Hub {
             engine: Arc::downgrade(e),
-            rooms: Rooms::new(
-                Config::default(),
-                Box::new(move |v| drop(u2.send(v.to_string()))),
-            ),
+            rooms: Rooms::new(Config::default(), Box::new(move |v| drop(u2.send(v.to_string())))),
             links: Default::default(),
             ui,
             port: Mutex::new(None),
@@ -290,9 +214,7 @@ impl Hub {
             }
         });
         let w = Arc::downgrade(&h);
-        *e.net.write() = Some(Box::new(move |a, d, v| {
-            w.upgrade().ok_or("closing")?.action(a, d, v)
-        }));
+        *e.net.write() = Some(Box::new(move |a, d, v| w.upgrade().ok_or("closing")?.action(a, d, v)));
         let w = Arc::downgrade(&h);
         std::thread::Builder::new()
             .name("pictures".into())
@@ -313,12 +235,7 @@ impl Hub {
             return;
         }
         let refs = blob_refs(ops);
-        let blobs = self
-            .engine
-            .upgrade()
-            .and_then(|e| e.docs.read().get(doc).cloned())
-            .map(|d| pack_blobs(&d.store.lock(), |h| refs.contains(&h)))
-            .unwrap_or_default();
+        let blobs = self.engine.upgrade().and_then(|e| e.docs.read().get(doc).cloned()).map(|d| pack_blobs(&d.store.lock(), |h| refs.contains(&h))).unwrap_or_default();
         let m = json!({"t": "ops", "ops": ops, "blobs": blobs}).to_string();
         if let Some(r) = room {
             r.send(&m, 0, Role::View);
@@ -344,10 +261,7 @@ impl Hub {
         let _ = self.ui.send(v.to_string());
     }
     fn doc(&self, d: Option<&str>) -> Result<Arc<Doc>, String> {
-        self.engine
-            .upgrade()
-            .ok_or("no engine")?
-            .doc(d.ok_or("open the document first")?)
+        self.engine.upgrade().ok_or("no engine")?.doc(d.ok_or("open the document first")?)
     }
 
     // --- sharing from this computer
@@ -365,16 +279,7 @@ impl Hub {
         let mut a = Access::load(&f);
         a.on = true;
         a.save(&f)?;
-        let r = Room::new(
-            &d.id,
-            a,
-            Some(f),
-            Box::new(Live {
-                e: self.engine.clone(),
-                d: d.clone(),
-                last: Mutex::new(None),
-            }),
-        );
+        let r = Room::new(&d.id, a, Some(f), Box::new(Live { e: self.engine.clone(), d: d.clone(), last: Mutex::new(None) }));
         m.insert(d.id.clone(), r.clone());
         Ok(r)
     }
@@ -384,16 +289,10 @@ impl Hub {
         if p.is_some() {
             return Ok(());
         }
-        let l = [7718, 7719, 7720, 0]
-            .iter()
-            .find_map(|q| std::net::TcpListener::bind(("0.0.0.0", *q)).ok())
-            .ok_or("no free network port")?;
+        let l = [7718, 7719, 7720, 0].iter().find_map(|q| std::net::TcpListener::bind(("0.0.0.0", *q)).ok()).ok_or("no free network port")?;
         l.set_nonblocking(true).map_err(|e| e.to_string())?;
         *p = Some(l.local_addr().map_err(|e| e.to_string())?.port());
-        let w = Arc::new(web::Web {
-            rooms: self.rooms.clone(),
-            catalog: None,
-        });
+        let w = Arc::new(web::Web { rooms: self.rooms.clone(), catalog: None });
         self.rt.spawn(async move {
             let l = tokio::net::TcpListener::from_std(l).expect("listener");
             let _ = axum::serve(l, web::routes(w)).await;
@@ -404,23 +303,11 @@ impl Hub {
     fn bases(&self) -> Vec<String> {
         let port = self.port.lock().unwrap_or(0);
         // no packet is sent: this only asks which address would be used
-        let ip = std::net::UdpSocket::bind("0.0.0.0:0")
-            .and_then(|s| {
-                s.connect("192.0.2.1:9")?;
-                s.local_addr()
-            })
-            .map_or("127.0.0.1".into(), |a| a.ip().to_string());
+        let ip = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| { s.connect("192.0.2.1:9")?; s.local_addr() }).map_or("127.0.0.1".into(), |a| a.ip().to_string());
         let mut l = vec![format!("http://{ip}:{port}")];
         if cfg!(target_os = "macos") {
             // this name stays when the address changes
-            if let Some(n) = std::process::Command::new("scutil")
-                .args(["--get", "LocalHostName"])
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(n) = std::process::Command::new("scutil").args(["--get", "LocalHostName"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
                 l.push(format!("http://{n}.local:{port}"));
             }
         }
@@ -429,9 +316,7 @@ impl Hub {
 
     /// Sharing that was going on when the program ended, or a document that belongs to a server.
     fn resume(&self, doc: &str) {
-        let (Some(h), d) = (self.me.lock().upgrade(), doc.to_string()) else {
-            return;
-        };
+        let (Some(h), d) = (self.me.lock().upgrade(), doc.to_string()) else { return };
         std::thread::spawn(move || {
             // the document has to be in the list first
             std::thread::sleep(Duration::from_millis(50));
@@ -439,22 +324,9 @@ impl Hub {
             let p = load("places.json")[&d].clone();
             if let (Some(b), Some(k)) = (p["base"].as_str(), p["key"].as_str()) {
                 if !h.links.lock().contains_key(&d) {
-                    let role = p["role"]
-                        .as_str()
-                        .and_then(|r| Role::parse(r).ok())
-                        .unwrap_or(Role::Edit);
+                    let role = p["role"].as_str().and_then(|r| Role::parse(r).ok()).unwrap_or(Role::Edit);
                     dc.may.store(level(role), Ordering::Relaxed);
-                    let _ = h.connect(
-                        Place {
-                            base: b.into(),
-                            doc: d.clone(),
-                            key: k.into(),
-                        },
-                        false,
-                        false,
-                        "",
-                        true,
-                    );
+                    let _ = h.connect(Place { base: b.into(), doc: d.clone(), key: k.into() }, false, false, "", true);
                 }
             } else if Access::load(&h.access_file(&d)).on {
                 if let Err(e) = h.host(&dc) {
@@ -473,24 +345,13 @@ impl Hub {
 
     pub fn status(&self, doc: Option<&str>) -> Value {
         let mut l = vec![];
-        for (d, r) in self
-            .rooms
-            .rooms
-            .lock()
-            .iter()
-            .filter(|(d, _)| doc.is_none_or(|x| x == *d))
-        {
+        for (d, r) in self.rooms.rooms.lock().iter().filter(|(d, _)| doc.is_none_or(|x| x == *d)) {
             let a = r.access.lock().clone();
             let b = self.bases();
             let links: Vec<Value> = a.links.iter().map(|l| link_json(l, &b[0], d)).collect();
             l.push(json!({"doc": d, "where": "this computer", "role": "owner", "addresses": b, "links": links, "people": r.people()}));
         }
-        for (d, k) in self
-            .links
-            .lock()
-            .iter()
-            .filter(|(d, _)| doc.is_none_or(|x| x == *d))
-        {
+        for (d, k) in self.links.lock().iter().filter(|(d, _)| doc.is_none_or(|x| x == *d)) {
             let at = k.at.lock().clone();
             l.push(json!({"doc": d, "where": at.base, "role": *k.role.lock(), "state": *k.state.lock(), "url": at.url(""), "people": *k.people.lock()}));
         }
@@ -498,27 +359,10 @@ impl Hub {
     }
 
     /// Talks to whoever manages the rights: this computer or the server.
-    fn manage(
-        &self,
-        doc: &str,
-        method: &str,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value, String> {
-        let k = self
-            .links
-            .lock()
-            .get(doc)
-            .cloned()
-            .ok_or("this document is not shared yet: use action 'host'")?;
+    fn manage(&self, doc: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        let k = self.links.lock().get(doc).cloned().ok_or("this document is not shared yet: use action 'host'")?;
         let at = k.at.lock().clone();
-        api(
-            method,
-            &at.base,
-            &format!("/api/doc/{doc}{path}"),
-            &at.key,
-            body,
-        )
+        api(method, &at.base, &format!("/api/doc/{doc}{path}"), &at.key, body)
     }
 
     fn action(&self, a: &str, doc: Option<&str>, v: &Value) -> Result<Value, String> {
@@ -640,34 +484,13 @@ impl Hub {
             change("servers.json", &base, Value::Null)?;
             return Ok(json!({"servers": servers()}));
         }
-        let t = api(
-            "POST",
-            &base,
-            if v["invite"].is_string() {
-                "/api/signup"
-            } else {
-                "/api/login"
-            },
-            "",
-            Some(&json!({"name": v["name"], "password": v["password"], "invite": v["invite"]})),
-        )?;
-        change(
-            "servers.json",
-            &base,
-            json!({"name": v["name"], "token": t["token"]}),
-        )?;
+        let t = api("POST", &base, if v["invite"].is_string() { "/api/signup" } else { "/api/login" }, "", Some(&json!({"name": v["name"], "password": v["password"], "invite": v["invite"]})))?;
+        change("servers.json", &base, json!({"name": v["name"], "token": t["token"]}))?;
         Ok(json!({"servers": servers()}))
     }
 
     /// Connects an open or a new document to a room elsewhere.
-    fn connect(
-        &self,
-        p: Place,
-        create: bool,
-        knock: bool,
-        sec: &str,
-        again: bool,
-    ) -> Result<Value, String> {
+    fn connect(&self, p: Place, create: bool, knock: bool, sec: &str, again: bool) -> Result<Value, String> {
         let id = p.doc.clone();
         if self.links.lock().contains_key(&id) || self.rooms.rooms.lock().contains_key(&id) {
             return Err("this document is already shared here".into());
@@ -687,23 +510,12 @@ impl Hub {
         });
         self.links.lock().insert(id.clone(), l.clone());
         let (dtx, drx) = std::sync::mpsc::channel::<Result<(), String>>();
-        self.rt.spawn(guest(
-            self.me.lock().clone(),
-            e.clone(),
-            id.clone(),
-            l.clone(),
-            sec.to_string(),
-            rx,
-            dtx,
-            again,
-        ));
+        self.rt.spawn(guest(self.me.lock().clone(), e.clone(), id.clone(), l.clone(), sec.to_string(), rx, dtx, again));
         if again {
             return Ok(Value::Null);
         }
         // the first contact decides whether the address is any good
-        let r = drx
-            .recv_timeout(Duration::from_secs(if knock { 190 } else { 20 }))
-            .unwrap_or(Err("no answer within 20 seconds".into()));
+        let r = drx.recv_timeout(Duration::from_secs(if knock { 190 } else { 20 })).unwrap_or(Err("no answer within 20 seconds".into()));
         if let Err(m) = r {
             l.stop.store(true, Ordering::Relaxed);
             self.links.lock().remove(&id);
@@ -711,29 +523,13 @@ impl Hub {
         }
         let d = e.doc(&id)?;
         let at = l.at.lock().clone();
-        change(
-            "places.json",
-            &id,
-            json!({"base": at.base, "key": at.key, "role": *l.role.lock()}),
-        )?;
-        Ok(
-            json!({"doc": id, "name": d.snap().view.name, "role": *l.role.lock(), "state": "connected", "shared": self.status(Some(&id))["shared"]}),
-        )
+        change("places.json", &id, json!({"base": at.base, "key": at.key, "role": *l.role.lock()}))?;
+        Ok(json!({"doc": id, "name": d.snap().view.name, "role": *l.role.lock(), "state": "connected", "shared": self.status(Some(&id))["shared"]}))
     }
 
     /// Brings the picture for browsers up to date on servers.
     fn pictures(&self) {
-        let l: Vec<(String, Arc<Link>)> = self
-            .links
-            .lock()
-            .iter()
-            .filter(|(_, l)| {
-                l.stale.load(Ordering::Relaxed)
-                    && *l.role.lock() >= Role::Edit
-                    && *l.state.lock() == "connected"
-            })
-            .map(|(d, l)| (d.clone(), l.clone()))
-            .collect();
+        let l: Vec<(String, Arc<Link>)> = self.links.lock().iter().filter(|(_, l)| l.stale.load(Ordering::Relaxed) && *l.role.lock() >= Role::Edit && *l.state.lock() == "connected").map(|(d, l)| (d.clone(), l.clone())).collect();
         for (d, l) in l {
             let Ok(dc) = self.doc(Some(&d)) else { continue };
             let s = dc.snap();
@@ -746,21 +542,10 @@ impl Hub {
                 let x = publish::scene(&s, tenon_core::doc::ROOT, &settings::user_name())?;
                 let path = format!("/api/doc/{d}/scene");
                 let m = api("PUT", &at.base, &path, &at.key, Some(&x.value))?;
-                let miss: Vec<&str> = m["missing"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|h| h.as_str())
-                    .collect();
+                let miss: Vec<&str> = m["missing"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).collect();
                 for h in &miss {
                     if let Some(b) = x.meshes.get(*h) {
-                        http(
-                            "PUT",
-                            &at.base,
-                            &format!("/api/doc/{d}/mesh/{h}"),
-                            &at.key,
-                            Some(b),
-                        )?;
+                        http("PUT", &at.base, &format!("/api/doc/{d}/mesh/{h}"), &at.key, Some(b))?;
                     }
                 }
                 if !miss.is_empty() {
@@ -776,13 +561,7 @@ impl Hub {
 
     // --- the local network
     fn beacon(&self) {
-        let rooms: Vec<Value> = self
-            .rooms
-            .rooms
-            .lock()
-            .iter()
-            .map(|(d, r)| json!({"doc": d, "name": r.name()}))
-            .collect();
+        let rooms: Vec<Value> = self.rooms.rooms.lock().iter().map(|(d, r)| json!({"doc": d, "name": r.name()})).collect();
         if rooms.is_empty() || settings::load()["nearby"] == false {
             return;
         }
@@ -817,82 +596,46 @@ impl Hub {
             let mut b = [0u8; 8192];
             while let Ok((n, from)) = s.recv_from(&mut b) {
                 let Some(h) = w.upgrade() else { return };
-                let Ok(v) = serde_json::from_slice::<Value>(&b[..n]) else {
-                    continue;
-                };
+                let Ok(v) = serde_json::from_slice::<Value>(&b[..n]) else { continue };
                 if v["tenon"].as_u64() != Some(VERSION) || v["id"] == h.id.as_str() {
                     continue;
                 }
-                let cut = |x: &Value| {
-                    x.as_str()
-                        .unwrap_or("")
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(80)
-                        .collect::<String>()
-                };
+                let cut = |x: &Value| x.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect::<String>();
                 for d in v["docs"].as_array().into_iter().flatten().take(40) {
                     let (id, port) = (cut(&d["doc"]), v["port"].as_u64().unwrap_or(0));
                     if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()) {
                         let mut m = h.nearby.lock();
                         // the loopback copy of a message must not replace the real address
-                        if from.ip().is_loopback()
-                            && m.get(&id)
-                                .is_some_and(|x| x.0.elapsed() < Duration::from_secs(5))
-                        {
+                        if from.ip().is_loopback() && m.get(&id).is_some_and(|x| x.0.elapsed() < Duration::from_secs(5)) {
                             continue;
                         }
                         m.insert(id.clone(), (Instant::now(), json!({"doc": id, "name": cut(&d["name"]), "by": cut(&v["name"]), "url": format!("http://{}:{port}/v/{id}", from.ip())})));
                     }
                 }
-                h.nearby
-                    .lock()
-                    .retain(|_, x| x.0.elapsed() < Duration::from_secs(30));
+                h.nearby.lock().retain(|_, x| x.0.elapsed() < Duration::from_secs(30));
             }
         });
     }
 }
 
 fn link_json(l: &tenon_relay::access::Link, base: &str, doc: &str) -> Value {
-    let p = Place {
-        base: base.into(),
-        doc: doc.into(),
-        key: String::new(),
-    };
+    let p = Place { base: base.into(), doc: doc.into(), key: String::new() };
     let mut o = json!({"id": l.id, "role": l.role, "url": p.url(&l.key)});
     if !l.name.is_empty() {
         o["name"] = json!(l.name);
     }
     if let Some(u) = l.until {
-        o["hours_left"] =
-            json!((u.saturating_sub(tenon_core::doc::now_ms()) as f64 / 3.6e6).round());
+        o["hours_left"] = json!((u.saturating_sub(tenon_core::doc::now_ms()) as f64 / 3.6e6).round());
     }
     o
 }
 fn level(r: Role) -> u8 {
-    if r >= Role::Edit {
-        MAY_EDIT
-    } else if r == Role::Comment {
-        MAY_COMMENT
-    } else {
-        MAY_LOOK
-    }
+    if r >= Role::Edit { MAY_EDIT } else if r == Role::Comment { MAY_COMMENT } else { MAY_LOOK }
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn guest(
-    hub: Weak<Hub>,
-    e: Arc<Engine>,
-    id: String,
-    l: Arc<Link>,
-    sec: String,
-    mut rx: UnboundedReceiver<String>,
-    first: std::sync::mpsc::Sender<Result<(), String>>,
-    mut met: bool,
-) {
-    use tokio_tungstenite::tungstenite::{
-        client::IntoClientRequest, protocol::WebSocketConfig, Message,
-    };
+async fn guest(hub: Weak<Hub>, e: Arc<Engine>, id: String, l: Arc<Link>, sec: String, mut rx: UnboundedReceiver<String>, first: std::sync::mpsc::Sender<Result<(), String>>, mut met: bool) {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message};
     let mut wait = 1;
     let set_role = |r: Role| {
         *l.role.lock() = r;
@@ -918,24 +661,12 @@ async fn guest(
             }
         };
         let token = token_for(&at.base);
-        for (k, v) in [
-            ("x-key", at.key.clone()),
-            (
-                "authorization",
-                if token.is_empty() {
-                    String::new()
-                } else {
-                    format!("Bearer {token}")
-                },
-            ),
-        ] {
+        for (k, v) in [("x-key", at.key.clone()), ("authorization", if token.is_empty() { String::new() } else { format!("Bearer {token}") })] {
             if let (false, Ok(v)) = (v.is_empty(), v.parse()) {
                 req.headers_mut().insert(k, v);
             }
         }
-        let cfg = WebSocketConfig::default()
-            .max_message_size(Some(1 << 30))
-            .max_frame_size(Some(1 << 30));
+        let cfg = WebSocketConfig::default().max_message_size(Some(1 << 30)).max_frame_size(Some(1 << 30));
         match tokio_tungstenite::connect_async_with_config(req, Some(cfg), false).await {
             Err(x) => {
                 *l.state.lock() = format!("offline: {x}");
@@ -946,12 +677,7 @@ async fn guest(
             }
             Ok((ws, _)) => {
                 let (mut out, mut inp) = ws.split();
-                let have: Vec<String> = e
-                    .docs
-                    .read()
-                    .get(&id)
-                    .map(|d| d.store.lock().blobs.keys().cloned().collect())
-                    .unwrap_or_default();
+                let have: Vec<String> = e.docs.read().get(&id).map(|d| d.store.lock().blobs.keys().cloned().collect()).unwrap_or_default();
                 let hi = json!({"t": "hello", "v": VERSION, "name": settings::user_name(), "have": have, "create": l.create.load(Ordering::Relaxed), "secret": sec, "knock": l.knock.load(Ordering::Relaxed)});
                 let _ = out.send(Message::Text(hi.to_string().into())).await;
                 let mut live = false;
@@ -1064,31 +790,12 @@ mod tests {
     #[test]
     fn addresses() {
         let p = Place::parse("https://cad.example.com/v/abc#key1").unwrap();
-        assert_eq!(
-            (p.base.as_str(), p.doc.as_str(), p.key.as_str()),
-            ("https://cad.example.com", "abc", "key1")
-        );
-        assert_eq!(
-            Place::parse("tenon://10.0.0.2:7718/v/abc/").unwrap().base,
-            "http://10.0.0.2:7718"
-        );
-        assert!(
-            Place::parse("abc").is_err()
-                && Place::parse("ftp://x/v/a").is_err()
-                && Place::parse("http://x/").is_err()
-        );
-        assert_eq!(
-            server_base("cad.example.com/").unwrap(),
-            "https://cad.example.com"
-        );
-        assert_eq!(
-            server_base("10.0.0.5:7719").unwrap(),
-            "http://10.0.0.5:7719"
-        );
-        assert_eq!(
-            server_base("ws://localhost:7719").unwrap(),
-            "http://localhost:7719"
-        );
+        assert_eq!((p.base.as_str(), p.doc.as_str(), p.key.as_str()), ("https://cad.example.com", "abc", "key1"));
+        assert_eq!(Place::parse("tenon://10.0.0.2:7718/v/abc/").unwrap().base, "http://10.0.0.2:7718");
+        assert!(Place::parse("abc").is_err() && Place::parse("ftp://x/v/a").is_err() && Place::parse("http://x/").is_err());
+        assert_eq!(server_base("cad.example.com/").unwrap(), "https://cad.example.com");
+        assert_eq!(server_base("10.0.0.5:7719").unwrap(), "http://10.0.0.5:7719");
+        assert_eq!(server_base("ws://localhost:7719").unwrap(), "http://localhost:7719");
         assert!(server_base("http://x/y").is_err());
     }
 }

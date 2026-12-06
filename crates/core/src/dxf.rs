@@ -41,15 +41,8 @@ fn bulge_arc(p: [f64; 2], q: [f64; 2], b: f64) -> Value {
     let r = d / (2.0 * (th / 2.0).sin()).abs();
     let s = r * (th / 2.0).cos().abs() * if th.abs() > PI { -1.0 } else { 1.0 };
     // left of the chord for counter-clockwise bulges
-    let n = if b > 0.0 {
-        [-dy / d, dx / d]
-    } else {
-        [dy / d, -dx / d]
-    };
-    let c = [
-        (p[0] + q[0]) / 2.0 + n[0] * s,
-        (p[1] + q[1]) / 2.0 + n[1] * s,
-    ];
+    let n = if b > 0.0 { [-dy / d, dx / d] } else { [dy / d, -dx / d] };
+    let c = [(p[0] + q[0]) / 2.0 + n[0] * s, (p[1] + q[1]) / 2.0 + n[1] * s];
     let (a, e) = if b > 0.0 { (p, q) } else { (q, p) };
     json!({"type": "arc", "c": [r6(c[0]), r6(c[1])], "a": [r6(a[0]), r6(a[1])], "b": [r6(e[0]), r6(e[1])], "fixed": true})
 }
@@ -58,10 +51,7 @@ fn bulge_arc(p: [f64; 2], q: [f64; 2], b: f64) -> Value {
 pub fn read(text: &str) -> Result<(Vec<Value>, Vec<String>), String> {
     let p = pairs(text);
     let k = scale(&p);
-    let start = p
-        .iter()
-        .position(|x| x.0 == 2 && x.1 == "ENTITIES")
-        .ok_or("the file has no ENTITIES section: is it a DXF drawing in text form?")?;
+    let start = p.iter().position(|x| x.0 == 2 && x.1 == "ENTITIES").ok_or("the file has no ENTITIES section: is it a DXF drawing in text form?")?;
     let mut shapes = vec![];
     let mut skipped: std::collections::BTreeMap<String, usize> = Default::default();
     let mut i = start + 1;
@@ -80,17 +70,8 @@ pub fn read(text: &str) -> Result<(Vec<Value>, Vec<String>), String> {
             j += 1;
         }
         let g = &p[i + 1..j];
-        let f = |c: i32| {
-            g.iter()
-                .find(|x| x.0 == c)
-                .and_then(|x| x.1.parse::<f64>().ok())
-        };
-        let all = |c: i32| {
-            g.iter()
-                .filter(|x| x.0 == c)
-                .filter_map(|x| x.1.parse::<f64>().ok())
-                .collect::<Vec<_>>()
-        };
+        let f = |c: i32| g.iter().find(|x| x.0 == c).and_then(|x| x.1.parse::<f64>().ok());
+        let all = |c: i32| g.iter().filter(|x| x.0 == c).filter_map(|x| x.1.parse::<f64>().ok()).collect::<Vec<_>>();
         match kind.as_str() {
             "LINE" => shapes.push(json!({"type": "line", "a": pt(f(10).unwrap_or(0.0), f(20).unwrap_or(0.0)), "b": pt(f(11).unwrap_or(0.0), f(21).unwrap_or(0.0)), "fixed": true})),
             "CIRCLE" => shapes.push(json!({"type": "circle", "center": pt(f(10).unwrap_or(0.0), f(20).unwrap_or(0.0)), "r": r6(f(40).unwrap_or(0.0) * k), "dims": false, "fixed": true})),
@@ -146,9 +127,6 @@ pub fn read(text: &str) -> Result<(Vec<Value>, Vec<String>), String> {
     if shapes.is_empty() {
         return Err("the drawing has no lines, arcs, circles, polylines or splines".into());
     }
-    let notes = skipped
-        .into_iter()
-        .map(|(k, n)| format!("{n} {k} left out"))
-        .collect();
+    let notes = skipped.into_iter().map(|(k, n)| format!("{n} {k} left out")).collect();
     Ok((shapes, notes))
 }

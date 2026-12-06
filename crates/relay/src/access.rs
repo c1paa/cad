@@ -22,8 +22,7 @@ pub enum Role {
 }
 impl Role {
     pub fn parse(s: &str) -> Result<Role, String> {
-        serde_json::from_value(json!(s))
-            .map_err(|_| format!("unknown role '{s}' (look, view, comment, edit, owner)"))
+        serde_json::from_value(json!(s)).map_err(|_| format!("unknown role '{s}' (look, view, comment, edit, owner)"))
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -75,50 +74,24 @@ pub struct Pass {
 
 impl Access {
     pub fn load(p: &Path) -> Access {
-        std::fs::read_to_string(p)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
     pub fn save(&self, p: &Path) -> Result<(), String> {
-        write_private(
-            p,
-            &serde_json::to_string_pretty(self).map_err(|e| e.to_string())?,
-        )
+        write_private(p, &serde_json::to_string_pretty(self).map_err(|e| e.to_string())?)
     }
     pub fn role(&self, p: &Pass) -> Option<Role> {
         let now = now_ms();
-        let l = self
-            .links
-            .iter()
-            .filter(|l| {
-                !p.key.is_empty() && same(&l.key, &p.key) && l.until.is_none_or(|u| u > now)
-            })
-            .map(|l| l.role)
-            .max();
+        let l = self.links.iter().filter(|l| !p.key.is_empty() && same(&l.key, &p.key) && l.until.is_none_or(|u| u > now)).map(|l| l.role).max();
         l.max(p.user.as_ref().and_then(|u| self.members.get(u).copied()))
     }
     pub fn add(&mut self, role: Role, name: &str, days: Option<f64>) -> Link {
-        let l = Link {
-            id: secret(6),
-            key: secret(22),
-            role,
-            name: name.chars().take(80).collect(),
-            made: now_ms(),
-            until: days
-                .filter(|d| *d > 0.0)
-                .map(|d| now_ms() + (d * 86_400_000.0) as u64),
-        };
+        let l = Link { id: secret(6), key: secret(22), role, name: name.chars().take(80).collect(), made: now_ms(), until: days.filter(|d| *d > 0.0).map(|d| now_ms() + (d * 86_400_000.0) as u64) };
         self.links.push(l.clone());
         l
     }
     /// The link of a role that has no name and no end, made when it is asked for the first time.
     pub fn plain(&mut self, role: Role) -> Link {
-        self.links
-            .iter()
-            .find(|l| l.role == role && l.name.is_empty() && l.until.is_none())
-            .cloned()
-            .unwrap_or_else(|| self.add(role, "", None))
+        self.links.iter().find(|l| l.role == role && l.name.is_empty() && l.until.is_none()).cloned().unwrap_or_else(|| self.add(role, "", None))
     }
 }
 
@@ -166,10 +139,7 @@ pub struct Accounts {
 
 fn digest(t: &str) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(t.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sha2::Sha256::digest(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 /// Names are compared without regard to case.
 fn uid(name: &str) -> String {
@@ -180,40 +150,25 @@ const SESSION_DAYS: u64 = 90;
 impl Accounts {
     pub fn open(dir: &Path) -> Accounts {
         let file = dir.join("accounts.json");
-        let a = Accounts {
-            file,
-            b: Default::default(),
-            seen: Default::default(),
-            fails: Default::default(),
-        };
+        let a = Accounts { file, b: Default::default(), seen: Default::default(), fails: Default::default() };
         a.refresh();
         a
     }
     /// The command line may have changed the file behind our back.
     fn refresh(&self) {
-        let t = std::fs::metadata(&self.file)
-            .and_then(|m| m.modified())
-            .ok();
+        let t = std::fs::metadata(&self.file).and_then(|m| m.modified()).ok();
         let mut b = self.b.lock();
         let mut seen = self.seen.lock();
         if t.is_some() && *seen != t {
-            if let Some(n) = std::fs::read_to_string(&self.file)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-            {
+            if let Some(n) = std::fs::read_to_string(&self.file).ok().and_then(|t| serde_json::from_str(&t).ok()) {
                 *b = n;
                 *seen = t;
             }
         }
     }
     fn save(&self, b: &Book) -> Result<(), String> {
-        write_private(
-            &self.file,
-            &serde_json::to_string_pretty(b).map_err(|e| e.to_string())?,
-        )?;
-        *self.seen.lock() = std::fs::metadata(&self.file)
-            .and_then(|m| m.modified())
-            .ok();
+        write_private(&self.file, &serde_json::to_string_pretty(b).map_err(|e| e.to_string())?)?;
+        *self.seen.lock() = std::fs::metadata(&self.file).and_then(|m| m.modified()).ok();
         Ok(())
     }
     pub fn is_empty(&self) -> bool {
@@ -224,30 +179,21 @@ impl Accounts {
         let c = secret(20);
         let mut b = self.b.lock();
         b.invites.retain(|_, (t, _)| *t > now_ms());
-        b.invites
-            .insert(digest(&c), (now_ms() + 7 * 86_400_000, admin));
+        b.invites.insert(digest(&c), (now_ms() + 7 * 86_400_000, admin));
         self.save(&b)?;
         Ok(c)
     }
     pub fn signup(&self, invite: &str, name: &str, password: &str) -> Result<String, String> {
         use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
         let name = name.trim();
-        if name.is_empty()
-            || name.chars().count() > 40
-            || name
-                .chars()
-                .any(|c| c.is_control() || "<>\"'/\\".contains(c))
-        {
+        if name.is_empty() || name.chars().count() > 40 || name.chars().any(|c| c.is_control() || "<>\"'/\\".contains(c)) {
             return Err("choose a name of 1 to 40 letters or digits".into());
         }
         if password.chars().count() < 8 {
             return Err("the password needs at least 8 characters".into());
         }
         self.refresh();
-        let h = argon2::Argon2::default()
-            .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
-            .map_err(|e| e.to_string())?
-            .to_string();
+        let h = argon2::Argon2::default().hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng)).map_err(|e| e.to_string())?.to_string();
         let mut b = self.b.lock();
         let d = digest(invite);
         let admin = match b.invites.get(&d) {
@@ -258,15 +204,7 @@ impl Accounts {
             return Err("this name is taken".into());
         }
         b.invites.remove(&d);
-        b.users.insert(
-            uid(name),
-            User {
-                name: name.into(),
-                hash: h,
-                admin,
-                made: now_ms(),
-            },
-        );
+        b.users.insert(uid(name), User { name: name.into(), hash: h, admin, made: now_ms() });
         let t = self.session(&mut b, &uid(name));
         self.save(&b)?;
         Ok(t)
@@ -284,9 +222,7 @@ impl Accounts {
         {
             let mut f = self.fails.lock();
             f.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(600));
-            if f.get(&u)
-                .is_some_and(|(n, t)| *n >= 5 && t.elapsed() < Duration::from_secs(60))
-            {
+            if f.get(&u).is_some_and(|(n, t)| *n >= 5 && t.elapsed() < Duration::from_secs(60)) {
                 return Err("too many attempts: wait a minute".into());
             }
         }
@@ -294,11 +230,7 @@ impl Accounts {
         let h = self.b.lock().users.get(&u).map(|x| x.hash.clone());
         // an unknown name costs as much time as a wrong password
         let dummy = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$5xUoMmZk2GXmDWCLlV7sCkHAdPTUhhnuaTNMkgbJtlQ";
-        let ok = PasswordHash::new(h.as_deref().unwrap_or(dummy)).is_ok_and(|p| {
-            argon2::Argon2::default()
-                .verify_password(password.as_bytes(), &p)
-                .is_ok()
-        });
+        let ok = PasswordHash::new(h.as_deref().unwrap_or(dummy)).is_ok_and(|p| argon2::Argon2::default().verify_password(password.as_bytes(), &p).is_ok());
         if !ok || h.is_none() {
             let mut f = self.fails.lock();
             let e = f.entry(u).or_insert((0, Instant::now()));
@@ -342,26 +274,15 @@ impl Accounts {
         b.users.get(&uid(name)).map(|u| (uid(name), u.name.clone()))
     }
     pub fn name_of(&self, id: &str) -> String {
-        self.b
-            .lock()
-            .users
-            .get(id)
-            .map_or(id.to_string(), |u| u.name.clone())
+        self.b.lock().users.get(id).map_or(id.to_string(), |u| u.name.clone())
     }
     pub fn list(&self) -> Value {
-        self.b
-            .lock()
-            .users
-            .values()
-            .map(|u| json!({"name": u.name, "admin": u.admin, "made": u.made}))
-            .collect()
+        self.b.lock().users.values().map(|u| json!({"name": u.name, "admin": u.admin, "made": u.made})).collect()
     }
     pub fn remove(&self, name: &str) -> Result<(), String> {
         let mut b = self.b.lock();
         let u = uid(name);
-        b.users
-            .remove(&u)
-            .ok_or_else(|| format!("no account '{name}'"))?;
+        b.users.remove(&u).ok_or_else(|| format!("no account '{name}'"))?;
         b.sessions.retain(|_, (x, _)| *x != u);
         self.save(&b)
     }
@@ -378,23 +299,14 @@ mod tests {
         let e = a.add(Role::Edit, "for Anna", Some(1.0));
         let gone = a.add(Role::Owner, "old", Some(1.0));
         a.links.iter_mut().find(|l| l.id == gone.id).unwrap().until = Some(now_ms() - 1);
-        let k = |k: &str| Pass {
-            key: k.into(),
-            user: None,
-        };
+        let k = |k: &str| Pass { key: k.into(), user: None };
         assert_eq!(a.role(&k(&v.key)), Some(Role::View));
         assert_eq!(a.role(&k(&e.key)), Some(Role::Edit));
         assert_eq!(a.role(&k(&gone.key)), None);
         assert_eq!(a.role(&k("")), None);
         assert_eq!(a.role(&k("nonsense")), None);
         a.members.insert("boris".into(), Role::Comment);
-        assert_eq!(
-            a.role(&Pass {
-                key: v.key.clone(),
-                user: Some("boris".into())
-            }),
-            Some(Role::Comment)
-        );
+        assert_eq!(a.role(&Pass { key: v.key.clone(), user: Some("boris".into()) }), Some(Role::Comment));
         assert_eq!(a.plain(Role::View).key, v.key);
         assert_ne!(a.plain(Role::Edit).key, e.key);
     }
@@ -408,10 +320,7 @@ mod tests {
         let i = a.invite(true).unwrap();
         assert!(a.signup(&i, "Anna", "short").is_err());
         let t = a.signup(&i, "Anna", "long enough").unwrap();
-        assert!(
-            a.signup(&i, "Boris", "long enough").is_err(),
-            "an invitation works once"
-        );
+        assert!(a.signup(&i, "Boris", "long enough").is_err(), "an invitation works once");
         assert!(a.who(&t).unwrap().1.admin);
         let a = Accounts::open(&d);
         assert_eq!(a.who(&t).unwrap().0, "anna");

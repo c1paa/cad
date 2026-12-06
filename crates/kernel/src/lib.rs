@@ -19,35 +19,16 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub const XY: Frame = Frame {
-        o: DVec3::ZERO,
-        x: DVec3::X,
-        y: DVec3::Y,
-        z: DVec3::Z,
-    };
+    pub const XY: Frame = Frame { o: DVec3::ZERO, x: DVec3::X, y: DVec3::Y, z: DVec3::Z };
     /// Looking from the front: x to the right, z up, normal towards the viewer (-Y).
-    pub const XZ: Frame = Frame {
-        o: DVec3::ZERO,
-        x: DVec3::X,
-        y: DVec3::Z,
-        z: DVec3::NEG_Y,
-    };
+    pub const XZ: Frame = Frame { o: DVec3::ZERO, x: DVec3::X, y: DVec3::Z, z: DVec3::NEG_Y };
     /// Looking from the right: y to the right, z up, normal +X.
-    pub const YZ: Frame = Frame {
-        o: DVec3::ZERO,
-        x: DVec3::Y,
-        y: DVec3::Z,
-        z: DVec3::X,
-    };
+    pub const YZ: Frame = Frame { o: DVec3::ZERO, x: DVec3::Y, y: DVec3::Z, z: DVec3::X };
 
     pub fn from_normal(o: DVec3, z: DVec3) -> Frame {
         let z = z.normalize();
         // keep the in-plane x axis horizontal where possible, so that sketches on faces look natural
-        let x = if z.z.abs() > 0.999 {
-            (DVec3::X - z * z.x).normalize()
-        } else {
-            DVec3::Z.cross(z).normalize()
-        };
+        let x = if z.z.abs() > 0.999 { (DVec3::X - z * z.x).normalize() } else { DVec3::Z.cross(z).normalize() };
         let y = z.cross(x).normalize();
         Frame { o, x, y, z }
     }
@@ -58,12 +39,7 @@ impl Frame {
             return Frame::from_normal(o, z);
         }
         let x = x0.normalize();
-        Frame {
-            o,
-            x,
-            y: z.cross(x),
-            z,
-        }
+        Frame { o, x, y: z.cross(x), z }
     }
     pub fn at(&self, u: f64, v: f64) -> DVec3 {
         self.o + self.x * u + self.y * v
@@ -83,18 +59,10 @@ impl Frame {
         DVec3::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
     }
     pub fn offset(&self, d: f64) -> Frame {
-        Frame {
-            o: self.o + self.z * d,
-            ..*self
-        }
+        Frame { o: self.o + self.z * d, ..*self }
     }
     pub fn flipped(&self) -> Frame {
-        Frame {
-            o: self.o,
-            x: self.x,
-            y: -self.y,
-            z: -self.z,
-        }
+        Frame { o: self.o, x: self.x, y: -self.y, z: -self.z }
     }
     pub fn arr(&self) -> [f64; 12] {
         let (o, x, y, z) = (self.o, self.x, self.y, self.z);
@@ -133,31 +101,13 @@ impl Xf {
         Xf::from_cols(f(DVec3::X), f(DVec3::Y), f(DVec3::Z), n * 2.0 * o.dot(n))
     }
     pub fn scale(o: DVec3, s: DVec3) -> Xf {
-        Xf([
-            s.x,
-            0.,
-            0.,
-            o.x * (1. - s.x),
-            0.,
-            s.y,
-            0.,
-            o.y * (1. - s.y),
-            0.,
-            0.,
-            s.z,
-            o.z * (1. - s.z),
-        ])
+        Xf([s.x, 0., 0., o.x * (1. - s.x), 0., s.y, 0., o.y * (1. - s.y), 0., 0., s.z, o.z * (1. - s.z)])
     }
     pub fn from_frame(f: &Frame) -> Xf {
         Xf::from_cols(f.x, f.y, f.z, f.o)
     }
     pub fn frame(&self) -> Frame {
-        Frame {
-            o: self.pt(DVec3::ZERO),
-            x: self.dir(DVec3::X),
-            y: self.dir(DVec3::Y),
-            z: self.dir(DVec3::Z),
-        }
+        Frame { o: self.pt(DVec3::ZERO), x: self.dir(DVec3::X), y: self.dir(DVec3::Y), z: self.dir(DVec3::Z) }
     }
     pub fn pt(&self, p: DVec3) -> DVec3 {
         let m = &self.0;
@@ -169,47 +119,26 @@ impl Xf {
     }
     pub fn dir(&self, p: DVec3) -> DVec3 {
         let m = &self.0;
-        DVec3::new(
-            m[0] * p.x + m[1] * p.y + m[2] * p.z,
-            m[4] * p.x + m[5] * p.y + m[6] * p.z,
-            m[8] * p.x + m[9] * p.y + m[10] * p.z,
-        )
+        DVec3::new(m[0] * p.x + m[1] * p.y + m[2] * p.z, m[4] * p.x + m[5] * p.y + m[6] * p.z, m[8] * p.x + m[9] * p.y + m[10] * p.z)
     }
     /// self after other: (self * other)(p) = self(other(p))
     pub fn mul(&self, b: &Xf) -> Xf {
-        Xf::from_cols(
-            self.dir(b.dir(DVec3::X)),
-            self.dir(b.dir(DVec3::Y)),
-            self.dir(b.dir(DVec3::Z)),
-            self.pt(b.pt(DVec3::ZERO)),
-        )
+        Xf::from_cols(self.dir(b.dir(DVec3::X)), self.dir(b.dir(DVec3::Y)), self.dir(b.dir(DVec3::Z)), self.pt(b.pt(DVec3::ZERO)))
     }
     /// Inverse of a rigid transform.
     pub fn inv(&self) -> Xf {
         let m = &self.0;
-        let (x, y, z) = (
-            DVec3::new(m[0], m[1], m[2]),
-            DVec3::new(m[4], m[5], m[6]),
-            DVec3::new(m[8], m[9], m[10]),
-        );
+        let (x, y, z) = (DVec3::new(m[0], m[1], m[2]), DVec3::new(m[4], m[5], m[6]), DVec3::new(m[8], m[9], m[10]));
         let t = DVec3::new(m[3], m[7], m[11]);
         let r = Xf::from_cols(x, y, z, DVec3::ZERO);
         let t2 = -r.dir(t);
         Xf::from_cols(x, y, z, t2)
     }
     pub fn is_identity(&self) -> bool {
-        self.0
-            .iter()
-            .zip(Xf::IDENTITY.0.iter())
-            .all(|(a, b)| (a - b).abs() < 1e-12)
+        self.0.iter().zip(Xf::IDENTITY.0.iter()).all(|(a, b)| (a - b).abs() < 1e-12)
     }
     pub fn frame_xf(&self, f: &Frame) -> Frame {
-        Frame {
-            o: self.pt(f.o),
-            x: self.dir(f.x),
-            y: self.dir(f.y),
-            z: self.dir(f.z),
-        }
+        Frame { o: self.pt(f.o), x: self.dir(f.x), y: self.dir(f.y), z: self.dir(f.z) }
     }
 }
 
@@ -308,45 +237,14 @@ pub struct Mesh {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Curve {
-    Line {
-        a: [f64; 2],
-        b: [f64; 2],
-    },
-    Circle {
-        c: [f64; 2],
-        r: f64,
-    },
+    Line { a: [f64; 2], b: [f64; 2] },
+    Circle { c: [f64; 2], r: f64 },
     /// counter-clockwise from a0 to a1, radians
-    Arc {
-        c: [f64; 2],
-        r: f64,
-        a0: f64,
-        a1: f64,
-    },
-    Ellipse {
-        c: [f64; 2],
-        rx: f64,
-        ry: f64,
-        rot: f64,
-    },
-    EllipseArc {
-        c: [f64; 2],
-        rx: f64,
-        ry: f64,
-        rot: f64,
-        a0: f64,
-        a1: f64,
-    },
-    Bspline {
-        degree: usize,
-        poles: Vec<[f64; 2]>,
-        weights: Vec<f64>,
-        knots: Vec<f64>,
-    },
-    Interp {
-        pts: Vec<[f64; 2]>,
-        closed: bool,
-    },
+    Arc { c: [f64; 2], r: f64, a0: f64, a1: f64 },
+    Ellipse { c: [f64; 2], rx: f64, ry: f64, rot: f64 },
+    EllipseArc { c: [f64; 2], rx: f64, ry: f64, rot: f64, a0: f64, a1: f64 },
+    Bspline { degree: usize, poles: Vec<[f64; 2]>, weights: Vec<f64>, knots: Vec<f64> },
+    Interp { pts: Vec<[f64; 2]>, closed: bool },
 }
 
 impl Curve {
@@ -357,28 +255,9 @@ impl Curve {
             Curve::Circle { c, r } => b.extend([1., n, c[0], c[1], *r]),
             Curve::Arc { c, r, a0, a1 } => b.extend([2., n, c[0], c[1], *r, *a0, *a1]),
             Curve::Ellipse { c, rx, ry, rot } => b.extend([3., n, c[0], c[1], *rx, *ry, *rot]),
-            Curve::EllipseArc {
-                c,
-                rx,
-                ry,
-                rot,
-                a0,
-                a1,
-            } => b.extend([4., n, c[0], c[1], *rx, *ry, *rot, *a0, *a1]),
-            Curve::Bspline {
-                degree,
-                poles,
-                weights,
-                knots,
-            } => {
-                b.extend([
-                    5.,
-                    n,
-                    *degree as f64,
-                    poles.len() as f64,
-                    knots.len() as f64,
-                    if weights.is_empty() { 0. } else { 1. },
-                ]);
+            Curve::EllipseArc { c, rx, ry, rot, a0, a1 } => b.extend([4., n, c[0], c[1], *rx, *ry, *rot, *a0, *a1]),
+            Curve::Bspline { degree, poles, weights, knots } => {
+                b.extend([5., n, *degree as f64, poles.len() as f64, knots.len() as f64, if weights.is_empty() { 0. } else { 1. }]);
                 poles.iter().for_each(|p| b.extend(p));
                 b.extend(weights);
                 b.extend(knots);
@@ -391,26 +270,12 @@ impl Curve {
     }
     fn parse(b: &[f64]) -> Option<Curve> {
         Some(match b[0] as i32 {
-            0 => Curve::Line {
-                a: [b[2], b[3]],
-                b: [b[4], b[5]],
-            },
-            1 => Curve::Circle {
-                c: [b[2], b[3]],
-                r: b[4],
-            },
-            2 => Curve::Arc {
-                c: [b[2], b[3]],
-                r: b[4],
-                a0: b[5],
-                a1: b[6],
-            },
+            0 => Curve::Line { a: [b[2], b[3]], b: [b[4], b[5]] },
+            1 => Curve::Circle { c: [b[2], b[3]], r: b[4] },
+            2 => Curve::Arc { c: [b[2], b[3]], r: b[4], a0: b[5], a1: b[6] },
             6 => {
                 let n = b[2] as usize;
-                Curve::Interp {
-                    pts: (0..n).map(|i| [b[4 + 2 * i], b[5 + 2 * i]]).collect(),
-                    closed: b[3] != 0.,
-                }
+                Curve::Interp { pts: (0..n).map(|i| [b[4 + 2 * i], b[5 + 2 * i]]).collect(), closed: b[3] != 0. }
             }
             _ => return None,
         })
@@ -418,16 +283,12 @@ impl Curve {
     /// Polyline for display and hit testing.
     pub fn sample(&self) -> Vec<[f64; 2]> {
         let arc = |c: &[f64; 2], rx: f64, ry: f64, rot: f64, a0: f64, a1: f64| {
-            let n =
-                (((a1 - a0).abs() / (std::f64::consts::PI / 36.0)).ceil() as usize).clamp(2, 144);
+            let n = (((a1 - a0).abs() / (std::f64::consts::PI / 36.0)).ceil() as usize).clamp(2, 144);
             (0..=n)
                 .map(|i| {
                     let t = a0 + (a1 - a0) * i as f64 / n as f64;
                     let (x, y) = (rx * t.cos(), ry * t.sin());
-                    [
-                        c[0] + x * rot.cos() - y * rot.sin(),
-                        c[1] + x * rot.sin() + y * rot.cos(),
-                    ]
+                    [c[0] + x * rot.cos() - y * rot.sin(), c[1] + x * rot.sin() + y * rot.cos()]
                 })
                 .collect::<Vec<_>>()
         };
@@ -437,33 +298,11 @@ impl Curve {
             Curve::Circle { c, r } => arc(c, *r, *r, 0., 0., TAU),
             Curve::Arc { c, r, a0, a1 } => arc(c, *r, *r, 0., *a0, *a1),
             Curve::Ellipse { c, rx, ry, rot } => arc(c, *rx, *ry, *rot, 0., TAU),
-            Curve::EllipseArc {
-                c,
-                rx,
-                ry,
-                rot,
-                a0,
-                a1,
-            } => arc(c, *rx, *ry, *rot, *a0, *a1),
-            Curve::Bspline {
-                degree,
-                poles,
-                weights,
-                knots,
-            } => {
+            Curve::EllipseArc { c, rx, ry, rot, a0, a1 } => arc(c, *rx, *ry, *rot, *a0, *a1),
+            Curve::Bspline { degree, poles, weights, knots } => {
                 let (k0, k1) = (knots[*degree], knots[knots.len() - 1 - degree]);
                 let n = (poles.len() * 8).clamp(16, 400);
-                (0..=n)
-                    .map(|i| {
-                        deboor(
-                            *degree,
-                            poles,
-                            weights,
-                            knots,
-                            k0 + (k1 - k0) * i as f64 / n as f64,
-                        )
-                    })
-                    .collect()
+                (0..=n).map(|i| deboor(*degree, poles, weights, knots, k0 + (k1 - k0) * i as f64 / n as f64)).collect()
             }
             Curve::Interp { pts, closed } => catmull(pts, *closed),
         }
@@ -487,11 +326,7 @@ fn deboor(p: usize, poles: &[[f64; 2]], w: &[f64], kn: &[f64], t: f64) -> [f64; 
         for j in (r..=p).rev() {
             let i = j + k - p;
             let den = kn[i + p - r + 1] - kn[i];
-            let a = if den.abs() < 1e-15 {
-                0.0
-            } else {
-                (t - kn[i]) / den
-            };
+            let a = if den.abs() < 1e-15 { 0.0 } else { (t - kn[i]) / den };
             for c in 0..3 {
                 d[j][c] = (1.0 - a) * d[j - 1][c] + a * d[j][c];
             }
@@ -512,10 +347,7 @@ fn catmull(p: &[[f64; 2]], closed: bool) -> Vec<[f64; 2]> {
         } else if i < 0 {
             [2. * p[0][0] - p[1][0], 2. * p[0][1] - p[1][1]]
         } else if i >= n as isize {
-            [
-                2. * p[n - 1][0] - p[n - 2][0],
-                2. * p[n - 1][1] - p[n - 2][1],
-            ]
+            [2. * p[n - 1][0] - p[n - 2][0], 2. * p[n - 1][1] - p[n - 2][1]]
         } else {
             p[i as usize]
         }
@@ -526,10 +358,7 @@ fn catmull(p: &[[f64; 2]], closed: bool) -> Vec<[f64; 2]> {
         for k in 0..12 {
             let t = k as f64 / 12.0;
             let f = |i: usize| {
-                0.5 * (2. * b[i]
-                    + (c[i] - a[i]) * t
-                    + (2. * a[i] - 5. * b[i] + 4. * c[i] - d[i]) * t * t
-                    + (3. * b[i] - a[i] - 3. * c[i] + d[i]) * t * t * t)
+                0.5 * (2. * b[i] + (c[i] - a[i]) * t + (2. * a[i] - 5. * b[i] + 4. * c[i] - d[i]) * t * t + (3. * b[i] - a[i] - 3. * c[i] + d[i]) * t * t * t)
             };
             out.push([f(0), f(1)]);
         }
@@ -633,9 +462,7 @@ impl std::fmt::Debug for Shape {
 static MESH_LOCK: Mutex<()> = Mutex::new(());
 
 fn err<T>() -> Result<T> {
-    Err(unsafe { CStr::from_ptr(ffi::tn_last_error()) }
-        .to_string_lossy()
-        .into_owned())
+    Err(unsafe { CStr::from_ptr(ffi::tn_last_error()) }.to_string_lossy().into_owned())
 }
 fn cs(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap()
@@ -675,13 +502,7 @@ impl Shape {
         }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let uid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(Shape(Arc::new(Inner {
-            p,
-            uid,
-            topo: OnceLock::new(),
-            props: OnceLock::new(),
-            mesh: Mutex::new(None),
-        })))
+        Ok(Shape(Arc::new(Inner { p, uid, topo: OnceLock::new(), props: OnceLock::new(), mesh: Mutex::new(None) })))
     }
     fn p(&self) -> *const ffi::TnShape {
         self.0.p
@@ -696,8 +517,7 @@ impl Shape {
         self.0
             .topo
             .get_or_init(|| {
-                let s = take_str(unsafe { ffi::tn_topology(self.p(), 1) })
-                    .unwrap_or_else(|_| r#"{"faces":[],"edges":[],"verts":[]}"#.into());
+                let s = take_str(unsafe { ffi::tn_topology(self.p(), 1) }).unwrap_or_else(|_| r#"{"faces":[],"edges":[],"verts":[]}"#.into());
                 Arc::new(serde_json::from_str(&s).expect("topology json"))
             })
             .clone()
@@ -724,11 +544,7 @@ impl Shape {
         if unsafe { ffi::tn_check(self.p(), &mut rep) } == 1 {
             return None;
         }
-        Some(if rep.is_null() {
-            "invalid geometry".into()
-        } else {
-            take_str(rep).unwrap_or_default()
-        })
+        Some(if rep.is_null() { "invalid geometry".into() } else { take_str(rep).unwrap_or_default() })
     }
     pub fn heal(&self) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_heal(self.p()) })
@@ -746,9 +562,7 @@ impl Shape {
         unsafe { ffi::tn_count(self.p(), 5) as usize }
     }
     pub fn solids(&self) -> Result<Vec<Shape>> {
-        (0..self.solid_count())
-            .map(|i| Shape::wrap(unsafe { ffi::tn_sub(self.p(), 2, i as i32) }))
-            .collect()
+        (0..self.solid_count()).map(|i| Shape::wrap(unsafe { ffi::tn_sub(self.p(), 2, i as i32) })).collect()
     }
     pub fn face(&self, i: usize) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_sub(self.p(), 4, i as i32) })
@@ -794,34 +608,13 @@ impl Shape {
         Ok(out)
     }
 
-    pub fn distance(
-        a: &Shape,
-        ka: Kind,
-        ia: usize,
-        b: &Shape,
-        kb: Kind,
-        ib: usize,
-    ) -> Result<(f64, DVec3, DVec3)> {
+    pub fn distance(a: &Shape, ka: Kind, ia: usize, b: &Shape, kb: Kind, ib: usize) -> Result<(f64, DVec3, DVec3)> {
         let mut o = [0f64; 6];
-        let d = unsafe {
-            ffi::tn_distance(
-                a.p(),
-                ka as i32,
-                ia as i32,
-                b.p(),
-                kb as i32,
-                ib as i32,
-                o.as_mut_ptr(),
-            )
-        };
+        let d = unsafe { ffi::tn_distance(a.p(), ka as i32, ia as i32, b.p(), kb as i32, ib as i32, o.as_mut_ptr()) };
         if d < 0.0 {
             return err();
         }
-        Ok((
-            d,
-            DVec3::new(o[0], o[1], o[2]),
-            DVec3::new(o[3], o[4], o[5]),
-        ))
+        Ok((d, DVec3::new(o[0], o[1], o[2]), DVec3::new(o[3], o[4], o[5])))
     }
     /// Point inside the solid (the boundary counts as outside).
     pub fn contains(&self, p: DVec3) -> bool {
@@ -831,22 +624,8 @@ impl Shape {
     pub fn ray(&self, o: DVec3, d: DVec3) -> Option<(f64, DVec3, usize)> {
         let mut out = [0f64; 4];
         let mut f = 0i32;
-        let ok = unsafe {
-            ffi::tn_ray(
-                self.p(),
-                o.as_ref().as_ptr(),
-                d.as_ref().as_ptr(),
-                out.as_mut_ptr(),
-                &mut f,
-            )
-        };
-        (ok == 1).then(|| {
-            (
-                out[3],
-                DVec3::new(out[0], out[1], out[2]),
-                f.max(0) as usize,
-            )
-        })
+        let ok = unsafe { ffi::tn_ray(self.p(), o.as_ref().as_ptr(), d.as_ref().as_ptr(), out.as_mut_ptr(), &mut f) };
+        (ok == 1).then(|| (out[3], DVec3::new(out[0], out[1], out[2]), f.max(0) as usize))
     }
 
     // --- naming (copies, shapes stay immutable)
@@ -872,15 +651,7 @@ impl Shape {
         let (buf, names) = encode(curves);
         let ps: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
         let mut info = std::ptr::null_mut();
-        let s = Shape::wrap(unsafe {
-            ffi::tn_regions(
-                plane.arr().as_ptr(),
-                buf.as_ptr(),
-                buf.len() as i32,
-                ps.as_ptr(),
-                &mut info,
-            )
-        })?;
+        let s = Shape::wrap(unsafe { ffi::tn_regions(plane.arr().as_ptr(), buf.as_ptr(), buf.len() as i32, ps.as_ptr(), &mut info) })?;
         let j = take_str(info)?;
         Ok((s, serde_json::from_str(&j).map_err(|e| e.to_string())?))
     }
@@ -888,14 +659,7 @@ impl Shape {
     pub fn wires(plane: &Frame, curves: &[(String, Curve)]) -> Result<Shape> {
         let (buf, names) = encode(curves);
         let ps: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
-        Shape::wrap(unsafe {
-            ffi::tn_wires(
-                plane.arr().as_ptr(),
-                buf.as_ptr(),
-                buf.len() as i32,
-                ps.as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_wires(plane.arr().as_ptr(), buf.as_ptr(), buf.len() as i32, ps.as_ptr()) })
     }
     pub fn compound(l: &[Shape]) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_compound(ptrs(l).as_ptr(), l.len() as i32) })
@@ -915,16 +679,7 @@ impl Shape {
     /// Projects an edge onto a plane.
     pub fn project_edge(&self, i: usize, plane: &Frame) -> Result<Curve> {
         let mut b = [0f64; 64];
-        let n = unsafe {
-            ffi::tn_project(
-                self.p(),
-                2,
-                i as i32,
-                plane.arr().as_ptr(),
-                b.as_mut_ptr(),
-                64,
-            )
-        };
+        let n = unsafe { ffi::tn_project(self.p(), 2, i as i32, plane.arr().as_ptr(), b.as_mut_ptr(), 64) };
         if n == 0 {
             return err();
         }
@@ -935,91 +690,35 @@ impl Shape {
     /// A positive taper widens along the way.
     pub fn prism(&self, v: DVec3, taper_deg: f64, prefix: &str) -> Result<Shape> {
         if taper_deg.abs() < 1e-9 {
-            Shape::wrap(unsafe {
-                ffi::tn_prism(self.p(), v.as_ref().as_ptr(), cs(prefix).as_ptr())
-            })
+            Shape::wrap(unsafe { ffi::tn_prism(self.p(), v.as_ref().as_ptr(), cs(prefix).as_ptr()) })
         } else {
-            Shape::wrap(unsafe {
-                ffi::tn_prism_taper(
-                    self.p(),
-                    v.as_ref().as_ptr(),
-                    -taper_deg.to_radians(),
-                    cs(prefix).as_ptr(),
-                )
-            })
+            Shape::wrap(unsafe { ffi::tn_prism_taper(self.p(), v.as_ref().as_ptr(), -taper_deg.to_radians(), cs(prefix).as_ptr()) })
         }
     }
     pub fn revolve(&self, o: DVec3, d: DVec3, deg: f64, prefix: &str) -> Result<Shape> {
-        Shape::wrap(unsafe {
-            ffi::tn_revolve(
-                self.p(),
-                o.as_ref().as_ptr(),
-                d.as_ref().as_ptr(),
-                deg.to_radians(),
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_revolve(self.p(), o.as_ref().as_ptr(), d.as_ref().as_ptr(), deg.to_radians(), cs(prefix).as_ptr()) })
     }
     /// mode: 0 minimal twist, 1 Frenet (helices), 2 discrete
     pub fn sweep(&self, path: &Shape, mode: i32, prefix: &str) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_sweep(self.p(), path.p(), mode, cs(prefix).as_ptr()) })
     }
     pub fn loft(l: &[Shape], ruled: bool, closed: bool, prefix: &str) -> Result<Shape> {
-        Shape::wrap(unsafe {
-            ffi::tn_loft(
-                ptrs(l).as_ptr(),
-                l.len() as i32,
-                ruled as i32,
-                closed as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_loft(ptrs(l).as_ptr(), l.len() as i32, ruled as i32, closed as i32, cs(prefix).as_ptr()) })
     }
     /// Joins faces along shared edges; a result that closes up becomes a solid when `solid`.
     pub fn sew(l: &[Shape], tol: f64, solid: bool, prefix: &str) -> Result<Shape> {
-        Shape::wrap(unsafe {
-            ffi::tn_sew(
-                ptrs(l).as_ptr(),
-                l.len() as i32,
-                tol,
-                solid as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_sew(ptrs(l).as_ptr(), l.len() as i32, tol, solid as i32, cs(prefix).as_ptr()) })
     }
     /// Cuts this sheet with `tool` and keeps the pieces on the side its normal points to (the other with
     /// `flip`), or the piece nearest to `keep`.
-    pub fn trim(
-        &self,
-        tool: &Shape,
-        keep: Option<DVec3>,
-        flip: bool,
-        prefix: &str,
-    ) -> Result<Shape> {
+    pub fn trim(&self, tool: &Shape, keep: Option<DVec3>, flip: bool, prefix: &str) -> Result<Shape> {
         let k = keep.unwrap_or_default();
-        Shape::wrap(unsafe {
-            ffi::tn_trim(
-                self.p(),
-                tool.p(),
-                [k.x, k.y, k.z].as_ptr(),
-                keep.is_some() as i32,
-                flip as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_trim(self.p(), tool.p(), [k.x, k.y, k.z].as_ptr(), keep.is_some() as i32, flip as i32, cs(prefix).as_ptr()) })
     }
     /// Makes this sheet larger by `dist` past the given open edges.
     pub fn extend(&self, edges: &[usize], dist: f64, prefix: &str) -> Result<Shape> {
         let e: Vec<i32> = edges.iter().map(|x| *x as i32).collect();
-        Shape::wrap(unsafe {
-            ffi::tn_extend(
-                self.p(),
-                e.as_ptr(),
-                e.len() as i32,
-                dist,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_extend(self.p(), e.as_ptr(), e.len() as i32, dist, cs(prefix).as_ptr()) })
     }
     /// A face filling the closed loop of edges in this shape.
     pub fn fill(&self, prefix: &str) -> Result<Shape> {
@@ -1027,33 +726,10 @@ impl Shape {
     }
     /// A sheet lofted through curves, open or closed, without caps.
     pub fn loft_surface(l: &[Shape], ruled: bool, prefix: &str) -> Result<Shape> {
-        Shape::wrap(unsafe {
-            ffi::tn_loft_surface(
-                ptrs(l).as_ptr(),
-                l.len() as i32,
-                ruled as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_loft_surface(ptrs(l).as_ptr(), l.len() as i32, ruled as i32, cs(prefix).as_ptr()) })
     }
-    pub fn helix(
-        f: &Frame,
-        r: f64,
-        pitch: f64,
-        turns: f64,
-        taper_deg: f64,
-        left: bool,
-    ) -> Result<Shape> {
-        Shape::wrap(unsafe {
-            ffi::tn_helix(
-                f.arr().as_ptr(),
-                r,
-                pitch,
-                turns,
-                taper_deg.to_radians(),
-                left as i32,
-            )
-        })
+    pub fn helix(f: &Frame, r: f64, pitch: f64, turns: f64, taper_deg: f64, left: bool) -> Result<Shape> {
+        Shape::wrap(unsafe { ffi::tn_helix(f.arr().as_ptr(), r, pitch, turns, taper_deg.to_radians(), left as i32) })
     }
     pub fn cuboid(f: &Frame, s: DVec3, prefix: &str) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_box(f.arr().as_ptr(), s.x, s.y, s.z, cs(prefix).as_ptr()) })
@@ -1071,19 +747,7 @@ impl Shape {
     // --- changes
     pub fn boolean(op: BoolOp, a: &[Shape], b: &[Shape], unify: bool) -> Result<Shape> {
         let (pa, pb) = (ptrs(a), ptrs(b));
-        let run = |fuzzy: f64| {
-            Shape::wrap(unsafe {
-                ffi::tn_boolean(
-                    op as i32,
-                    pa.as_ptr(),
-                    pa.len() as i32,
-                    pb.as_ptr(),
-                    pb.len() as i32,
-                    unify as i32,
-                    fuzzy,
-                )
-            })
-        };
+        let run = |fuzzy: f64| Shape::wrap(unsafe { ffi::tn_boolean(op as i32, pa.as_ptr(), pa.len() as i32, pb.as_ptr(), pb.len() as i32, unify as i32, fuzzy) });
         // a slightly fuzzy second attempt rescues nearly coincident faces
         match run(0.0) {
             Ok(s) if s.check().is_none() => Ok(s),
@@ -1097,91 +761,36 @@ impl Shape {
         let e: Vec<i32> = edges.iter().map(|x| x.0 as i32).collect();
         let r1: Vec<f64> = edges.iter().map(|x| x.1).collect();
         let r2: Vec<f64> = edges.iter().map(|x| x.2).collect();
-        Shape::wrap(unsafe {
-            ffi::tn_fillet(
-                self.p(),
-                e.as_ptr(),
-                r1.as_ptr(),
-                r2.as_ptr(),
-                e.len() as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_fillet(self.p(), e.as_ptr(), r1.as_ptr(), r2.as_ptr(), e.len() as i32, cs(prefix).as_ptr()) })
     }
     /// d2 = 0 means equal distance; angle (degrees) overrides d2
-    pub fn chamfer(
-        &self,
-        edges: &[usize],
-        d1: f64,
-        d2: f64,
-        angle: f64,
-        prefix: &str,
-    ) -> Result<Shape> {
+    pub fn chamfer(&self, edges: &[usize], d1: f64, d2: f64, angle: f64, prefix: &str) -> Result<Shape> {
         let e = ints(edges);
-        Shape::wrap(unsafe {
-            ffi::tn_chamfer(
-                self.p(),
-                e.as_ptr(),
-                e.len() as i32,
-                d1,
-                d2,
-                angle.to_radians(),
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_chamfer(self.p(), e.as_ptr(), e.len() as i32, d1, d2, angle.to_radians(), cs(prefix).as_ptr()) })
     }
     /// Positive thickness grows inwards.
     pub fn shell(&self, open: &[usize], t: f64, prefix: &str) -> Result<Shape> {
         let f = ints(open);
-        Shape::wrap(unsafe {
-            ffi::tn_shell(self.p(), f.as_ptr(), f.len() as i32, t, cs(prefix).as_ptr())
-        })
+        Shape::wrap(unsafe { ffi::tn_shell(self.p(), f.as_ptr(), f.len() as i32, t, cs(prefix).as_ptr()) })
     }
     pub fn draft(&self, faces: &[usize], o: DVec3, d: DVec3, deg: f64) -> Result<Shape> {
         let f = ints(faces);
-        Shape::wrap(unsafe {
-            ffi::tn_draft(
-                self.p(),
-                f.as_ptr(),
-                f.len() as i32,
-                o.as_ref().as_ptr(),
-                d.as_ref().as_ptr(),
-                deg.to_radians(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_draft(self.p(), f.as_ptr(), f.len() as i32, o.as_ref().as_ptr(), d.as_ref().as_ptr(), deg.to_radians()) })
     }
     pub fn thicken(&self, faces: &[usize], t: f64, both: bool, prefix: &str) -> Result<Shape> {
         let f = ints(faces);
-        Shape::wrap(unsafe {
-            ffi::tn_thicken(
-                self.p(),
-                f.as_ptr(),
-                f.len() as i32,
-                t,
-                both as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_thicken(self.p(), f.as_ptr(), f.len() as i32, t, both as i32, cs(prefix).as_ptr()) })
     }
     pub fn offset_faces(&self, faces: &[usize], d: f64, prefix: &str) -> Result<Shape> {
         let f = ints(faces);
-        Shape::wrap(unsafe {
-            ffi::tn_offset_faces(self.p(), f.as_ptr(), f.len() as i32, d, cs(prefix).as_ptr())
-        })
+        Shape::wrap(unsafe { ffi::tn_offset_faces(self.p(), f.as_ptr(), f.len() as i32, d, cs(prefix).as_ptr()) })
     }
     pub fn delete_faces(&self, faces: &[usize]) -> Result<Shape> {
         let f = ints(faces);
         Shape::wrap(unsafe { ffi::tn_delete_faces(self.p(), f.as_ptr(), f.len() as i32) })
     }
     pub fn split(&self, tools: &[Shape], prefix: &str) -> Result<Shape> {
-        Shape::wrap(unsafe {
-            ffi::tn_split(
-                self.p(),
-                ptrs(tools).as_ptr(),
-                tools.len() as i32,
-                cs(prefix).as_ptr(),
-            )
-        })
+        Shape::wrap(unsafe { ffi::tn_split(self.p(), ptrs(tools).as_ptr(), tools.len() as i32, cs(prefix).as_ptr()) })
     }
     pub fn plane_face(f: &Frame, half: f64) -> Result<Shape> {
         Shape::wrap(unsafe { ffi::tn_plane_face(f.arr().as_ptr(), half) })
@@ -1199,27 +808,14 @@ impl Shape {
 
     // --- drawing
     pub fn hlr(l: &[Shape], view: &Frame, tol: f64) -> Result<Vec<Draw2>> {
-        let s = take_str(unsafe {
-            ffi::tn_hlr(ptrs(l).as_ptr(), l.len() as i32, view.arr().as_ptr(), tol)
-        })?;
+        let s = take_str(unsafe { ffi::tn_hlr(ptrs(l).as_ptr(), l.len() as i32, view.arr().as_ptr(), tol) })?;
         serde_json::from_str(&s).map_err(|e| e.to_string())
     }
     /// Milling rings at height `z` from sections taken at `zs`: inside `bound` and outside this part (clear),
     /// or once around the outside of this part (profile). The centre of the tool keeps `r` from the material.
-    pub fn cam_rings(
-        &self,
-        bound: Option<&Shape>,
-        zs: f64,
-        z: f64,
-        r: f64,
-        step: f64,
-        profile: bool,
-        tol: f64,
-    ) -> Result<Vec<Ring>> {
+    pub fn cam_rings(&self, bound: Option<&Shape>, zs: f64, z: f64, r: f64, step: f64, profile: bool, tol: f64) -> Result<Vec<Ring>> {
         let b = bound.unwrap_or(self);
-        let s = take_str(unsafe {
-            ffi::tn_cam_rings(self.p(), b.p(), zs, z, r, step, profile as i32, tol)
-        })?;
+        let s = take_str(unsafe { ffi::tn_cam_rings(self.p(), b.p(), zs, z, r, step, profile as i32, tol) })?;
         serde_json::from_str(&s).map_err(|e| e.to_string())
     }
     pub fn section(&self, plane: &Frame, tol: f64) -> Result<Vec<Draw2>> {
@@ -1245,57 +841,25 @@ impl Shape {
     /// Returns the shape and whether it is a closed solid.
     pub fn from_mesh(pos: &[[f32; 3]], idx: &[u32]) -> Result<(Shape, bool)> {
         let mut solid = 0;
-        let s = Shape::wrap(unsafe {
-            ffi::tn_from_mesh(
-                pos.as_ptr() as *const f32,
-                pos.len() as u32,
-                idx.as_ptr(),
-                idx.len() as u32,
-                &mut solid,
-            )
-        })?;
+        let s = Shape::wrap(unsafe { ffi::tn_from_mesh(pos.as_ptr() as *const f32, pos.len() as u32, idx.as_ptr(), idx.len() as u32, &mut solid) })?;
         Ok((s, solid == 1))
     }
     pub fn read_cad(path: &str, iges: bool) -> Result<(Vec<CadNode>, Vec<Shape>)> {
         let mut out: *mut *mut ffi::TnShape = std::ptr::null_mut();
         let mut n = 0;
-        let j = take_str(unsafe {
-            ffi::tn_read_cad(cs(path).as_ptr(), iges as i32, &mut out, &mut n)
-        })?;
-        let shapes = (0..n as usize)
-            .map(|i| Shape::wrap(unsafe { *out.add(i) }))
-            .collect::<Result<Vec<_>>>()?;
+        let j = take_str(unsafe { ffi::tn_read_cad(cs(path).as_ptr(), iges as i32, &mut out, &mut n) })?;
+        let shapes = (0..n as usize).map(|i| Shape::wrap(unsafe { *out.add(i) })).collect::<Result<Vec<_>>>()?;
         unsafe { ffi::tn_free_list(out) };
         Ok((serde_json::from_str(&j).map_err(|e| e.to_string())?, shapes))
     }
     pub fn write_cad(path: &str, iges: bool, nodes: &[OutNode]) -> Result<()> {
-        let shapes: Vec<_> = nodes
-            .iter()
-            .map(|n| n.shape.as_ref().map_or(std::ptr::null(), |s| s.p()))
-            .collect();
+        let shapes: Vec<_> = nodes.iter().map(|n| n.shape.as_ref().map_or(std::ptr::null(), |s| s.p())).collect();
         let names: Vec<_> = nodes.iter().map(|n| cs(&n.name)).collect();
         let np: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
-        let col: Vec<f64> = nodes
-            .iter()
-            .flat_map(|n| n.color.unwrap_or([-1.0; 3]))
-            .collect();
+        let col: Vec<f64> = nodes.iter().flat_map(|n| n.color.unwrap_or([-1.0; 3])).collect();
         let xf: Vec<f64> = nodes.iter().flat_map(|n| n.xf.0).collect();
-        let par: Vec<i32> = nodes
-            .iter()
-            .map(|n| n.parent.map_or(-1, |p| p as i32))
-            .collect();
-        let ok = unsafe {
-            ffi::tn_write_cad(
-                cs(path).as_ptr(),
-                iges as i32,
-                shapes.as_ptr(),
-                np.as_ptr(),
-                col.as_ptr(),
-                xf.as_ptr(),
-                par.as_ptr(),
-                nodes.len() as i32,
-            )
-        };
+        let par: Vec<i32> = nodes.iter().map(|n| n.parent.map_or(-1, |p| p as i32)).collect();
+        let ok = unsafe { ffi::tn_write_cad(cs(path).as_ptr(), iges as i32, shapes.as_ptr(), np.as_ptr(), col.as_ptr(), xf.as_ptr(), par.as_ptr(), nodes.len() as i32) };
         if ok == 1 {
             Ok(())
         } else {

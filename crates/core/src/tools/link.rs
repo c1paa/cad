@@ -15,68 +15,29 @@ fn rel(base: Option<&Path>, p: &Path) -> String {
 
 /// Every field of an object, for copying it.
 fn fields(s: &Store, o: &str) -> Vec<(String, Value)> {
-    s.objs
-        .get(o)
-        .map(|f| {
-            f.iter()
-                .filter(|(_, v)| !v.0.is_null())
-                .map(|(k, v)| (k.clone(), v.0.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+    s.objs.get(o).map(|f| f.iter().filter(|(_, v)| !v.0.is_null()).map(|(k, v)| (k.clone(), v.0.clone())).collect()).unwrap_or_default()
 }
 
 /// Objects a component needs besides its features: parameters, plugins, the data of imports.
 fn needs(s: &Store, feats: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let text: String = feats
-        .iter()
-        .map(|f| serde_json::to_string(&fields(s, f)).unwrap_or_default())
-        .collect();
-    let words: std::collections::HashSet<&str> = text
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .collect();
+    let text: String = feats.iter().map(|f| serde_json::to_string(&fields(s, f)).unwrap_or_default()).collect();
+    let words: std::collections::HashSet<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
     let v = s.view();
     // parameters, and those they use in turn
     let mut ps: Vec<String> = vec![];
-    let mut todo: Vec<String> = v
-        .params
-        .iter()
-        .filter(|p| words.contains(p.name.as_str()))
-        .map(|p| p.name.clone())
-        .collect();
+    let mut todo: Vec<String> = v.params.iter().filter(|p| words.contains(p.name.as_str())).map(|p| p.name.clone()).collect();
     while let Some(n) = todo.pop() {
         if ps.contains(&n) {
             continue;
         }
         if let Some(p) = v.params.iter().find(|p| p.name == n) {
-            todo.extend(
-                crate::expr::idents(&p.expr)
-                    .into_iter()
-                    .filter(|i| v.params.iter().any(|q| q.name == *i)),
-            );
+            todo.extend(crate::expr::idents(&p.expr).into_iter().filter(|i| v.params.iter().any(|q| q.name == *i)));
             ps.push(n);
         }
     }
-    let params = v
-        .params
-        .iter()
-        .filter(|p| ps.contains(&p.name))
-        .map(|p| p.id.clone())
-        .collect();
-    let plugins = v
-        .plugins
-        .iter()
-        .filter(|(n, _)| words.contains(n.as_str()))
-        .map(|(_, x)| x.0.clone())
-        .collect();
-    let blobs = feats
-        .iter()
-        .filter_map(|f| {
-            s.get(f, "p.blob")
-                .and_then(|b| b.as_str())
-                .map(String::from)
-        })
-        .collect();
+    let params = v.params.iter().filter(|p| ps.contains(&p.name)).map(|p| p.id.clone()).collect();
+    let plugins = v.plugins.iter().filter(|(n, _)| words.contains(n.as_str())).map(|(_, x)| x.0.clone()).collect();
+    let blobs = feats.iter().filter_map(|f| s.get(f, "p.blob").and_then(|b| b.as_str()).map(String::from)).collect();
     (params, plugins, blobs)
 }
 
@@ -93,10 +54,7 @@ fn extract(c: &Cx, a: &Value) -> R<Reply> {
         return Err("this component already lives in another document".into());
     }
     if !cm.instances.is_empty() {
-        return Err(
-            "this is a subassembly: take out its parts one by one, or save a copy of the document"
-                .into(),
-        );
+        return Err("this is a subassembly: take out its parts one by one, or save a copy of the document".into());
     }
     let s = d.store.lock().clone();
     let feats: Vec<String> = cm.features.iter().map(|f| f.id.clone()).collect();
@@ -105,53 +63,31 @@ fn extract(c: &Cx, a: &Value) -> R<Reply> {
     let mut sets = vec![];
     for f in &feats {
         for (k, x) in fields(&s, f) {
-            sets.push((
-                f.clone(),
-                k.clone(),
-                if k == "component" { json!(ROOT) } else { x },
-            ));
+            sets.push((f.clone(), k.clone(), if k == "component" { json!(ROOT) } else { x }));
         }
     }
     for o in params.iter().chain(&plugins) {
-        fields(&s, o)
-            .into_iter()
-            .for_each(|(k, x)| sets.push((o.clone(), k, x)));
+        fields(&s, o).into_iter().for_each(|(k, x)| sets.push((o.clone(), k, x)));
     }
     for k in ["color", "material", "note"] {
         if let Some(x) = s.get(&id, k) {
             sets.push((ROOT.into(), k.into(), x.clone()));
         }
     }
-    fields(&s, &id)
-        .into_iter()
-        .filter(|(k, _)| k.starts_with("b."))
-        .for_each(|(k, x)| sets.push((ROOT.into(), k, x)));
+    fields(&s, &id).into_iter().filter(|(k, _)| k.starts_with("b.")).for_each(|(k, x)| sets.push((ROOT.into(), k, x)));
     for h in &blobs {
         if let Some(b) = s.blobs.get(h) {
             n.blobs.insert(h.clone(), b.clone());
         }
     }
     n.commit("take out of an assembly", c.by(), sets);
-    let base = d
-        .path
-        .lock()
-        .as_ref()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let base = d.path.lock().as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
     let path = match a["path"].as_str() {
         Some(p) => {
             let p = docs::expand(p);
-            if p.is_dir() {
-                p.join(format!("{}.tenon", cm.name))
-            } else if p.extension().is_none() {
-                p.with_extension("tenon")
-            } else {
-                p
-            }
+            if p.is_dir() { p.join(format!("{}.tenon", cm.name)) } else if p.extension().is_none() { p.with_extension("tenon") } else { p }
         }
-        None => base
-            .clone()
-            .ok_or("save the assembly first, or give a 'path' for the part")?
-            .join(format!("{}.tenon", cm.name.replace(['/', '\\', ':'], "-"))),
+        None => base.clone().ok_or("save the assembly first, or give a 'path' for the part")?.join(format!("{}.tenon", cm.name.replace(['/', '\\', ':'], "-"))),
     };
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
@@ -206,40 +142,15 @@ fn embed(c: &Cx, a: &Value) -> R<Reply> {
         let mut pos = here.params.last().map_or(String::new(), |p| p.pos.clone());
         for p in &params {
             let n = src.str(p, "name");
-            let expr = if sv.config.is_empty() {
-                src.str(p, "expr")
-            } else {
-                scope
-                    .vals
-                    .get(&n)
-                    .and_then(|x| x.as_ref().ok())
-                    .map_or(src.str(p, "expr"), |x| x.to_string())
-            };
+            let expr = if sv.config.is_empty() { src.str(p, "expr") } else { scope.vals.get(&n).and_then(|x| x.as_ref().ok()).map_or(src.str(p, "expr"), |x| x.to_string()) };
             let here_val = here.params.iter().find(|q| q.name == n);
             if here_val.is_some_and(|q| q.expr == expr) {
                 continue;
             }
             let name = if here_val.is_some() {
-                let base = format!(
-                    "{n}_{}",
-                    cm.name
-                        .chars()
-                        .filter(|c| c.is_alphanumeric())
-                        .collect::<String>()
-                );
-                let nn = (1..)
-                    .map(|i| {
-                        if i == 1 {
-                            base.clone()
-                        } else {
-                            format!("{base}{i}")
-                        }
-                    })
-                    .find(|x| !here.params.iter().any(|q| q.name == *x))
-                    .unwrap();
-                note.push(format!(
-                    "parameter {n} means something else here: the part uses {nn}"
-                ));
+                let base = format!("{n}_{}", cm.name.chars().filter(|c| c.is_alphanumeric()).collect::<String>());
+                let nn = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}{i}") }).find(|x| !here.params.iter().any(|q| q.name == *x)).unwrap();
+                note.push(format!("parameter {n} means something else here: the part uses {nn}"));
                 pren.push((n.clone(), nn.clone()));
                 nn
             } else {
@@ -247,12 +158,7 @@ fn embed(c: &Cx, a: &Value) -> R<Reply> {
             };
             pos = between(&pos, None);
             let pid = s.new_id("v", &[]);
-            sets.extend([
-                set(&pid, "kind", json!("param")),
-                set(&pid, "name", json!(name)),
-                set(&pid, "expr", json!(expr)),
-                set(&pid, "pos", json!(pos)),
-            ]);
+            sets.extend([set(&pid, "kind", json!("param")), set(&pid, "name", json!(name)), set(&pid, "expr", json!(expr)), set(&pid, "pos", json!(pos))]);
         }
         // expressions of renamed parameters inside them
         let words = |t: &str| -> String {
@@ -262,10 +168,7 @@ fn embed(c: &Cx, a: &Value) -> R<Reply> {
                 if ch.is_alphanumeric() || ch == '_' {
                     w.push(ch);
                 } else {
-                    out += pren
-                        .iter()
-                        .find(|r| r.0 == w)
-                        .map_or(w.as_str(), |r| r.1.as_str());
+                    out += pren.iter().find(|r| r.0 == w).map_or(w.as_str(), |r| r.1.as_str());
                     w.clear();
                     out.push(ch);
                 }
@@ -279,11 +182,7 @@ fn embed(c: &Cx, a: &Value) -> R<Reply> {
             }
         }
         let fix = |v: Value| -> Value {
-            let v = if pren.is_empty() {
-                v
-            } else {
-                serde_json::from_str(&words(&v.to_string())).unwrap_or(v)
-            };
+            let v = if pren.is_empty() { v } else { serde_json::from_str(&words(&v.to_string())).unwrap_or(v) };
             if rename.is_empty() {
                 return v;
             }
@@ -294,16 +193,9 @@ fn embed(c: &Cx, a: &Value) -> R<Reply> {
             serde_json::from_str(&t).unwrap_or(v)
         };
         for f in &from.features {
-            let fid = rename
-                .iter()
-                .find(|r| r.0 == f.id)
-                .map_or(f.id.clone(), |r| r.1.clone());
+            let fid = rename.iter().find(|r| r.0 == f.id).map_or(f.id.clone(), |r| r.1.clone());
             for (k, x) in fields(&src, &f.id) {
-                sets.push(set(
-                    &fid,
-                    &k,
-                    if k == "component" { json!(id) } else { fix(x) },
-                ));
+                sets.push(set(&fid, &k, if k == "component" { json!(id) } else { fix(x) }));
             }
             // an object that was deleted here earlier comes back
             sets.push(set(&fid, "_del", json!(false)));
@@ -314,9 +206,7 @@ fn embed(c: &Cx, a: &Value) -> R<Reply> {
         }
         for p in &plugins {
             if !here.plugins.contains_key(&src.str(p, "name")) {
-                fields(&src, p)
-                    .into_iter()
-                    .for_each(|(k, x)| sets.push(set(p, &k, x)));
+                fields(&src, p).into_iter().for_each(|(k, x)| sets.push(set(p, &k, x)));
                 sets.push(set(p, "_del", json!(false)));
             }
         }
@@ -337,39 +227,18 @@ fn link(c: &Cx, a: &Value) -> R<Reply> {
         "embed" => embed(c, a),
         "insert" => {
             let d = c.doc(a)?;
-            let f = a["file"]
-                .as_str()
-                .ok_or("'insert' needs the 'file' of the other document")?;
+            let f = a["file"].as_str().ok_or("'insert' needs the 'file' of the other document")?;
             let p = std::fs::canonicalize(docs::expand(f)).map_err(|e| format!("{f}: {e}"))?;
             let st = crate::engine::read_store(&p, "x")?;
-            let base = d
-                .path
-                .lock()
-                .as_ref()
-                .and_then(|p| p.parent().map(Path::to_path_buf));
+            let base = d.path.lock().as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
             let sv = st.view();
             let comp = sv.comp(a["component"].as_str().unwrap_or(""))?.id.clone();
             if let Some(cfg) = a["config"].as_str() {
                 if !sv.configs.iter().any(|x| x["name"] == cfg) {
-                    return Err(format!(
-                        "'{f}' has no configuration '{cfg}'. It has: {}",
-                        sv.configs
-                            .iter()
-                            .filter_map(|x| x["name"].as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
+                    return Err(format!("'{f}' has no configuration '{cfg}'. It has: {}", sv.configs.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join(", ")));
                 }
             }
-            let name = a["name"].as_str().map(String::from).unwrap_or_else(|| {
-                format!(
-                    "{}{}",
-                    sv.comps[&comp].name,
-                    a["config"]
-                        .as_str()
-                        .map_or(String::new(), |c| format!(" {c}"))
-                )
-            });
+            let name = a["name"].as_str().map(String::from).unwrap_or_else(|| format!("{}{}", sv.comps[&comp].name, a["config"].as_str().map_or(String::new(), |c| format!(" {c}"))));
             let mut args = json!({"doc": d.id, "name": name, "parent": a["parent"], "at": a["at"], "rot": a["rot"], "link": {"file": rel(base.as_deref(), &p), "doc": st.id, "comp": comp, "config": a["config"]}});
             if let Some(m) = sv.comps[&comp].material.as_str().into() {
                 if !m.is_empty() {
@@ -387,17 +256,8 @@ fn link(c: &Cx, a: &Value) -> R<Reply> {
                 return Err("this component is not linked".into());
             }
             l["config"] = a["config"].clone();
-            let (_, snap, tx) = c.e.edit(&d, "choose configuration", c.by(), |_, _| {
-                Ok((vec![set(&id, "link", l.clone())], ()))
-            })?;
-            if let Some(e) = snap
-                .result(&id)?
-                .status
-                .iter()
-                .find(|s| s.state == "error")
-                .and_then(|s| s.messages.first())
-                .cloned()
-            {
+            let (_, snap, tx) = c.e.edit(&d, "choose configuration", c.by(), |_, _| Ok((vec![set(&id, "link", l.clone())], ())))?;
+            if let Some(e) = snap.result(&id)?.status.iter().find(|s| s.state == "error").and_then(|s| s.messages.first()).cloned() {
                 if let Some(t) = tx {
                     c.e.rollback(&d, c.by(), &t);
                 }
@@ -405,9 +265,7 @@ fn link(c: &Cx, a: &Value) -> R<Reply> {
             }
             Ok(json!({"component": id, "config": a["config"]}).into())
         }
-        x => Err(format!(
-            "unknown action '{x}' (insert, extract, embed, config)"
-        )),
+        x => Err(format!("unknown action '{x}' (insert, extract, embed, config)")),
     }
 }
 
@@ -425,9 +283,7 @@ fn configure(c: &Cx, a: &Value) -> R<Reply> {
             let params = a["params"].as_object().cloned().unwrap_or_default();
             for k in params.keys() {
                 if !v.params.iter().any(|p| p.name == *k) {
-                    return Err(format!(
-                        "there is no parameter '{k}': create it with params_set first"
-                    ));
+                    return Err(format!("there is no parameter '{k}': create it with params_set first"));
                 }
             }
             let mut sup = vec![];
@@ -436,24 +292,9 @@ fn configure(c: &Cx, a: &Value) -> R<Reply> {
             }
             let old = v.configs.iter().find(|x| x["name"] == name).cloned();
             c.e.edit(&d, &format!("configuration {name}"), c.by(), |s, _| {
-                let id = old
-                    .as_ref()
-                    .and_then(|x| x["id"].as_str().map(String::from))
-                    .unwrap_or_else(|| s.new_id("cfg", &[]));
-                let pos = between(
-                    v.configs
-                        .iter()
-                        .filter_map(|x| x["pos"].as_str())
-                        .max()
-                        .unwrap_or(""),
-                    None,
-                );
-                let mut sets = vec![
-                    set(&id, "kind", json!("config")),
-                    set(&id, "name", json!(name)),
-                    set(&id, "params", Value::Object(params.clone())),
-                    set(&id, "suppress", json!(sup)),
-                ];
+                let id = old.as_ref().and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| s.new_id("cfg", &[]));
+                let pos = between(v.configs.iter().filter_map(|x| x["pos"].as_str()).max().unwrap_or(""), None);
+                let mut sets = vec![set(&id, "kind", json!("config")), set(&id, "name", json!(name)), set(&id, "params", Value::Object(params.clone())), set(&id, "suppress", json!(sup))];
                 if old.is_none() {
                     sets.push(set(&id, "pos", json!(pos)));
                 }
@@ -465,9 +306,7 @@ fn configure(c: &Cx, a: &Value) -> R<Reply> {
             if !name.is_empty() && !v.configs.iter().any(|x| x["name"] == name) {
                 return Err(format!("no configuration '{name}'"));
             }
-            c.e.edit(&d, &format!("use configuration {name}"), c.by(), |_, _| {
-                Ok((vec![set(META, "config", json!(name))], ()))
-            })?;
+            c.e.edit(&d, &format!("use configuration {name}"), c.by(), |_, _| Ok((vec![set(META, "config", json!(name))], ())))?;
             let s = d.snap();
             let bad: Vec<Value> = s.results.iter().flat_map(|(c, r)| r.status.iter().filter(|s| s.state == "error").map(move |s| json!({"component": c, "feature": s.id, "message": s.messages.first()}))).collect();
             let mut o = list(&s.view);
@@ -477,24 +316,15 @@ fn configure(c: &Cx, a: &Value) -> R<Reply> {
             Ok(o.into())
         }
         "delete" => {
-            let x = v
-                .configs
-                .iter()
-                .find(|x| x["name"] == name)
-                .ok_or_else(|| format!("no configuration '{name}'"))?;
+            let x = v.configs.iter().find(|x| x["name"] == name).ok_or_else(|| format!("no configuration '{name}'"))?;
             let id = x["id"].as_str().unwrap_or("").to_string();
-            c.e.edit(
-                &d,
-                &format!("delete configuration {name}"),
-                c.by(),
-                |_, v| {
-                    let mut s = vec![set(&id, "_del", json!(true))];
-                    if v.config == name {
-                        s.push(set(META, "config", json!("")));
-                    }
-                    Ok((s, ()))
-                },
-            )?;
+            c.e.edit(&d, &format!("delete configuration {name}"), c.by(), |_, v| {
+                let mut s = vec![set(&id, "_del", json!(true))];
+                if v.config == name {
+                    s.push(set(META, "config", json!("")));
+                }
+                Ok((s, ()))
+            })?;
             Ok(list(&d.snap().view).into())
         }
         x => Err(format!("unknown action '{x}' (list, save, use, delete)")),
@@ -503,50 +333,21 @@ fn configure(c: &Cx, a: &Value) -> R<Reply> {
 
 fn variables(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
-    let f = a["file"]
-        .as_str()
-        .ok_or("give the 'file' of the document whose parameters to use")?;
+    let f = a["file"].as_str().ok_or("give the 'file' of the document whose parameters to use")?;
     let p = std::fs::canonicalize(docs::expand(f)).map_err(|e| format!("{f}: {e}"))?;
     let st = crate::engine::read_store(&p, "x")?;
-    let base: Option<PathBuf> = d
-        .path
-        .lock()
-        .as_ref()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let base: Option<PathBuf> = d.path.lock().as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
     let file = rel(base.as_deref(), &p);
     let remove = a["remove"] == true;
-    c.e.edit(
-        &d,
-        if remove {
-            "stop using variables"
-        } else {
-            "use variables"
-        },
-        c.by(),
-        |s, v| {
-            let cur = v
-                .param_links
-                .iter()
-                .find(|l| l["doc"] == st.id.as_str())
-                .and_then(|l| l["id"].as_str().map(String::from));
-            Ok((
-                match (remove, cur) {
-                    (true, Some(id)) => vec![set(&id, "_del", json!(true))],
-                    (true, None) => return Err("this document does not use those variables".into()),
-                    (false, Some(id)) => vec![set(&id, "file", json!(file))],
-                    (false, None) => {
-                        let id = s.new_id("vl", &[]);
-                        vec![
-                            set(&id, "kind", json!("paramlink")),
-                            set(&id, "file", json!(file)),
-                            set(&id, "doc", json!(st.id)),
-                        ]
-                    }
-                },
-                (),
-            ))
-        },
-    )?;
+    c.e.edit(&d, if remove { "stop using variables" } else { "use variables" }, c.by(), |s, v| {
+        let cur = v.param_links.iter().find(|l| l["doc"] == st.id.as_str()).and_then(|l| l["id"].as_str().map(String::from));
+        Ok((match (remove, cur) {
+            (true, Some(id)) => vec![set(&id, "_del", json!(true))],
+            (true, None) => return Err("this document does not use those variables".into()),
+            (false, Some(id)) => vec![set(&id, "file", json!(file))],
+            (false, None) => { let id = s.new_id("vl", &[]); vec![set(&id, "kind", json!("paramlink")), set(&id, "file", json!(file)), set(&id, "doc", json!(st.id))] }
+        }, ()))
+    })?;
     let s = d.snap();
     Ok(json!({"params": s.view.params.iter().map(|p| json!({"name": p.name, "expr": p.expr, "from": if p.id.starts_with("link:") { json!(p.note) } else { Value::Null }})).collect::<Vec<_>>()}).into())
 }

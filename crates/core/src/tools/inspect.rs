@@ -14,30 +14,10 @@ fn target(snap: &Snap, a: &Value) -> R<(String, Xf)> {
             let mut cur = ROOT.to_string();
             let mut xf = Xf::IDENTITY;
             let first = snap.view.instance(p.split('/').next().unwrap_or(""))?;
-            cur = if snap.view.comps[&cur]
-                .instances
-                .iter()
-                .any(|i| i.id == first.id)
-            {
-                cur
-            } else {
-                first.parent.clone()
-            };
+            cur = if snap.view.comps[&cur].instances.iter().any(|i| i.id == first.id) { cur } else { first.parent.clone() };
             for s in p.split('/') {
-                let i = snap.view.comps[&cur]
-                    .instances
-                    .iter()
-                    .find(|i| i.id == s || i.name.eq_ignore_ascii_case(s))
-                    .ok_or_else(|| {
-                        format!("no instance '{s}' in '{}'", snap.view.comps[&cur].name)
-                    })?;
-                xf = xf.mul(
-                    &snap
-                        .placed
-                        .get(&cur)
-                        .and_then(|p| p.xf.get(&i.id).copied())
-                        .unwrap_or_else(|| crate::asm::instance_xf(i)),
-                );
+                let i = snap.view.comps[&cur].instances.iter().find(|i| i.id == s || i.name.eq_ignore_ascii_case(s)).ok_or_else(|| format!("no instance '{s}' in '{}'", snap.view.comps[&cur].name))?;
+                xf = xf.mul(&snap.placed.get(&cur).and_then(|p| p.xf.get(&i.id).copied()).unwrap_or_else(|| crate::asm::instance_xf(i)));
                 cur = i.comp.clone();
             }
             Ok((cur, xf))
@@ -50,26 +30,12 @@ fn find_geometry(c: &Cx, a: &Value) -> R<Reply> {
     let s = d.snap();
     let (comp, xf) = target(&s, a)?;
     let st = &s.result(&comp)?.state;
-    let q = if a["query"].is_null() {
-        json!({"faces": {}})
-    } else {
-        crate::feature::resolve(&s.scope, &a["query"])
-    };
+    let q = if a["query"].is_null() { json!({"faces": {}}) } else { crate::feature::resolve(&s.scope, &a["query"]) };
     let r = crate::plugin::find(st, &q)?;
     let mut l = r.as_array().cloned().unwrap_or_default();
     if !xf.is_identity() {
         for x in l.iter_mut() {
-            for (k, dir) in [
-                ("center", false),
-                ("mid", false),
-                ("start", false),
-                ("end", false),
-                ("origin", false),
-                ("at", false),
-                ("normal", true),
-                ("axis", true),
-                ("dir", true),
-            ] {
+            for (k, dir) in [("center", false), ("mid", false), ("start", false), ("end", false), ("origin", false), ("at", false), ("normal", true), ("axis", true), ("dir", true)] {
                 if let Some(p) = crate::geo::vec3(&x[k]) {
                     x[k] = v3(if dir { xf.dir(p) } else { xf.pt(p) });
                 }
@@ -94,19 +60,9 @@ fn element(st: &State, v: &Value) -> R<(Option<(usize, Kind, usize)>, DVec3, Val
     let s = v.as_str().or(v["ref"].as_str()).unwrap_or("");
     if let Ok(b) = st.body(s) {
         let p = st.bodies[b].shape.props();
-        return Ok((
-            Some((b, Kind::Body, 0)),
-            p.com,
-            json!({"body": st.bodies[b].id, "volume": r4(p.volume), "area": r4(p.area), "center_of_mass": v3(p.com), "size": v3(p.max - p.min)}),
-        ));
+        return Ok((Some((b, Kind::Body, 0)), p.com, json!({"body": st.bodies[b].id, "volume": r4(p.volume), "area": r4(p.area), "center_of_mass": v3(p.com), "size": v3(p.max - p.min)})));
     }
-    let q = if v["edges"].is_object() || kind_of(s) == "edge" {
-        "edge"
-    } else if kind_of(s) == "vertex" && !s.is_empty() {
-        "vertex"
-    } else {
-        "face"
-    };
+    let q = if v["edges"].is_object() || kind_of(s) == "edge" { "edge" } else if kind_of(s) == "vertex" && !s.is_empty() { "vertex" } else { "face" };
     match q {
         "edge" => {
             let a = st.edges(v)?[0];
@@ -118,11 +74,7 @@ fn element(st: &State, v: &Value) -> R<(Option<(usize, Kind, usize)>, DVec3, Val
                 o["diameter"] = json!(r4(2.0 * r));
                 o["center"] = v3(e.origin.unwrap_or_default());
             }
-            Ok((
-                Some((a.body, Kind::Edge, a.idx)),
-                e.origin.unwrap_or(e.mid),
-                o,
-            ))
+            Ok((Some((a.body, Kind::Edge, a.idx)), e.origin.unwrap_or(e.mid), o))
         }
         "vertex" => {
             let p = st.point(v)?;
@@ -143,10 +95,7 @@ fn element(st: &State, v: &Value) -> R<(Option<(usize, Kind, usize)>, DVec3, Val
                 }
                 Ok((Some((a.body, Kind::Face, a.idx)), f.center, o))
             }
-            Err(e) => st
-                .point(v)
-                .map(|p| (None, p, json!({"at": v3(p)})))
-                .map_err(|_| e),
+            Err(e) => st.point(v).map(|p| (None, p, json!({"at": v3(p)}))).map_err(|_| e),
         },
     }
 }
@@ -157,9 +106,7 @@ fn direction(st: &State, e: &Option<(usize, Kind, usize)>) -> Option<(DVec3, boo
     match k {
         Kind::Face => {
             let f = &t.faces[i];
-            f.axis
-                .map(|a| (a, false))
-                .or((f.kind == "plane").then_some((f.normal, true)))
+            f.axis.map(|a| (a, false)).or((f.kind == "plane").then_some((f.normal, true)))
         }
         Kind::Edge => t.edges[i].dir.map(|d| (d, false)),
         _ => None,
@@ -171,25 +118,7 @@ fn analyze(c: &Cx, a: &Value) -> R<Reply> {
     let mut a = a.clone();
     // a study kept in the document, or keep this one
     if let Some(n) = a["study"].as_str().filter(|_| a["supports"].is_null()) {
-        let st = d
-            .snap()
-            .view
-            .studies
-            .iter()
-            .find(|s| s["name"] == n)
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "no study '{n}'. Studies: {}",
-                    d.snap()
-                        .view
-                        .studies
-                        .iter()
-                        .filter_map(|s| s["name"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
+        let st = d.snap().view.studies.iter().find(|s| s["name"] == n).cloned().ok_or_else(|| format!("no study '{n}'. Studies: {}", d.snap().view.studies.iter().filter_map(|s| s["name"].as_str()).collect::<Vec<_>>().join(", ")))?;
         for (k, v) in st["p"].as_object().into_iter().flatten() {
             if a[k].is_null() {
                 a[k] = v.clone();
@@ -200,115 +129,33 @@ fn analyze(c: &Cx, a: &Value) -> R<Reply> {
     let top = comp_id(&s.view, &a)?;
     let (mut o, shown) = crate::strength::run(&s, &d.id, &top, &a)?;
     if let Some(n) = a["save"].as_str() {
-        let keep: serde_json::Map<String, Value> = [
-            "component",
-            "supports",
-            "loads",
-            "gravity",
-            "quality",
-            "materials",
-        ]
-        .iter()
-        .filter(|k| !a[**k].is_null())
-        .map(|k| (k.to_string(), a[*k].clone()))
-        .collect();
+        let keep: serde_json::Map<String, Value> = ["component", "supports", "loads", "gravity", "quality", "materials"].iter().filter(|k| !a[**k].is_null()).map(|k| (k.to_string(), a[*k].clone())).collect();
         c.e.edit(&d, &format!("study {n}"), c.by(), |st, v| {
-            let id = v
-                .studies
-                .iter()
-                .find(|x| x["name"] == n)
-                .and_then(|x| x["id"].as_str().map(String::from))
-                .unwrap_or_else(|| st.new_id("st", &[]));
-            Ok((
-                vec![
-                    set(&id, "kind", json!("study")),
-                    set(&id, "name", json!(n)),
-                    set(&id, "p", Value::Object(keep)),
-                ],
-                (),
-            ))
+            let id = v.studies.iter().find(|x| x["name"] == n).and_then(|x| x["id"].as_str().map(String::from)).unwrap_or_else(|| st.new_id("st", &[]));
+            Ok((vec![set(&id, "kind", json!("study")), set(&id, "name", json!(n)), set(&id, "p", Value::Object(keep))], ()))
         })?;
         o["saved"] = json!(n);
     }
     let mut images = vec![];
     if a["picture"] != false {
-        let l: Vec<Vis> = visible(&s, &top)
-            .into_iter()
-            .filter(|v| !v.hidden && !v.body.mesh)
-            .collect();
+        let l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
         let f = &shown.field;
         let k = a["scale"].as_f64().unwrap_or(0.0) as f32;
         let paint = std::sync::Arc::new(render::Paint {
-            pos: f
-                .pos
-                .iter()
-                .zip(&f.u)
-                .map(|(p, u)| [p[0] + u[0] * k, p[1] + u[1] * k, p[2] + u[2] * k])
-                .collect(),
+            pos: f.pos.iter().zip(&f.u).map(|(p, u)| [p[0] + u[0] * k, p[1] + u[1] * k, p[2] + u[2] * k]).collect(),
             nrm: f.nrm.clone(),
             idx: f.idx.clone(),
-            col: f
-                .s
-                .iter()
-                .map(|x| crate::strength::ramp(*x as f64 / shown.max_s))
-                .collect(),
+            col: f.s.iter().map(|x| crate::strength::ramp(*x as f64 / shown.max_s)).collect(),
         });
-        let items: Vec<render::Item> = l
-            .iter()
-            .enumerate()
-            .map(|(i, v)| render::Item {
-                shape: v.body.shape.clone(),
-                xf: v.xf,
-                color: v.color,
-                name: v.name.clone(),
-                hot_faces: vec![],
-                hot_edges: vec![],
-                ghost: false,
-                paint: Some(if i == 0 {
-                    paint.clone()
-                } else {
-                    std::sync::Arc::new(render::Paint {
-                        pos: vec![],
-                        nrm: vec![],
-                        idx: vec![],
-                        col: vec![],
-                    })
-                }),
-            })
-            .collect();
-        let views: Vec<Value> = match &a["views"] {
-            Value::Array(v) => v.iter().take(4).cloned().collect(),
-            Value::Null => vec![json!("iso")],
-            v => vec![v.clone()],
-        };
-        let (w, h) = if views.len() == 1 {
-            (640, 480)
-        } else {
-            (420, 320)
-        };
+        let items: Vec<render::Item> = l.iter().enumerate().map(|(i, v)| render::Item { shape: v.body.shape.clone(), xf: v.xf, color: v.color, name: v.name.clone(), hot_faces: vec![], hot_edges: vec![], ghost: false, paint: Some(if i == 0 { paint.clone() } else { std::sync::Arc::new(render::Paint { pos: vec![], nrm: vec![], idx: vec![], col: vec![] }) }) }).collect();
+        let views: Vec<Value> = match &a["views"] { Value::Array(v) => v.iter().take(4).cloned().collect(), Value::Null => vec![json!("iso")], v => vec![v.clone()] };
+        let (w, h) = if views.len() == 1 { (640, 480) } else { (420, 320) };
         let mut imgs = vec![];
         for v in &views {
-            imgs.push(
-                render::view(
-                    &items,
-                    v,
-                    &render::Opts {
-                        w,
-                        h,
-                        labels: Labels::None,
-                        focus: None,
-                        zoom: 1.0,
-                        title: true,
-                    },
-                )?
-                .0,
-            );
+            imgs.push(render::view(&items, v, &render::Opts { w, h, labels: Labels::None, focus: None, zoom: 1.0, title: true })?.0);
         }
         images.push(render::Image::grid(imgs).png());
-        o["colors"] = json!(format!(
-            "blue 0 to red {} MPa",
-            crate::describe::n(shown.max_s)
-        ));
+        o["colors"] = json!(format!("blue 0 to red {} MPa", crate::describe::n(shown.max_s)));
     }
     Ok(Reply { value: o, images })
 }
@@ -317,18 +164,7 @@ fn describe(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
     let id = comp_id(&s.view, a)?;
-    let t = if a["section"].is_null() {
-        crate::describe::component(&s, &id, a["full"] == true)?
-    } else {
-        let q = &a["section"];
-        let p = if q["plane"].is_null() { q } else { &q["plane"] };
-        crate::describe::section(
-            &s,
-            &id,
-            &crate::feature::resolve(&s.scope, p),
-            s.scope.num(&q["offset"]).unwrap_or(0.0),
-        )?
-    };
+    let t = if a["section"].is_null() { crate::describe::component(&s, &id, a["full"] == true)? } else { let q = &a["section"]; let p = if q["plane"].is_null() { q } else { &q["plane"] }; crate::describe::section(&s, &id, &crate::feature::resolve(&s.scope, p), s.scope.num(&q["offset"]).unwrap_or(0.0))? };
     Ok(json!({ "text": t }).into())
 }
 
@@ -338,10 +174,7 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
     let (comp, xf) = target(&s, a)?;
     let st = s.result(&comp)?.state.clone();
     if a["a"].is_null() {
-        let l: Vec<Vis> = visible(&s, &comp)
-            .into_iter()
-            .filter(|v| !v.hidden)
-            .collect();
+        let l: Vec<Vis> = visible(&s, &comp).into_iter().filter(|v| !v.hidden).collect();
         if l.is_empty() {
             return Err("the component has no visible bodies".into());
         }
@@ -354,8 +187,7 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
                 // a sheet holds no material
                 p.volume = 0.0;
             }
-            let dn = crate::export::material_density(&s.view.comps[&v.comp].material)
-                .filter(|_| !s.view.comps[&v.comp].material.is_empty());
+            let dn = crate::export::material_density(&s.view.comps[&v.comp].material).filter(|_| !s.view.comps[&v.comp].material.is_empty());
             known &= dn.is_some();
             let w = p.volume * dn.unwrap_or(1.0);
             vol += p.volume;
@@ -388,40 +220,16 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
     };
     let y = element(&st2, &a["b"])?;
     let yc = rel.pt(y.1);
-    let point = |p: DVec3| {
-        Shape::sphere(
-            &tenon_kernel::Frame {
-                o: p,
-                ..tenon_kernel::Frame::XY
-            },
-            1e-6,
-            "p",
-        )
-    };
-    let sh = |st: &State,
-              e: &Option<(usize, Kind, usize)>,
-              p: DVec3,
-              m: &Xf|
-     -> R<(Shape, Kind, usize)> {
+    let point = |p: DVec3| Shape::sphere(&tenon_kernel::Frame { o: p, ..tenon_kernel::Frame::XY }, 1e-6, "p");
+    let sh = |st: &State, e: &Option<(usize, Kind, usize)>, p: DVec3, m: &Xf| -> R<(Shape, Kind, usize)> {
         match e {
             Some((b, k, i)) => Ok((st.bodies[*b].shape.transform(m)?, *k, *i)),
             None => Ok((point(m.pt(p))?, Kind::Body, 0)),
         }
     };
-    let (p, q) = (
-        sh(&st, &x.0, x.1, &Xf::IDENTITY)?,
-        sh(&st2, &y.0, y.1, &rel)?,
-    );
+    let (p, q) = (sh(&st, &x.0, x.1, &Xf::IDENTITY)?, sh(&st2, &y.0, y.1, &rel)?);
     let (dist, p1, p2) = Shape::distance(&p.0, p.1, p.2, &q.0, q.1, q.2)?;
-    let dist = if x.0.is_none() || y.0.is_none() {
-        dist + if x.0.is_none() && y.0.is_none() {
-            2e-6
-        } else {
-            1e-6
-        }
-    } else {
-        dist
-    };
+    let dist = if x.0.is_none() || y.0.is_none() { dist + if x.0.is_none() && y.0.is_none() { 2e-6 } else { 1e-6 } } else { dist };
     let mut o = json!({"a": x.2, "b": y.2, "distance": r4(dist), "closest_points": [v3(p1), v3(p2)], "between_centers": {"distance": r4(x.1.distance(yc)), "delta": v3(yc - x.1)}});
     if let (Some((u, fu)), Some((w, fw))) = (direction(&st, &x.0), direction(&st2, &y.0)) {
         let w = rel.dir(w);
@@ -435,11 +243,7 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
         o["angle"] = json!(r4(ang));
         if ang < 1e-3 || (fu != fw && ang < 1e-3) {
             let dv = yc - x.1;
-            let along = if fu {
-                dv.dot(u).abs()
-            } else {
-                (dv - u * dv.dot(u)).length()
-            };
+            let along = if fu { dv.dot(u).abs() } else { (dv - u * dv.dot(u)).length() };
             o["parallel_distance"] = json!(r4(along));
         }
     }
@@ -449,24 +253,13 @@ fn measure(c: &Cx, a: &Value) -> R<Reply> {
 /// A screw drawn at its nominal diameter in a hole drilled for tapping overlaps in a thin sleeve. That is how it should be.
 fn thread(x: &Shape) -> Option<&'static str> {
     let t = x.topo();
-    let cyl: Vec<_> = t
-        .faces
-        .iter()
-        .filter(|f| f.kind == "cylinder")
-        .filter_map(|f| Some((f.axis?, f.origin?, f.radius?)))
-        .collect();
+    let cyl: Vec<_> = t.faces.iter().filter(|f| f.kind == "cylinder").filter_map(|f| Some((f.axis?, f.origin?, f.radius?))).collect();
     let (a, o, _) = *cyl.first()?;
-    if cyl
-        .iter()
-        .any(|c| c.0.cross(a).length() > 1e-4 || (c.1 - o).cross(a).length() > 1e-3)
-    {
+    if cyl.iter().any(|c| c.0.cross(a).length() > 1e-4 || (c.1 - o).cross(a).length() > 1e-3) {
         return None;
     }
     let r = cyl.iter().map(|c| c.2);
-    crate::feature::thread_between(
-        2.0 * r.clone().fold(f64::MAX, f64::min),
-        2.0 * r.fold(0.0, f64::max),
-    )
+    crate::feature::thread_between(2.0 * r.clone().fold(f64::MAX, f64::min), 2.0 * r.fold(0.0, f64::max))
 }
 
 /// Overlaps, and pairs that are screwed together.
@@ -477,12 +270,7 @@ fn interferences(l: &[Vis], min: f64) -> R<(Vec<Value>, Vec<Value>)> {
     let mut pairs = vec![];
     for i in 0..l.len() {
         for j in i + 1..l.len() {
-            if (l[i].path != l[j].path || l[i].comp != l[j].comp)
-                && !l[i].body.mesh
-                && !l[j].body.mesh
-                && bb[i].min.cmplt(bb[j].max - 1e-4).all()
-                && bb[j].min.cmplt(bb[i].max - 1e-4).all()
-            {
+            if (l[i].path != l[j].path || l[i].comp != l[j].comp) && !l[i].body.mesh && !l[j].body.mesh && bb[i].min.cmplt(bb[j].max - 1e-4).all() && bb[j].min.cmplt(bb[i].max - 1e-4).all() {
                 pairs.push((i, j));
             }
         }
@@ -506,38 +294,15 @@ fn interferences(l: &[Vis], min: f64) -> R<(Vec<Value>, Vec<Value>)> {
         .collect();
     r.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (t, r): (Vec<_>, Vec<_>) = r.into_iter().partition(|x| x.1.is_some());
-    Ok((
-        r.into_iter().map(|x| x.2).collect(),
-        t.into_iter().map(|x| x.2).collect(),
-    ))
+    Ok((r.into_iter().map(|x| x.2).collect(), t.into_iter().map(|x| x.2).collect()))
 }
 
 fn require(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     if let Some(id) = a["remove"].as_str() {
         c.e.edit(&d, "remove requirement", c.by(), |_, v| {
-            let r = v
-                .reqs
-                .iter()
-                .find(|x| x["id"] == id || x["text"] == id || x["expr"] == id)
-                .ok_or_else(|| {
-                    format!(
-                        "no requirement '{id}'. Requirements: {}",
-                        v.reqs
-                            .iter()
-                            .map(|x| format!(
-                                "{} ({})",
-                                x["expr"].as_str().unwrap_or(""),
-                                x["id"].as_str().unwrap_or("")
-                            ))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })?;
-            Ok((
-                vec![set(r["id"].as_str().unwrap_or(""), "_del", json!(true))],
-                (),
-            ))
+            let r = v.reqs.iter().find(|x| x["id"] == id || x["text"] == id || x["expr"] == id).ok_or_else(|| format!("no requirement '{id}'. Requirements: {}", v.reqs.iter().map(|x| format!("{} ({})", x["expr"].as_str().unwrap_or(""), x["id"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")))?;
+            Ok((vec![set(r["id"].as_str().unwrap_or(""), "_del", json!(true))], ()))
         })?;
     }
     if let Some(e) = a["expr"].as_str() {
@@ -547,60 +312,19 @@ fn require(c: &Cx, a: &Value) -> R<Reply> {
             None => String::new(),
         };
         // catch typing errors now, not on every change
-        let o = crate::req::evaluate(
-            &s,
-            if comp.is_empty() { ROOT } else { &comp },
-            e,
-            a["study"].as_str(),
-            true,
-        );
-        if let Some(err) = o.error.as_ref().filter(|x| {
-            x.contains("unknown parameter")
-                || x.contains("unexpected")
-                || x.contains("unknown function")
-                || x.contains("unknown unit")
-        }) {
-            return Err(format!(
-                "{err}. A condition uses the document's parameters and {}",
-                crate::req::MEASURES
-                    .iter()
-                    .map(|m| m.0)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+        let o = crate::req::evaluate(&s, if comp.is_empty() { ROOT } else { &comp }, e, a["study"].as_str(), true);
+        if let Some(err) = o.error.as_ref().filter(|x| x.contains("unknown parameter") || x.contains("unexpected") || x.contains("unknown function") || x.contains("unknown unit")) {
+            return Err(format!("{err}. A condition uses the document's parameters and {}", crate::req::MEASURES.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
         }
         let edit = a["id"].as_str().map(String::from);
         c.e.edit(&d, "requirement", c.by(), |st, v| {
             let id = match &edit {
-                Some(i) => v
-                    .reqs
-                    .iter()
-                    .find(|x| x["id"] == i.as_str())
-                    .ok_or_else(|| format!("no requirement '{i}'"))?["id"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string(),
+                Some(i) => v.reqs.iter().find(|x| x["id"] == i.as_str()).ok_or_else(|| format!("no requirement '{i}'"))?["id"].as_str().unwrap_or("").to_string(),
                 None => st.new_id("req", &[]),
             };
-            let mut sets = vec![
-                set(&id, "kind", json!("req")),
-                set(&id, "expr", json!(e)),
-                set(&id, "component", json!(comp)),
-                set(&id, "by", json!(c.by())),
-            ];
+            let mut sets = vec![set(&id, "kind", json!("req")), set(&id, "expr", json!(e)), set(&id, "component", json!(comp)), set(&id, "by", json!(c.by()))];
             if edit.is_none() {
-                sets.push(set(
-                    &id,
-                    "pos",
-                    json!(crate::doc::between(
-                        v.reqs
-                            .iter()
-                            .filter_map(|x| x["pos"].as_str())
-                            .max()
-                            .unwrap_or(""),
-                        None
-                    )),
-                ));
+                sets.push(set(&id, "pos", json!(crate::doc::between(v.reqs.iter().filter_map(|x| x["pos"].as_str()).max().unwrap_or(""), None))));
             }
             for k in ["text", "study"] {
                 if let Some(x) = a[k].as_str() {
@@ -616,13 +340,7 @@ fn require(c: &Cx, a: &Value) -> R<Reply> {
     let unknown = l.iter().filter(|r| r["state"] == "unknown").count();
     let mut o = json!({"requirements": l, "summary": format!("{} pass, {fail} fail, {unknown} unknown", l.len() - fail - unknown)});
     // a parameter called like a measure hides the measure: say so, it is easy to miss
-    let hidden: std::collections::BTreeSet<String> = s
-        .view
-        .reqs
-        .iter()
-        .flat_map(|r| crate::expr::idents(r["expr"].as_str().unwrap_or("")))
-        .filter(|n| crate::req::MEASURES.iter().any(|m| m.0 == n) && s.scope.vals.contains_key(n))
-        .collect();
+    let hidden: std::collections::BTreeSet<String> = s.view.reqs.iter().flat_map(|r| crate::expr::idents(r["expr"].as_str().unwrap_or(""))).filter(|n| crate::req::MEASURES.iter().any(|m| m.0 == n) && s.scope.vals.contains_key(n)).collect();
     if !hidden.is_empty() {
         o["note"] = json!(format!("{} {} a parameter of this document, so requirements use the parameter, not the measure of that name. Rename the parameter to check the model itself", hidden.into_iter().collect::<Vec<_>>().join(", "), "is"));
     }
@@ -635,22 +353,14 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
     let top = comp_id(&s.view, a)?;
     let mut problems = vec![];
     let mut notes = vec![];
-    let used: std::collections::BTreeSet<String> =
-        crate::asm::occurrences(&s.view, &s.results, &top, &s.placed)
-            .into_iter()
-            .map(|o| o.comp)
-            .collect();
+    let used: std::collections::BTreeSet<String> = crate::asm::occurrences(&s.view, &s.results, &top, &s.placed).into_iter().map(|o| o.comp).collect();
     for k in &used {
         let (cm, r) = (&s.view.comps[k], s.result(k)?);
         for st in &r.status {
             if st.state == "error" || st.state == "warning" {
                 let f = cm.features.iter().find(|f| f.id == st.id);
                 let v = json!({"component": cm.name, "feature": st.id, "name": f.map(|f| &f.name), "messages": st.messages});
-                if st.state == "error" {
-                    problems.push(v)
-                } else {
-                    notes.push(v)
-                }
+                if st.state == "error" { problems.push(v) } else { notes.push(v) }
             }
         }
         for b in &r.state.bodies {
@@ -664,10 +374,7 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
             }
         }
         // library parts such as a bearing may have loose pieces
-        if r.state.bodies.len() > 1
-            && cm.instances.is_empty()
-            && !(cm.features.len() == 1 && cm.features[0].ty == "custom")
-        {
+        if r.state.bodies.len() > 1 && cm.instances.is_empty() && !(cm.features.len() == 1 && cm.features[0].ty == "custom") {
             notes.push(json!({"component": cm.name, "messages": [format!("it consists of {} separate bodies", r.state.bodies.len())]}));
         }
         if let Some(p) = s.placed.get(k) {
@@ -684,10 +391,7 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
             problems.push(json!({"parameter": n, "messages": [e]}));
         }
     }
-    let l: Vec<Vis> = visible(&s, &top)
-        .into_iter()
-        .filter(|v| !v.hidden)
-        .collect();
+    let l: Vec<Vis> = visible(&s, &top).into_iter().filter(|v| !v.hidden).collect();
     let mut o = json!({"ok": problems.is_empty(), "problems": problems, "notes": notes});
     let reqs = crate::req::all(&s, false);
     if !reqs.is_empty() {
@@ -711,51 +415,22 @@ fn check(c: &Cx, a: &Value) -> R<Reply> {
 
 pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
     let top = comp_id(&snap.view, a)?;
-    let mut l: Vec<Vis> = visible(snap, &top)
-        .into_iter()
-        .filter(|v| !v.hidden)
-        .collect();
+    let mut l: Vec<Vis> = visible(snap, &top).into_iter().filter(|v| !v.hidden).collect();
     if let Some(b) = a["only"].as_array() {
-        l.retain(|v| {
-            b.iter().filter_map(|x| x.as_str()).any(|x| {
-                x == v.body.id
-                    || x.eq_ignore_ascii_case(&v.body.name)
-                    || x == v.path
-                    || x.eq_ignore_ascii_case(&v.name)
-                    || snap.view.comps[&v.comp].name.eq_ignore_ascii_case(x)
-            })
-        });
+        l.retain(|v| b.iter().filter_map(|x| x.as_str()).any(|x| x == v.body.id || x.eq_ignore_ascii_case(&v.body.name) || x == v.path || x.eq_ignore_ascii_case(&v.name) || snap.view.comps[&v.comp].name.eq_ignore_ascii_case(x)));
     }
     if l.is_empty() {
         return Err("there is nothing to show: no visible bodies".into());
     }
     let hot = |v: &Vis| -> (Vec<usize>, Vec<usize>) {
-        let Some(r) = snap.results.get(&v.comp) else {
-            return Default::default();
-        };
+        let Some(r) = snap.results.get(&v.comp) else { return Default::default() };
         let (mut f, mut e) = (vec![], vec![]);
-        for h in a["highlight"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(a["highlight"].is_string().then_some(&a["highlight"]))
-        {
-            let is_edge = h["edges"].is_object()
-                || h.as_str()
-                    .or(h["ref"].as_str())
-                    .is_some_and(|s| kind_of(s) == "edge");
-            let l = if is_edge {
-                r.state.edges(h)
-            } else {
-                r.state.faces(h)
-            };
+        for h in a["highlight"].as_array().into_iter().flatten().chain(a["highlight"].is_string().then_some(&a["highlight"])) {
+            let is_edge = h["edges"].is_object() || h.as_str().or(h["ref"].as_str()).is_some_and(|s| kind_of(s) == "edge");
+            let l = if is_edge { r.state.edges(h) } else { r.state.faces(h) };
             for x in l.unwrap_or_default() {
                 if r.state.bodies[x.body].id == v.body.id {
-                    if is_edge {
-                        e.push(x.idx)
-                    } else {
-                        f.push(x.idx)
-                    }
+                    if is_edge { e.push(x.idx) } else { f.push(x.idx) }
                 }
             }
         }
@@ -768,11 +443,7 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
     let mut cut = false;
     if !a["section"].is_null() {
         let st = &snap.result(&top)?.state;
-        let mut f = st.plane(if a["section"]["plane"].is_null() {
-            &a["section"]
-        } else {
-            &a["section"]["plane"]
-        })?;
+        let mut f = st.plane(if a["section"]["plane"].is_null() { &a["section"] } else { &a["section"]["plane"] })?;
         f = f.offset(a["section"]["offset"].as_f64().unwrap_or(0.0));
         if a["section"]["flip"].as_bool() == Some(true) {
             f = f.flipped();
@@ -784,11 +455,7 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
         }
     }
     if let Some(k) = a["explode"].as_f64() {
-        let c: DVec3 = l
-            .iter()
-            .map(|v| v.xf.pt(v.body.shape.props().com))
-            .sum::<DVec3>()
-            / l.len() as f64;
+        let c: DVec3 = l.iter().map(|v| v.xf.pt(v.body.shape.props().com)).sum::<DVec3>() / l.len() as f64;
         for v in l.iter_mut() {
             let m = v.xf.pt(v.body.shape.props().com);
             v.xf = Xf::translate((m - c) * k).mul(&v.xf);
@@ -798,28 +465,13 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            let h = if cut {
-                Default::default()
-            } else {
-                hots[i].clone()
-            };
-            render::Item {
-                shape: v.body.shape.clone(),
-                xf: v.xf,
-                color: v.color,
-                name: v.name.clone(),
-                hot_faces: h.0,
-                hot_edges: h.1,
-                ghost: false,
-                paint: None,
-            }
+            let h = if cut { Default::default() } else { hots[i].clone() };
+            render::Item { shape: v.body.shape.clone(), xf: v.xf, color: v.color, name: v.name.clone(), hot_faces: h.0, hot_edges: h.1, ghost: false, paint: None }
         })
         .collect();
     let views: Vec<Value> = match &a["views"] {
         Value::Null => vec![json!("iso")],
-        Value::Array(v) if v.len() == 3 && v.iter().all(|x| x.is_number()) => {
-            vec![a["views"].clone()]
-        }
+        Value::Array(v) if v.len() == 3 && v.iter().all(|x| x.is_number()) => vec![a["views"].clone()],
         Value::Array(v) => v.iter().take(6).cloned().collect(),
         v => vec![v.clone()],
     };
@@ -833,43 +485,23 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
     let n = views.len();
     let (dw, dh) = if n == 1 { (640, 480) } else { (420, 320) };
     let w = a["width"].as_u64().unwrap_or(dw).clamp(160, 2000) as usize;
-    let h = a["height"]
-        .as_u64()
-        .unwrap_or(w as u64 * dh / dw)
-        .clamp(120, 2000) as usize;
+    let h = a["height"].as_u64().unwrap_or(w as u64 * dh / dw).clamp(120, 2000) as usize;
     let mut focus = None;
     if !a["focus"].is_null() {
         let st = &snap.result(&top)?.state;
         let (e, p, _) = element(st, &a["focus"])?;
         let r = match e {
-            Some((b, Kind::Body, _)) => {
-                let q = st.bodies[b].shape.props();
-                (q.max - q.min).length() / 2.0
-            }
+            Some((b, Kind::Body, _)) => { let q = st.bodies[b].shape.props(); (q.max - q.min).length() / 2.0 }
             Some((b, Kind::Face, i)) => st.topo(b).faces[i].area.sqrt(),
             Some((b, Kind::Edge, i)) => st.topo(b).edges[i].length / 2.0,
-            _ => {
-                let (lo, hi) = st.bounds();
-                (hi - lo).length() / 8.0
-            }
+            _ => { let (lo, hi) = st.bounds(); (hi - lo).length() / 8.0 }
         };
         focus = Some((p - r, p + r));
     }
     let mut imgs = vec![];
     let mut legend = vec![];
     for v in &views {
-        let (i, g) = render::view(
-            &items,
-            v,
-            &render::Opts {
-                w,
-                h,
-                labels,
-                focus,
-                zoom: a["zoom"].as_f64().unwrap_or(1.0),
-                title: true,
-            },
-        )?;
+        let (i, g) = render::view(&items, v, &render::Opts { w, h, labels, focus, zoom: a["zoom"].as_f64().unwrap_or(1.0), title: true })?;
         imgs.push(i);
         if !g.is_empty() {
             legend.push(json!({"view": v, "labels": g}));
@@ -885,10 +517,7 @@ pub fn render_call(snap: &Snap, a: &Value) -> R<Reply> {
         std::fs::write(&p, &png).map_err(|e| format!("{}: {e}", p.display()))?;
         o["path"] = json!(p);
     }
-    Ok(Reply {
-        value: o,
-        images: vec![png],
-    })
+    Ok(Reply { value: o, images: vec![png] })
 }
 
 fn render_tool(c: &Cx, a: &Value) -> R<Reply> {
@@ -914,21 +543,12 @@ fn compare(c: &Cx, a: &Value) -> R<Reply> {
     let load = |v: &Value| -> R<(String, Vec<Shape>)> {
         if let Some(p) = v["file"].as_str() {
             let p = docs::expand(p);
-            let e = p
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
+            let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             let sh = match e.as_str() {
                 "step" | "stp" | "igs" | "iges" => {
-                    let (nodes, shapes) =
-                        Shape::read_cad(&p.to_string_lossy(), e.starts_with('i'))?;
+                    let (nodes, shapes) = Shape::read_cad(&p.to_string_lossy(), e.starts_with('i'))?;
                     let mut out = vec![];
-                    fn go(
-                        n: &tenon_kernel::CadNode,
-                        x: Xf,
-                        shapes: &[Shape],
-                        out: &mut Vec<Shape>,
-                    ) -> R<()> {
+                    fn go(n: &tenon_kernel::CadNode, x: Xf, shapes: &[Shape], out: &mut Vec<Shape>) -> R<()> {
                         let mut m = Xf::IDENTITY;
                         m.0.copy_from_slice(&n.xf);
                         let x = x.mul(&m);
@@ -937,14 +557,10 @@ fn compare(c: &Cx, a: &Value) -> R<Reply> {
                         }
                         n.children.iter().try_for_each(|c| go(c, x, shapes, out))
                     }
-                    nodes
-                        .iter()
-                        .try_for_each(|n| go(n, Xf::IDENTITY, &shapes, &mut out))?;
+                    nodes.iter().try_for_each(|n| go(n, Xf::IDENTITY, &shapes, &mut out))?;
                     out
                 }
-                "brep" | "brp" => {
-                    Shape::from_brep(&std::fs::read(&p).map_err(|e| e.to_string())?)?.solids()?
-                }
+                "brep" | "brp" => Shape::from_brep(&std::fs::read(&p).map_err(|e| e.to_string())?)?.solids()?,
                 _ => return Err("compare reads step, iges and brep files".into()),
             };
             return Ok((p.to_string_lossy().into_owned(), sh));
@@ -956,27 +572,16 @@ fn compare(c: &Cx, a: &Value) -> R<Reply> {
         if let Some(b) = v["body"].as_str() {
             l.retain(|x| x.body.id == b || x.body.name.eq_ignore_ascii_case(b));
         }
-        Ok((
-            s.view.comps[&k].name.clone(),
-            crate::export::placed_shapes(&l)?,
-        ))
+        Ok((s.view.comps[&k].name.clone(), crate::export::placed_shapes(&l)?))
     };
     let ((na, sa), (nb, sb)) = (load(&a["a"])?, load(&a["b"])?);
     if sa.is_empty() || sb.is_empty() {
         return Err("one side has no solid bodies".into());
     }
-    let one = |l: &[Shape]| -> R<Shape> {
-        if l.len() == 1 {
-            Ok(l[0].clone())
-        } else {
-            Shape::boolean(BoolOp::Join, &l[..1], &l[1..], false)
-        }
-    };
+    let one = |l: &[Shape]| -> R<Shape> { if l.len() == 1 { Ok(l[0].clone()) } else { Shape::boolean(BoolOp::Join, &l[..1], &l[1..], false) } };
     let (x, y) = (one(&sa)?, one(&sb)?);
     let (p, q) = (x.props(), y.props());
-    let common = Shape::boolean(BoolOp::Intersect, &[x], &[y], false)
-        .map(|s| s.props().volume)
-        .unwrap_or(0.0);
+    let common = Shape::boolean(BoolOp::Intersect, &[x], &[y], false).map(|s| s.props().volume).unwrap_or(0.0);
     let diff = (p.volume - common) + (q.volume - common);
     Ok(json!({
         "a": {"name": na, "volume": r4(p.volume), "area": r4(p.area), "size": v3(p.max - p.min), "min": v3(p.min)},

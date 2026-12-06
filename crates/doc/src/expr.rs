@@ -21,20 +21,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         let ch = c[i];
         if ch.is_whitespace() {
             i += 1;
-        } else if ch.is_ascii_digit()
-            || (ch == '.' && c.get(i + 1).is_some_and(|x| x.is_ascii_digit()))
-        {
+        } else if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(|x| x.is_ascii_digit())) {
             let st = i;
             while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
                 i += 1;
             }
             // exponent only when a digit follows, so that "2e" style units are not swallowed
             if i < c.len() && (c[i] == 'e' || c[i] == 'E') {
-                let k = if matches!(c.get(i + 1), Some('+') | Some('-')) {
-                    i + 2
-                } else {
-                    i + 1
-                };
+                let k = if matches!(c.get(i + 1), Some('+') | Some('-')) { i + 2 } else { i + 1 };
                 if c.get(k).is_some_and(|x| x.is_ascii_digit()) {
                     i = k;
                     while i < c.len() && c[i].is_ascii_digit() {
@@ -43,9 +37,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let t: String = c[st..i].iter().collect();
-            out.push(Tok::Num(
-                t.parse().map_err(|_| format!("bad number '{t}'"))?,
-            ));
+            out.push(Tok::Num(t.parse().map_err(|_| format!("bad number '{t}'"))?));
         } else if ch.is_alphabetic() || ch == '_' || ch == '#' || ch == '$' {
             let st = i;
             i += 1;
@@ -249,101 +241,27 @@ impl P<'_> {
 }
 
 fn call(n: &str, a: &[f64]) -> Result<f64, String> {
-    let need = |k: usize| {
-        if a.len() == k {
-            Ok(())
-        } else {
-            Err(format!("{n}() needs {k} argument(s)"))
-        }
-    };
+    let need = |k: usize| if a.len() == k { Ok(()) } else { Err(format!("{n}() needs {k} argument(s)")) };
     Ok(match n {
-        "sin" => {
-            need(1)?;
-            a[0].to_radians().sin()
-        }
-        "cos" => {
-            need(1)?;
-            a[0].to_radians().cos()
-        }
-        "tan" => {
-            need(1)?;
-            a[0].to_radians().tan()
-        }
-        "asin" => {
-            need(1)?;
-            a[0].asin().to_degrees()
-        }
-        "acos" => {
-            need(1)?;
-            a[0].acos().to_degrees()
-        }
-        "atan" => {
-            need(1)?;
-            a[0].atan().to_degrees()
-        }
-        "atan2" => {
-            need(2)?;
-            a[0].atan2(a[1]).to_degrees()
-        }
-        "sqrt" => {
-            need(1)?;
-            if a[0] < 0.0 {
-                return Err("sqrt of a negative number".into());
-            }
-            a[0].sqrt()
-        }
-        "abs" => {
-            need(1)?;
-            a[0].abs()
-        }
-        "floor" => {
-            need(1)?;
-            a[0].floor()
-        }
-        "ceil" => {
-            need(1)?;
-            a[0].ceil()
-        }
-        "round" => {
-            if a.len() == 2 && a[1] != 0.0 {
-                (a[0] / a[1]).round() * a[1]
-            } else {
-                need(1)?;
-                a[0].round()
-            }
-        }
-        "exp" => {
-            need(1)?;
-            a[0].exp()
-        }
-        "ln" | "log" => {
-            need(1)?;
-            a[0].ln()
-        }
-        "sign" => {
-            need(1)?;
-            a[0].signum()
-        }
-        "pow" => {
-            need(2)?;
-            a[0].powf(a[1])
-        }
-        "mod" => {
-            need(2)?;
-            a[0].rem_euclid(a[1])
-        }
-        "hypot" => {
-            need(2)?;
-            a[0].hypot(a[1])
-        }
-        "if" => {
-            need(3)?;
-            if a[0] != 0.0 {
-                a[1]
-            } else {
-                a[2]
-            }
-        }
+        "sin" => { need(1)?; a[0].to_radians().sin() }
+        "cos" => { need(1)?; a[0].to_radians().cos() }
+        "tan" => { need(1)?; a[0].to_radians().tan() }
+        "asin" => { need(1)?; a[0].asin().to_degrees() }
+        "acos" => { need(1)?; a[0].acos().to_degrees() }
+        "atan" => { need(1)?; a[0].atan().to_degrees() }
+        "atan2" => { need(2)?; a[0].atan2(a[1]).to_degrees() }
+        "sqrt" => { need(1)?; if a[0] < 0.0 { return Err("sqrt of a negative number".into()); } a[0].sqrt() }
+        "abs" => { need(1)?; a[0].abs() }
+        "floor" => { need(1)?; a[0].floor() }
+        "ceil" => { need(1)?; a[0].ceil() }
+        "round" => { if a.len() == 2 && a[1] != 0.0 { (a[0] / a[1]).round() * a[1] } else { need(1)?; a[0].round() } }
+        "exp" => { need(1)?; a[0].exp() }
+        "ln" | "log" => { need(1)?; a[0].ln() }
+        "sign" => { need(1)?; a[0].signum() }
+        "pow" => { need(2)?; a[0].powf(a[1]) }
+        "mod" => { need(2)?; a[0].rem_euclid(a[1]) }
+        "hypot" => { need(2)?; a[0].hypot(a[1]) }
+        "if" => { need(3)?; if a[0] != 0.0 { a[1] } else { a[2] } }
         "min" if !a.is_empty() => a.iter().cloned().fold(f64::INFINITY, f64::min),
         "max" if !a.is_empty() => a.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
         _ => return Err(format!("unknown function '{n}'")),
@@ -357,22 +275,12 @@ pub fn eval(s: &str, vars: &dyn Fn(&str) -> Result<f64, String>) -> Result<f64, 
 }
 
 /// Like `eval`, with functions of the caller such as `holes(6.6)`.
-pub fn eval_with(
-    s: &str,
-    vars: &dyn Fn(&str) -> Result<f64, String>,
-    funcs: Option<&dyn Fn(&str, &[f64]) -> Option<Result<f64, String>>>,
-) -> Result<f64, String> {
+pub fn eval_with(s: &str, vars: &dyn Fn(&str) -> Result<f64, String>, funcs: Option<&dyn Fn(&str, &[f64]) -> Option<Result<f64, String>>>) -> Result<f64, String> {
     let t = lex(s).map_err(|e| format!("{e} in '{s}'"))?;
     if t.is_empty() {
         return Err("empty expression".into());
     }
-    let mut p = P {
-        t: &t,
-        i: 0,
-        vars,
-        funcs,
-        used_unit: false,
-    };
+    let mut p = P { t: &t, i: 0, vars, funcs, used_unit: false };
     let v = p.tern().map_err(|e| format!("{e} in '{s}'"))?;
     if p.i != t.len() {
         return Err(format!("unexpected text after the expression in '{s}'"));
@@ -390,9 +298,7 @@ pub fn idents(s: &str) -> Vec<String> {
     for (i, k) in t.iter().enumerate() {
         if let Tok::Id(n) = k {
             let is_call = t.get(i + 1) == Some(&Tok::Op('('));
-            let is_unit = unit(n).is_some()
-                && i > 0
-                && matches!(t[i - 1], Tok::Num(_) | Tok::Op(')') | Tok::Id(_));
+            let is_unit = unit(n).is_some() && i > 0 && matches!(t[i - 1], Tok::Num(_) | Tok::Op(')') | Tok::Id(_));
             if !is_call && !is_unit && n != "pi" {
                 r.push(n.clone());
             }
@@ -417,24 +323,14 @@ impl Scope {
         }
         s
     }
-    fn resolve(
-        &mut self,
-        n: &str,
-        map: &HashMap<&str, &str>,
-        stack: &mut Vec<String>,
-    ) -> Result<f64, String> {
+    fn resolve(&mut self, n: &str, map: &HashMap<&str, &str>, stack: &mut Vec<String>) -> Result<f64, String> {
         if let Some(v) = self.vals.get(n) {
             return v.clone();
         }
         if stack.iter().any(|x| x == n) {
-            return Err(format!(
-                "parameters refer to each other in a circle: {} -> {n}",
-                stack.join(" -> ")
-            ));
+            return Err(format!("parameters refer to each other in a circle: {} -> {n}", stack.join(" -> ")));
         }
-        let Some(e) = map.get(n) else {
-            return Err(format!("unknown parameter '{n}'"));
-        };
+        let Some(e) = map.get(n) else { return Err(format!("unknown parameter '{n}'")) };
         stack.push(n.to_string());
         let mut dep = BTreeMap::new();
         for i in idents(e) {
@@ -442,11 +338,7 @@ impl Scope {
             dep.insert(i, r);
         }
         stack.pop();
-        let r = eval(e, &|k| {
-            dep.get(k)
-                .cloned()
-                .unwrap_or_else(|| Err(format!("unknown parameter '{k}'")))
-        });
+        let r = eval(e, &|k| dep.get(k).cloned().unwrap_or_else(|| Err(format!("unknown parameter '{k}'"))));
         self.vals.insert(n.to_string(), r.clone());
         r
     }
@@ -475,13 +367,7 @@ impl Scope {
 mod tests {
     use super::*;
     fn e(s: &str) -> Result<f64, String> {
-        Scope::new(&[
-            ("w".into(), "20 mm".into()),
-            ("h".into(), "w/2 + 1 in".into()),
-            ("a".into(), "b".into()),
-            ("b".into(), "a".into()),
-        ])
-        .eval(s)
+        Scope::new(&[("w".into(), "20 mm".into()), ("h".into(), "w/2 + 1 in".into()), ("a".into(), "b".into()), ("b".into(), "a".into())]).eval(s)
     }
     #[test]
     fn arithmetic_units_and_functions() {
@@ -499,9 +385,7 @@ mod tests {
     #[test]
     fn errors_are_readable() {
         assert!(e("a").unwrap_err().contains("circle"));
-        assert!(e("nope + 1")
-            .unwrap_err()
-            .contains("unknown parameter 'nope'"));
+        assert!(e("nope + 1").unwrap_err().contains("unknown parameter 'nope'"));
         assert!(e("1 parsec").unwrap_err().contains("unknown unit"));
         assert!(e("1/0").is_err());
     }

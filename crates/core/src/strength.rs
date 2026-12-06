@@ -52,13 +52,7 @@ pub fn material(name: &str) -> Option<Material> {
     ];
     let l = name.to_lowercase();
     let (k, e, nu, s) = T.iter().find(|x| l.contains(x.0))?;
-    Some(Material {
-        name: k.to_string(),
-        e: *e,
-        nu: *nu,
-        strength: *s,
-        density: crate::export::material_density(k).unwrap_or(1.0),
-    })
+    Some(Material { name: k.to_string(), e: *e, nu: *nu, strength: *s, density: crate::export::material_density(k).unwrap_or(1.0) })
 }
 
 /// The last result of each document, for the window.
@@ -77,28 +71,12 @@ fn faces_of(snap: &Snap, top: &str, parts: &[Vis], v: &Value) -> R<fem::Faces> {
         String::new()
     } else {
         // an instance by name, or a path of ids
-        on.split('/')
-            .map(|p| snap.view.instance(p).map(|i| i.id.clone()))
-            .collect::<R<Vec<_>>>()?
-            .join("/")
+        on.split('/').map(|p| snap.view.instance(p).map(|i| i.id.clone())).collect::<R<Vec<_>>>()?.join("/")
     };
-    let mine: Vec<(usize, &Vis)> = parts
-        .iter()
-        .enumerate()
-        .filter(|(_, x)| {
-            x.path == path || (!on.is_empty() && x.path.ends_with(&format!("/{path}")))
-        })
-        .collect();
-    let comp = mine
-        .first()
-        .map(|x| x.1.comp.clone())
-        .unwrap_or_else(|| top.to_string());
+    let mine: Vec<(usize, &Vis)> = parts.iter().enumerate().filter(|(_, x)| x.path == path || (!on.is_empty() && x.path.ends_with(&format!("/{path}")))).collect();
+    let comp = mine.first().map(|x| x.1.comp.clone()).unwrap_or_else(|| top.to_string());
     let st = &snap.result(&comp)?.state;
-    let q = if v["faces"].is_null() {
-        v.clone()
-    } else {
-        v["faces"].clone()
-    };
+    let q = if v["faces"].is_null() { v.clone() } else { v["faces"].clone() };
     let q = crate::feature::resolve(&snap.scope, &q);
     let mut out = vec![];
     for l in q.as_array().cloned().unwrap_or_else(|| vec![q.clone()]) {
@@ -106,12 +84,7 @@ fn faces_of(snap: &Snap, top: &str, parts: &[Vis], v: &Value) -> R<fem::Faces> {
             let id = &st.bodies[a.body].id;
             match mine.iter().find(|x| x.1.body.id == *id && x.1.comp == comp) {
                 Some((i, _)) => out.push((*i as u32, a.idx as u32)),
-                None => {
-                    return Err(format!(
-                        "the face {} is on a body that is hidden or not part of this analysis",
-                        l
-                    ))
-                }
+                None => return Err(format!("the face {} is on a body that is hidden or not part of this analysis", l)),
             }
         }
     }
@@ -127,20 +100,14 @@ fn vec3(snap: &Snap, v: &Value) -> R<DVec3> {
 
 /// Runs a study: `{supports: [{faces, on, kind}], loads: [{faces, on, force | pressure | moment}], gravity, quality}`.
 pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>)> {
-    let parts: Vec<Vis> = visible(snap, top)
-        .into_iter()
-        .filter(|v| !v.hidden && v.body.solid())
-        .collect();
+    let parts: Vec<Vis> = visible(snap, top).into_iter().filter(|v| !v.hidden && v.body.solid()).collect();
     if parts.is_empty() {
         return Err("there is no solid to analyse".into());
     }
     let mut mats = vec![];
     for v in &parts {
         let c = &snap.view.comps[&v.comp];
-        let m = a["materials"][&c.name]
-            .as_str()
-            .or(a["material"].as_str())
-            .unwrap_or(&c.material);
+        let m = a["materials"][&c.name].as_str().or(a["material"].as_str()).unwrap_or(&c.material);
         mats.push(material(m).ok_or_else(|| if m.is_empty() { format!("'{}' has no material: set one with component_edit, for example steel, aluminium, PLA", c.name) } else { format!("'{m}' of '{}' is not a known material: steel, stainless, aluminium, titanium, brass, copper, PLA, PETG, ABS, nylon, POM, PC, oak, plywood...", c.name) })?);
     }
     let q = match a["quality"].as_str().unwrap_or("normal") {
@@ -149,13 +116,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         "fine" => 30000,
         x => return Err(format!("unknown quality '{x}' (draft, normal, fine)")),
     };
-    let meshes: Vec<_> = parts
-        .iter()
-        .map(|v| {
-            let (l, ang) = mesh_tol(&v.body.shape);
-            v.body.shape.mesh(l * 0.5, ang * 0.6)
-        })
-        .collect::<Result<_, _>>()?;
+    let meshes: Vec<_> = parts.iter().map(|v| { let (l, ang) = mesh_tol(&v.body.shape); v.body.shape.mesh(l * 0.5, ang * 0.6) }).collect::<Result<_, _>>()?;
     let mut holds = vec![];
     for s in a["supports"].as_array().into_iter().flatten() {
         let k = match s["kind"].as_str().unwrap_or("fixed") {
@@ -174,15 +135,8 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
                 Value::Array(_) => vec3(snap, &l["force"])?,
                 x => {
                     // a number pushes into the face
-                    let t = crate::tri::Tris::new(&[(
-                        &*meshes[f[0].0 as usize],
-                        parts[f[0].0 as usize].xf,
-                    )]);
-                    let nrm =
-                        t.of.iter()
-                            .position(|o| o.1 == f[0].1)
-                            .map(|i| t.normal(i))
-                            .unwrap_or(DVec3::Z);
+                    let t = crate::tri::Tris::new(&[(&*meshes[f[0].0 as usize], parts[f[0].0 as usize].xf)]);
+                    let nrm = t.of.iter().position(|o| o.1 == f[0].1).map(|i| t.normal(i)).unwrap_or(DVec3::Z);
                     -nrm * snap.scope.num(x)?
                 }
             };
@@ -195,17 +149,9 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         } else if !l["moment"].is_null() {
             let m = &l["moment"];
             let st = &snap.result(&parts[f[0].0 as usize].comp)?.state;
-            let (o, d) = st
-                .axis(&m["axis"])
-                .map_err(|e| format!("moment axis: {e}"))?;
+            let (o, d) = st.axis(&m["axis"]).map_err(|e| format!("moment axis: {e}"))?;
             let x = parts[f[0].0 as usize].xf;
-            Push::Moment(
-                x.pt(o),
-                x.dir(d).normalize(),
-                snap.scope
-                    .num(&m["value"])
-                    .map_err(|e| format!("moment value in N mm: {e}"))?,
-            )
+            Push::Moment(x.pt(o), x.dir(d).normalize(), snap.scope.num(&m["value"]).map_err(|e| format!("moment value in N mm: {e}"))?)
         } else {
             return Err("a load needs 'force' (N, [x,y,z] or a number into the face), 'pressure' (MPa) or 'moment' ({axis, value} in N mm)".into());
         };
@@ -219,18 +165,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     if pushes.is_empty() && gravity == DVec3::ZERO {
         return Err("give at least one load, or gravity: true".into());
     }
-    let p = fem::Problem {
-        parts: meshes
-            .into_iter()
-            .zip(&parts)
-            .zip(&mats)
-            .map(|((m, v), mt)| (m, v.xf, mt.clone()))
-            .collect(),
-        holds,
-        pushes,
-        gravity,
-        cells: q,
-    };
+    let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q };
     let t = std::time::Instant::now();
     let r = fem::solve(&p)?;
     let ms = t.elapsed().as_millis();
@@ -241,29 +176,10 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         let k = f.idx.iter().position(|x| *x as usize == i).unwrap_or(0) / 3;
         let (b, fi) = f.of[k];
         let v = &parts[b as usize];
-        format!(
-            "{} of {}",
-            v.body
-                .shape
-                .topo()
-                .faces
-                .get(fi as usize)
-                .map_or("?".into(), |x| x.name.clone()),
-            v.name
-        )
+        format!("{} of {}", v.body.shape.topo().faces.get(fi as usize).map_or("?".into(), |x| x.name.clone()), v.name)
     };
-    let worst = |far: bool| {
-        (0..f.s.len())
-            .filter(|i| !far || !f.near[*i])
-            .max_by(|a, b| {
-                (f.s[*a] / mats[f.part[*a] as usize].strength as f32)
-                    .total_cmp(&(f.s[*b] / mats[f.part[*b] as usize].strength as f32))
-            })
-    };
-    let (iu, umax) = (0..f.u.len())
-        .map(|i| (i, glam::Vec3::from_array(f.u[i]).length() as f64))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap_or((0, 0.0));
+    let worst = |far: bool| (0..f.s.len()).filter(|i| !far || !f.near[*i]).max_by(|a, b| (f.s[*a] / mats[f.part[*a] as usize].strength as f32).total_cmp(&(f.s[*b] / mats[f.part[*b] as usize].strength as f32)));
+    let (iu, umax) = (0..f.u.len()).map(|i| (i, glam::Vec3::from_array(f.u[i]).length() as f64)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 0.0));
     let w = worst(true).or(worst(false)).ok_or("no result")?;
     let wa = worst(false).unwrap_or(w);
     let mat = &mats[f.part[w] as usize];
@@ -281,33 +197,14 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         let _ = std::fmt::Write::write_fmt(&mut text, format_args!(" At a support it reaches {} MPa, but there it depends on how ideal the support is.", n(f.s[wa] as f64)));
         o["at_support_mpa"] = json!((f.s[wa] as f64 * 10.0).round() / 10.0);
     }
-    text += &format!(
-        " {}",
-        if sf < 1.0 {
-            "It fails."
-        } else if sf < 1.5 {
-            "Too close to the limit for most uses."
-        } else if sf < 3.0 {
-            "Fine for steady loads; look again for shocks and fatigue."
-        } else {
-            "Strong enough with a wide margin."
-        }
-    );
+    text += &format!(" {}", if sf < 1.0 { "It fails." } else if sf < 1.5 { "Too close to the limit for most uses." } else if sf < 3.0 { "Fine for steady loads; look again for shocks and fatigue." } else { "Strong enough with a wide margin." });
     if !said.is_empty() {
         o["loads"] = json!(said);
     }
     o["summary"] = json!(text);
     let max_s = f.s.iter().copied().fold(0.0, f32::max) as f64;
-    let shown = Arc::new(Shown {
-        field: r.field,
-        max_s: smax.max(1e-9).min(max_s),
-        max_u: umax,
-        strength: mat.strength,
-        time: crate::doc::now_ms(),
-    });
-    LAST.lock()
-        .get_or_insert_default()
-        .insert(doc.to_string(), shown.clone());
+    let shown = Arc::new(Shown { field: r.field, max_s: smax.max(1e-9).min(max_s), max_u: umax, strength: mat.strength, time: crate::doc::now_ms() });
+    LAST.lock().get_or_insert_default().insert(doc.to_string(), shown.clone());
     Ok((o, shown))
 }
 fn p3(p: DVec3) -> String {
@@ -317,13 +214,7 @@ fn p3(p: DVec3) -> String {
 /// Blue, cyan, green, yellow, red.
 pub fn ramp(t: f64) -> [u8; 3] {
     let t = t.clamp(0.0, 1.0);
-    let k = [
-        (0.0, [40.0, 80.0, 220.0]),
-        (0.25, [30.0, 190.0, 230.0]),
-        (0.5, [60.0, 200.0, 80.0]),
-        (0.75, [245.0, 210.0, 40.0]),
-        (1.0, [225.0, 40.0, 30.0]),
-    ];
+    let k = [(0.0, [40.0, 80.0, 220.0]), (0.25, [30.0, 190.0, 230.0]), (0.5, [60.0, 200.0, 80.0]), (0.75, [245.0, 210.0, 40.0]), (1.0, [225.0, 40.0, 30.0])];
     let i = ((t * 4.0).floor() as usize).min(3);
     let f = (t - k[i].0) * 4.0;
     std::array::from_fn(|c| (k[i].1[c] + (k[i + 1].1[c] - k[i].1[c]) * f) as u8)
