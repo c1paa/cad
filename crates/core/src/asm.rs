@@ -15,8 +15,15 @@ pub fn instance_xf(i: &Instance) -> Xf {
     euler_xf(i.at, i.rot)
 }
 pub fn euler_xf(at: [f64; 3], r: [f64; 3]) -> Xf {
-    let q = DQuat::from_rotation_z(r[2].to_radians()) * DQuat::from_rotation_y(r[1].to_radians()) * DQuat::from_rotation_x(r[0].to_radians());
-    Xf::from_cols(q * DVec3::X, q * DVec3::Y, q * DVec3::Z, DVec3::from_array(at))
+    let q = DQuat::from_rotation_z(r[2].to_radians())
+        * DQuat::from_rotation_y(r[1].to_radians())
+        * DQuat::from_rotation_x(r[0].to_radians());
+    Xf::from_cols(
+        q * DVec3::X,
+        q * DVec3::Y,
+        q * DVec3::Z,
+        DVec3::from_array(at),
+    )
 }
 pub fn xf_euler(x: &Xf) -> ([f64; 3], [f64; 3]) {
     let m = &x.0;
@@ -28,9 +35,16 @@ pub fn xf_euler(x: &Xf) -> ([f64; 3], [f64; 3]) {
     };
     let c = |v: f64| {
         let r = (v * 1e7).round() / 1e7;
-        if r == 0.0 { 0.0 } else { r }
+        if r == 0.0 {
+            0.0
+        } else {
+            r
+        }
     };
-    ([c(m[3]), c(m[7]), c(m[11])], [c(rx.to_degrees()), c(ry.to_degrees()), c(rz.to_degrees())])
+    (
+        [c(m[3]), c(m[7]), c(m[11])],
+        [c(rx.to_degrees()), c(ry.to_degrees()), c(rz.to_degrees())],
+    )
 }
 
 /// Degrees of freedom of joint types: which of x, y, z (mm) and rot (deg) may change.
@@ -45,23 +59,54 @@ pub fn freedoms(ty: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
-pub const JOINT_TYPES: [&str; 7] = ["rigid", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball"];
+pub const JOINT_TYPES: [&str; 7] = [
+    "rigid",
+    "revolute",
+    "slider",
+    "cylindrical",
+    "pin_slot",
+    "planar",
+    "ball",
+];
 /// Ties between two joints: the second follows the first.
 pub const COUPLINGS: [&str; 4] = ["gear", "belt", "rack", "screw"];
 
 /// The movement of a joint that a coupling uses: a turn for gears and belts, a turn and a slide for racks and screws.
-fn coupled_freedom(ty: &str, free: &[&'static str], first: bool, want: Option<&str>) -> Result<&'static str, String> {
+fn coupled_freedom(
+    ty: &str,
+    free: &[&'static str],
+    first: bool,
+    want: Option<&str>,
+) -> Result<&'static str, String> {
     if let Some(w) = want {
-        return free.iter().find(|f| **f == w).copied().ok_or_else(|| format!("the joint has no '{w}'; it has {}", free.join(", ")));
+        return free
+            .iter()
+            .find(|f| **f == w)
+            .copied()
+            .ok_or_else(|| format!("the joint has no '{w}'; it has {}", free.join(", ")));
     }
     let turn = matches!(ty, "gear" | "belt") || first;
-    let pick = if turn { free.iter().find(|f| **f == "rot") } else { free.iter().find(|f| matches!(**f, "z" | "x" | "y")) };
-    pick.copied().ok_or_else(|| format!("a {ty} coupling needs a joint that {}", if turn { "turns" } else { "slides" }))
+    let pick = if turn {
+        free.iter().find(|f| **f == "rot")
+    } else {
+        free.iter().find(|f| matches!(**f, "z" | "x" | "y"))
+    };
+    pick.copied().ok_or_else(|| {
+        format!(
+            "a {ty} coupling needs a joint that {}",
+            if turn { "turns" } else { "slides" }
+        )
+    })
 }
 
 /// How much the second joint moves per unit of the first: degrees per degree, or millimetres per degree.
 pub fn coupling_factor(ty: &str, p: &Map<String, Value>, scope: &Scope) -> Result<f64, String> {
-    let num = |k: &str| p.get(k).filter(|v| !v.is_null()).map(|v| scope.num(v).map_err(|e| format!("{k}: {e}"))).transpose();
+    let num = |k: &str| {
+        p.get(k)
+            .filter(|v| !v.is_null())
+            .map(|v| scope.num(v).map_err(|e| format!("{k}: {e}")))
+            .transpose()
+    };
     let pair = |k: &str| -> Result<Option<(f64, f64)>, String> {
         match p.get(k).and_then(|v| v.as_array()).filter(|l| l.len() == 2) {
             Some(l) => Ok(Some((scope.num(&l[0])?, scope.num(&l[1])?))),
@@ -77,7 +122,13 @@ pub fn coupling_factor(ty: &str, p: &Map<String, Value>, scope: &Scope) -> Resul
         (None, "screw") => num("lead")?.ok_or("a screw coupling needs the 'lead' in mm per turn, or a 'ratio' in mm per degree")? / 360.0,
         (None, t) => return Err(format!("unknown coupling '{t}'")),
     };
-    Ok(if p.get("reverse").and_then(|v| v.as_bool()) == Some(true) { -f } else { f })
+    Ok(
+        if p.get("reverse").and_then(|v| v.as_bool()) == Some(true) {
+            -f
+        } else {
+            f
+        },
+    )
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -113,7 +164,9 @@ impl J<'_> {
         let t = self.offset + DVec3::new(g("x"), g("y"), g("z"));
         let mut x = Xf::translate(t).mul(&Xf::rotate(DVec3::ZERO, DVec3::Z, self.angle + g("rot")));
         if g("rx") != 0.0 || g("ry") != 0.0 {
-            x = x.mul(&Xf::rotate(DVec3::ZERO, DVec3::X, g("rx"))).mul(&Xf::rotate(DVec3::ZERO, DVec3::Y, g("ry")));
+            x = x
+                .mul(&Xf::rotate(DVec3::ZERO, DVec3::X, g("rx")))
+                .mul(&Xf::rotate(DVec3::ZERO, DVec3::Y, g("ry")));
         }
         if !self.flip {
             // faces touch: the z axes point against each other
@@ -123,18 +176,35 @@ impl J<'_> {
     }
 }
 
-fn side(view: &View, results: &Results, asm: &Component, v: &Value) -> Result<(Option<String>, Frame), String> {
+fn side(
+    view: &View,
+    results: &Results,
+    asm: &Component,
+    v: &Value,
+) -> Result<(Option<String>, Frame), String> {
     let on = v["on"].as_str().unwrap_or("");
     // a point may contain expressions: [0, 0, "height"]
-    let r = if v["ref"].is_null() { json!("origin") } else { crate::feature::resolve(&view.scope(), &v["ref"]) };
+    let r = if v["ref"].is_null() {
+        json!("origin")
+    } else {
+        crate::feature::resolve(&view.scope(), &v["ref"])
+    };
     if on.is_empty() {
-        let res = results.get(&asm.id).ok_or("the assembly is not computed yet")?;
+        let res = results
+            .get(&asm.id)
+            .ok_or("the assembly is not computed yet")?;
         return Ok((None, res.state.frame_of(&r)?));
     }
     // a path such as i1/i4 reaches into a subassembly
     let mut path = on.split('/');
     let first = path.next().unwrap();
-    let find = |c: &Component, s: &str| -> Result<Instance, String> { c.instances.iter().find(|i| i.id == s || i.name.eq_ignore_ascii_case(s)).cloned().ok_or_else(|| format!("no instance '{s}' in '{}'", c.name)) };
+    let find = |c: &Component, s: &str| -> Result<Instance, String> {
+        c.instances
+            .iter()
+            .find(|i| i.id == s || i.name.eq_ignore_ascii_case(s))
+            .cloned()
+            .ok_or_else(|| format!("no instance '{s}' in '{}'", c.name))
+    };
     let top = find(asm, first)?;
     let mut xf = Xf::IDENTITY;
     let mut comp = view.comps.get(&top.comp).ok_or("the component is gone")?;
@@ -144,26 +214,50 @@ fn side(view: &View, results: &Results, asm: &Component, v: &Value) -> Result<(O
         xf = xf.mul(pl.xf.get(&i.id).unwrap_or(&Xf::IDENTITY));
         comp = view.comps.get(&i.comp).ok_or("the component is gone")?;
     }
-    let res = results.get(&comp.id).ok_or("the component is not computed yet")?;
+    let res = results
+        .get(&comp.id)
+        .ok_or("the component is not computed yet")?;
     Ok((Some(top.id), xf.frame_xf(&res.state.frame_of(&r)?)))
 }
 
 fn rotvec(x: &Xf) -> DVec3 {
     let m = &x.0;
-    let q = DQuat::from_mat3(&DMat3::from_cols(DVec3::new(m[0], m[4], m[8]), DVec3::new(m[1], m[5], m[9]), DVec3::new(m[2], m[6], m[10])));
+    let q = DQuat::from_mat3(&DMat3::from_cols(
+        DVec3::new(m[0], m[4], m[8]),
+        DVec3::new(m[1], m[5], m[9]),
+        DVec3::new(m[2], m[6], m[10]),
+    ));
     q.to_scaled_axis()
 }
 
 /// Places the direct instances of an assembly.
 pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     let mut out = Placed::default();
-    let Some(asm) = view.comps.get(asm_id) else { return out };
+    let Some(asm) = view.comps.get(asm_id) else {
+        return out;
+    };
     let scope = view.scope();
     let mut js: Vec<J> = vec![];
-    for j in asm.joints.iter().filter(|j| !COUPLINGS.contains(&j.ty.as_str())) {
+    for j in asm
+        .joints
+        .iter()
+        .filter(|j| !COUPLINGS.contains(&j.ty.as_str()))
+    {
         let r = (|| -> Result<J, String> {
-            let (a, fa) = side(view, results, asm, &j.p.get("a").cloned().unwrap_or(Value::Null)).map_err(|e| format!("first side: {e}"))?;
-            let (b, fb) = side(view, results, asm, &j.p.get("b").cloned().unwrap_or(Value::Null)).map_err(|e| format!("second side: {e}"))?;
+            let (a, fa) = side(
+                view,
+                results,
+                asm,
+                &j.p.get("a").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| format!("first side: {e}"))?;
+            let (b, fb) = side(
+                view,
+                results,
+                asm,
+                &j.p.get("b").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| format!("second side: {e}"))?;
             if a == b {
                 return Err("both sides belong to the same instance".into());
             }
@@ -176,20 +270,45 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     }
     // couplings: (driver, its freedom, follower, its freedom, factor, offset)
     let mut ties: Vec<(usize, &'static str, usize, &'static str, f64, f64)> = vec![];
-    for c in asm.joints.iter().filter(|j| COUPLINGS.contains(&j.ty.as_str())) {
+    for c in asm
+        .joints
+        .iter()
+        .filter(|j| COUPLINGS.contains(&j.ty.as_str()))
+    {
         let r = (|| -> Result<_, String> {
             let find = |k: &str| -> Result<usize, String> {
                 let r = c.p.get(k).and_then(|v| v.as_str()).unwrap_or("");
-                js.iter().position(|x| x.j.id == r || x.j.name.eq_ignore_ascii_case(r)).ok_or_else(|| if asm.joints.iter().any(|x| x.id == r) { format!("joint '{r}' does not hold") } else { format!("no joint '{r}'") })
+                js.iter()
+                    .position(|x| x.j.id == r || x.j.name.eq_ignore_ascii_case(r))
+                    .ok_or_else(|| {
+                        if asm.joints.iter().any(|x| x.id == r) {
+                            format!("joint '{r}' does not hold")
+                        } else {
+                            format!("no joint '{r}'")
+                        }
+                    })
             };
             let (a, b) = (find("a")?, find("b")?);
             if a == b {
                 return Err("a joint cannot drive itself".into());
             }
-            let fa = coupled_freedom(&c.ty, js[a].free, true, c.p.get("fa").and_then(|v| v.as_str()))?;
-            let fb = coupled_freedom(&c.ty, js[b].free, false, c.p.get("fb").and_then(|v| v.as_str()))?;
+            let fa = coupled_freedom(
+                &c.ty,
+                js[a].free,
+                true,
+                c.p.get("fa").and_then(|v| v.as_str()),
+            )?;
+            let fb = coupled_freedom(
+                &c.ty,
+                js[b].free,
+                false,
+                c.p.get("fb").and_then(|v| v.as_str()),
+            )?;
             let k = coupling_factor(&c.ty, &c.p, &scope)?;
-            let off = match c.p.get("offset") { Some(v) if !v.is_null() => scope.num(v)?, _ => 0.0 };
+            let off = match c.p.get("offset") {
+                Some(v) if !v.is_null() => scope.num(v)?,
+                _ => 0.0,
+            };
             if ties.iter().any(|t| t.2 == b && t.3 == fb) {
                 return Err(format!("'{}' already follows another joint", js[b].j.name));
             }
@@ -209,12 +328,23 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
             }
         }
     };
-    let base: HashMap<&str, Xf> = asm.instances.iter().map(|i| (i.id.as_str(), instance_xf(i))).collect();
+    let base: HashMap<&str, Xf> = asm
+        .instances
+        .iter()
+        .map(|i| (i.id.as_str(), instance_xf(i)))
+        .collect();
     // spanning tree from what is fixed
-    let mut seen: Vec<String> = asm.instances.iter().filter(|i| i.fixed).map(|i| i.id.clone()).collect();
+    let mut seen: Vec<String> = asm
+        .instances
+        .iter()
+        .filter(|i| i.fixed)
+        .map(|i| i.id.clone())
+        .collect();
     let mut tree: Vec<(usize, bool)> = vec![]; // joint, true when it places b from a
     let mut used = vec![false; js.len()];
-    let mut queue: Vec<Option<String>> = std::iter::once(None).chain(seen.iter().cloned().map(Some)).collect();
+    let mut queue: Vec<Option<String>> = std::iter::once(None)
+        .chain(seen.iter().cloned().map(Some))
+        .collect();
     let mut grounded: Vec<String> = seen.clone();
     loop {
         while !queue.is_empty() {
@@ -223,7 +353,13 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
                 if used[k] {
                     continue;
                 }
-                let next = if j.a == cur { (&j.b, true) } else if j.b == cur { (&j.a, false) } else { continue };
+                let next = if j.a == cur {
+                    (&j.b, true)
+                } else if j.b == cur {
+                    (&j.a, false)
+                } else {
+                    continue;
+                };
                 match next.0 {
                     Some(n) if !seen.contains(n) => {
                         used[k] = true;
@@ -254,7 +390,11 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
         let mut xf: HashMap<String, Xf> = base.iter().map(|(k, v)| (k.to_string(), *v)).collect();
         for (k, fwd) in &tree {
             let j = &js[*k];
-            let get = |x: &Option<String>, xf: &HashMap<String, Xf>| x.as_ref().and_then(|i| xf.get(i).copied()).unwrap_or(Xf::IDENTITY);
+            let get = |x: &Option<String>, xf: &HashMap<String, Xf>| {
+                x.as_ref()
+                    .and_then(|i| xf.get(i).copied())
+                    .unwrap_or(Xf::IDENTITY)
+            };
             let m = j.motion(&vals[*k]);
             let (fa, fb) = (Xf::from_frame(&j.fa), Xf::from_frame(&j.fb));
             if *fwd {
@@ -269,20 +409,35 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     };
     let mut vals: Vec<BTreeMap<&'static str, f64>> = js.iter().map(|j| j.val.clone()).collect();
     if !loops.is_empty() {
-        let vars: Vec<(usize, &'static str)> = tree.iter().filter(|(k, _)| !js[*k].locked).flat_map(|(k, _)| js[*k].free.iter().map(move |f| (*k, *f))).filter(|(k, f)| !ties.iter().any(|t| t.2 == *k && t.3 == *f)).collect();
+        let vars: Vec<(usize, &'static str)> = tree
+            .iter()
+            .filter(|(k, _)| !js[*k].locked)
+            .flat_map(|(k, _)| js[*k].free.iter().map(move |f| (*k, *f)))
+            .filter(|(k, f)| !ties.iter().any(|t| t.2 == *k && t.3 == *f))
+            .collect();
         let resid = |js: &[J], vals: &[BTreeMap<&'static str, f64>]| -> Vec<f64> {
             let xf = chain(js, vals);
             let mut r = vec![];
             for k in &loops {
                 let j = &js[*k];
-                let get = |x: &Option<String>| x.as_ref().and_then(|i| xf.get(i).copied()).unwrap_or(Xf::IDENTITY);
+                let get = |x: &Option<String>| {
+                    x.as_ref()
+                        .and_then(|i| xf.get(i).copied())
+                        .unwrap_or(Xf::IDENTITY)
+                };
                 let wa = get(&j.a).mul(&Xf::from_frame(&j.fa));
                 let wb = get(&j.b).mul(&Xf::from_frame(&j.fb));
                 // what is left between the ideal and the actual pose, seen in frame A without the free motion
                 let rel = wa.inv().mul(&wb).mul(&j.motion(&BTreeMap::new()).inv());
                 let t = DVec3::new(rel.0[3], rel.0[7], rel.0[11]);
                 let free = |f: &str| j.free.contains(&f) && !j.locked;
-                let v = |f: &str| if j.locked { j.val.get(f).copied().unwrap_or(0.0) } else { 0.0 };
+                let v = |f: &str| {
+                    if j.locked {
+                        j.val.get(f).copied().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    }
+                };
                 for (f, c) in [("x", t.x), ("y", t.y), ("z", t.z)] {
                     if !free(f) {
                         r.push(c - v(f));
@@ -360,13 +515,22 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
         }
         if norm(&r).sqrt() > 1e-3 {
             for k in &loops {
-                out.problems.insert(js[*k].j.id.clone(), format!("the loop does not close, {:.3} mm are left", norm(&r).sqrt()));
+                out.problems.insert(
+                    js[*k].j.id.clone(),
+                    format!(
+                        "the loop does not close, {:.3} mm are left",
+                        norm(&r).sqrt()
+                    ),
+                );
             }
         }
         for (k, f) in vars {
             let v = vals[k][f];
             if (v - js[k].val.get(f).copied().unwrap_or(0.0)).abs() > 1e-6 {
-                out.values.entry(js[k].j.id.clone()).or_default().insert(f.to_string(), (v * 1e6).round() / 1e6);
+                out.values
+                    .entry(js[k].j.id.clone())
+                    .or_default()
+                    .insert(f.to_string(), (v * 1e6).round() / 1e6);
             }
         }
     }
@@ -374,8 +538,13 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     couple(&mut vals);
     for (_, _, b, fb, _, _) in &ties {
         let v = vals[*b][fb];
-        if (v - before[*b].get(fb).copied().unwrap_or(0.0)).abs() > 1e-6 || (v - js[*b].val.get(fb).copied().unwrap_or(0.0)).abs() > 1e-6 {
-            out.values.entry(js[*b].j.id.clone()).or_default().insert(fb.to_string(), (v * 1e6).round() / 1e6);
+        if (v - before[*b].get(fb).copied().unwrap_or(0.0)).abs() > 1e-6
+            || (v - js[*b].val.get(fb).copied().unwrap_or(0.0)).abs() > 1e-6
+        {
+            out.values
+                .entry(js[*b].j.id.clone())
+                .or_default()
+                .insert(fb.to_string(), (v * 1e6).round() / 1e6);
         }
     }
     let xf = chain(&js, &vals);
@@ -384,28 +553,68 @@ pub fn place(view: &View, results: &Results, asm_id: &str) -> Placed {
     out
 }
 
-fn build<'a>(j: &'a Joint, a: Option<String>, b: Option<String>, fa: Frame, fb: Frame, scope: &Scope) -> Result<J<'a>, String> {
+fn build<'a>(
+    j: &'a Joint,
+    a: Option<String>,
+    b: Option<String>,
+    fa: Frame,
+    fb: Frame,
+    scope: &Scope,
+) -> Result<J<'a>, String> {
     let null = Value::Null;
     let get = |k: &str| j.p.get(k).unwrap_or(&null);
-    let num = |k: &str| -> Result<f64, String> { if get(k).is_null() { Ok(0.0) } else { scope.num(get(k)).map_err(|e| format!("{k}: {e}")) } };
+    let num = |k: &str| -> Result<f64, String> {
+        if get(k).is_null() {
+            Ok(0.0)
+        } else {
+            scope.num(get(k)).map_err(|e| format!("{k}: {e}"))
+        }
+    };
     let offset = match get("offset") {
         Value::Null => DVec3::ZERO,
-        v @ Value::Array(_) => crate::feature::nums3(scope, v).map_err(|e| format!("offset: {e}"))?,
+        v @ Value::Array(_) => {
+            crate::feature::nums3(scope, v).map_err(|e| format!("offset: {e}"))?
+        }
         v => DVec3::new(0.0, 0.0, scope.num(v)?),
     };
     let free = freedoms(&j.ty);
     let (mut val, mut lim) = (BTreeMap::new(), BTreeMap::new());
     for f in free {
         let mut v = num(f)?;
-        if let Some(l) = get("limits").get(*f).and_then(|l| l.as_array()).filter(|l| l.len() == 2) {
-            let lo = if l[0].is_null() { f64::NEG_INFINITY } else { scope.num(&l[0])? };
-            let hi = if l[1].is_null() { f64::INFINITY } else { scope.num(&l[1])? };
+        if let Some(l) = get("limits")
+            .get(*f)
+            .and_then(|l| l.as_array())
+            .filter(|l| l.len() == 2)
+        {
+            let lo = if l[0].is_null() {
+                f64::NEG_INFINITY
+            } else {
+                scope.num(&l[0])?
+            };
+            let hi = if l[1].is_null() {
+                f64::INFINITY
+            } else {
+                scope.num(&l[1])?
+            };
             v = v.clamp(lo.min(hi), hi.max(lo));
             lim.insert(*f, (lo.min(hi), hi.max(lo)));
         }
         val.insert(*f, v);
     }
-    Ok(J { j, a, b, fa, fb, offset, angle: num("angle")?, flip: get("flip").as_bool().unwrap_or(false), free, val, lim, locked: get("locked").as_bool().unwrap_or(false) })
+    Ok(J {
+        j,
+        a,
+        b,
+        fa,
+        fb,
+        offset,
+        angle: num("angle")?,
+        flip: get("flip").as_bool().unwrap_or(false),
+        free,
+        val,
+        lim,
+        locked: get("locked").as_bool().unwrap_or(false),
+    })
 }
 
 fn gauss(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Option<Vec<f64>> {
@@ -447,17 +656,53 @@ pub struct Occ {
 }
 
 /// All occurrences below a component, itself included.
-pub fn occurrences(view: &View, results: &Results, top: &str, placed: &HashMap<String, Arc<Placed>>) -> Vec<Occ> {
-    fn go(view: &View, results: &Results, placed: &HashMap<String, Arc<Placed>>, comp: &str, path: &str, xf: Xf, depth: usize, out: &mut Vec<Occ>) {
-        out.push(Occ { path: path.into(), comp: comp.into(), xf });
+pub fn occurrences(
+    view: &View,
+    results: &Results,
+    top: &str,
+    placed: &HashMap<String, Arc<Placed>>,
+) -> Vec<Occ> {
+    fn go(
+        view: &View,
+        results: &Results,
+        placed: &HashMap<String, Arc<Placed>>,
+        comp: &str,
+        path: &str,
+        xf: Xf,
+        depth: usize,
+        out: &mut Vec<Occ>,
+    ) {
+        out.push(Occ {
+            path: path.into(),
+            comp: comp.into(),
+            xf,
+        });
         if depth > 40 {
             return;
         }
-        let Some(c) = view.comps.get(comp) else { return };
+        let Some(c) = view.comps.get(comp) else {
+            return;
+        };
         for i in c.instances.iter().filter(|i| !i.hidden) {
-            let t = placed.get(comp).and_then(|p| p.xf.get(&i.id).copied()).unwrap_or_else(|| instance_xf(i));
-            let p = if path.is_empty() { i.id.clone() } else { format!("{path}/{}", i.id) };
-            go(view, results, placed, &i.comp, &p, xf.mul(&t), depth + 1, out);
+            let t = placed
+                .get(comp)
+                .and_then(|p| p.xf.get(&i.id).copied())
+                .unwrap_or_else(|| instance_xf(i));
+            let p = if path.is_empty() {
+                i.id.clone()
+            } else {
+                format!("{path}/{}", i.id)
+            };
+            go(
+                view,
+                results,
+                placed,
+                &i.comp,
+                &p,
+                xf.mul(&t),
+                depth + 1,
+                out,
+            );
         }
     }
     let mut out = vec![];

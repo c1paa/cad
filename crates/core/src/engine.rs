@@ -1,8 +1,8 @@
 //! Open documents and everything that happens to them: edits, parallel recomputation, undo per author,
 //! autosave, merging with changes made outside, claims of agents and events for listeners.
 use crate::asm::{self, Placed, Results};
-use crate::doc::*;
 use crate::doc::Component;
+use crate::doc::*;
 use crate::eval::{evaluate, Cache, CompResult};
 use crate::expr::Scope;
 use crate::plugin;
@@ -36,7 +36,9 @@ impl Snap {
         &self.scope
     }
     pub fn result(&self, comp: &str) -> R<&Arc<CompResult>> {
-        self.results.get(comp).ok_or_else(|| "the component is not computed yet".into())
+        self.results
+            .get(comp)
+            .ok_or_else(|| "the component is not computed yet".into())
     }
 }
 
@@ -135,7 +137,11 @@ pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("TENON_HOME") {
         return d.into();
     }
-    let h = PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| ".".into()));
+    let h = PathBuf::from(
+        std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_else(|_| ".".into()),
+    );
     if cfg!(target_os = "macos") {
         h.join("Library/Application Support/Tenon")
     } else {
@@ -151,11 +157,15 @@ impl Engine {
         }
         // every installation writes under its own name, which keeps merges unambiguous
         let af = dir.join("actor");
-        let actor = std::fs::read_to_string(&af).ok().map(|s| s.trim().to_string()).filter(|s| s.len() >= 6).unwrap_or_else(|| {
-            let a = rand_id(8);
-            let _ = std::fs::write(&af, &a);
-            a
-        });
+        let actor = std::fs::read_to_string(&af)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.len() >= 6)
+            .unwrap_or_else(|| {
+                let a = rand_id(8);
+                let _ = std::fs::write(&af, &a);
+                a
+            });
         let e = Arc::new_cyclic(|me| Engine {
             files: Default::default(),
             docs: Default::default(),
@@ -207,7 +217,15 @@ impl Engine {
             Ok(l) => {
                 let s = Arc::new(src);
                 for meta in l {
-                    m.insert(meta["name"].as_str().unwrap_or("").to_string(), PluginInfo { source: s.clone(), meta, origin: origin.into(), file: file.into() });
+                    m.insert(
+                        meta["name"].as_str().unwrap_or("").to_string(),
+                        PluginInfo {
+                            source: s.clone(),
+                            meta,
+                            origin: origin.into(),
+                            file: file.into(),
+                        },
+                    );
                 }
             }
             Err(e) => bad.push(format!("{file}: {e}")),
@@ -216,11 +234,19 @@ impl Engine {
             load(n, s.to_string(), "builtin");
         }
         if let Ok(d) = std::fs::read_dir(self.dir.join("plugins")) {
-            let mut files: Vec<PathBuf> = d.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "js")).collect();
+            let mut files: Vec<PathBuf> = d
+                .flatten()
+                .map(|f| f.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "js"))
+                .collect();
             files.sort();
             for p in files {
                 if let Ok(s) = std::fs::read_to_string(&p) {
-                    load(&p.file_name().unwrap_or_default().to_string_lossy(), s, "library");
+                    load(
+                        &p.file_name().unwrap_or_default().to_string_lossy(),
+                        s,
+                        "library",
+                    );
                 }
             }
         }
@@ -235,8 +261,19 @@ impl Engine {
                 if m.get(n).is_some_and(|p| *p.source == *src) {
                     continue;
                 }
-                if let Some(meta) = plugin::describe(src).ok().and_then(|l| l.into_iter().find(|x| x["name"] == n.as_str())) {
-                    m.insert(n.clone(), PluginInfo { source: Arc::new(src.clone()), meta, origin: "document".into(), file: String::new() });
+                if let Some(meta) = plugin::describe(src)
+                    .ok()
+                    .and_then(|l| l.into_iter().find(|x| x["name"] == n.as_str()))
+                {
+                    m.insert(
+                        n.clone(),
+                        PluginInfo {
+                            source: Arc::new(src.clone()),
+                            meta,
+                            origin: "document".into(),
+                            file: String::new(),
+                        },
+                    );
                 }
             }
         }
@@ -244,8 +281,16 @@ impl Engine {
     }
     pub fn plugin(&self, name: &str, view: &View) -> Option<PluginInfo> {
         if let Some((_, src)) = view.plugins.get(name) {
-            let meta = plugin::describe(src).ok()?.into_iter().find(|x| x["name"] == name)?;
-            return Some(PluginInfo { source: Arc::new(src.clone()), meta, origin: "document".into(), file: String::new() });
+            let meta = plugin::describe(src)
+                .ok()?
+                .into_iter()
+                .find(|x| x["name"] == name)?;
+            return Some(PluginInfo {
+                source: Arc::new(src.clone()),
+                meta,
+                origin: "document".into(),
+                file: String::new(),
+            });
         }
         self.lib.read().get(name).cloned()
     }
@@ -268,12 +313,22 @@ impl Engine {
         let id = store.id.clone();
         let view = store.view();
         let scope = view.scope();
-        let mtime = path.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        let mtime = path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok());
         let d = Arc::new(Doc {
             id: id.clone(),
             store: Mutex::new(store),
             path: Mutex::new(path),
-            snap: RwLock::new(Arc::new(Snap { rev: 0, view, scope, results: HashMap::new(), placed: HashMap::new(), busy: vec![] })),
+            snap: RwLock::new(Arc::new(Snap {
+                rev: 0,
+                view,
+                scope,
+                results: HashMap::new(),
+                placed: HashMap::new(),
+                busy: vec![],
+            })),
             results: Default::default(),
             busy: Default::default(),
             caches: Default::default(),
@@ -293,7 +348,10 @@ impl Engine {
         let s = Store::new(name, &self.actor);
         if let Some(p) = &path {
             if p.exists() {
-                return Err(format!("{} already exists: open it, or choose another name", p.display()));
+                return Err(format!(
+                    "{} already exists: open it, or choose another name",
+                    p.display()
+                ));
             }
         }
         let d = self.insert_doc(s, path);
@@ -303,7 +361,12 @@ impl Engine {
     }
     pub fn open(&self, path: &Path) -> R<Arc<Doc>> {
         let full = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if let Some(d) = self.docs.read().values().find(|d| d.path.lock().as_deref() == Some(full.as_path())) {
+        if let Some(d) = self
+            .docs
+            .read()
+            .values()
+            .find(|d| d.path.lock().as_deref() == Some(full.as_path()))
+        {
             return Ok(d.clone());
         }
         let s = read_store(&full, &self.actor)?;
@@ -321,10 +384,29 @@ impl Engine {
         if let Some(d) = docs.get(r) {
             return Ok(d.clone());
         }
-        let m: Vec<&Arc<Doc>> = docs.values().filter(|d| d.snap().view.name.eq_ignore_ascii_case(r) || d.path.lock().as_ref().is_some_and(|p| p.to_string_lossy() == r)).collect();
+        let m: Vec<&Arc<Doc>> = docs
+            .values()
+            .filter(|d| {
+                d.snap().view.name.eq_ignore_ascii_case(r)
+                    || d.path
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|p| p.to_string_lossy() == r)
+            })
+            .collect();
         match m.len() {
             1 => Ok(m[0].clone()),
-            0 => Err(format!("no open document '{r}'. Open: {}", if docs.is_empty() { "none, use doc_new or doc_open".to_string() } else { docs.values().map(|d| format!("{} ({})", d.snap().view.name, d.id)).collect::<Vec<_>>().join(", ") })),
+            0 => Err(format!(
+                "no open document '{r}'. Open: {}",
+                if docs.is_empty() {
+                    "none, use doc_new or doc_open".to_string()
+                } else {
+                    docs.values()
+                        .map(|d| format!("{} ({})", d.snap().view.name, d.id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            )),
             _ => Err(format!("several documents are called '{r}': use the id")),
         }
     }
@@ -345,7 +427,12 @@ impl Engine {
         }
         let p = d.path.lock().clone().unwrap_or_else(|| self.draft_path(d));
         let j = d.store.lock().to_json();
-        let r = write_atomic(&p, serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?.as_bytes());
+        let r = write_atomic(
+            &p,
+            serde_json::to_string_pretty(&j)
+                .map_err(|e| e.to_string())?
+                .as_bytes(),
+        );
         if r.is_err() {
             d.dirty.store(true, Ordering::Relaxed);
         } else {
@@ -397,11 +484,16 @@ impl Engine {
             if let Err(e) = self.save(&d) {
                 crate::log::error(&format!("autosave: {e}"));
             }
-            if stale && { let v = &d.snap().view; v.comps.values().any(|c| c.link.is_object()) || !v.param_links.is_empty() } {
+            if stale && {
+                let v = &d.snap().view;
+                v.comps.values().any(|c| c.link.is_object()) || !v.param_links.is_empty()
+            } {
                 self.recompute(&d, None);
             }
         }
-        self.agents.lock().retain(|_, t| t.elapsed() < Duration::from_secs(600));
+        self.agents
+            .lock()
+            .retain(|_, t| t.elapsed() < Duration::from_secs(600));
     }
 
     pub fn merge(&self, d: &Arc<Doc>, other: &Store, why: &str) -> usize {
@@ -415,13 +507,22 @@ impl Engine {
     }
 
     /// Operations from another replica.
-    pub fn apply_remote(&self, d: &Arc<Doc>, ops: &[Op], blobs: Vec<(String, Vec<u8>)>, by: &str) -> usize {
+    pub fn apply_remote(
+        &self,
+        d: &Arc<Doc>,
+        ops: &[Op],
+        blobs: Vec<(String, Vec<u8>)>,
+        by: &str,
+    ) -> usize {
         let done: Vec<Op> = {
             let mut s = d.store.lock();
             for (_, b) in blobs {
                 s.add_blob(b);
             }
-            ops.iter().filter(|o| s.apply(o).is_some()).cloned().collect()
+            ops.iter()
+                .filter(|o| s.apply(o).is_some())
+                .cloned()
+                .collect()
         };
         if !done.is_empty() {
             self.after(d, "", by, &done, false);
@@ -436,7 +537,12 @@ impl Engine {
             let mut objects: Vec<String> = ops.iter().map(|o| o.o.clone()).collect();
             objects.dedup();
             let mut l = d.log.lock();
-            l.push_back(LogEntry { time: now_ms(), by: by.into(), label: label.into(), objects });
+            l.push_back(LogEntry {
+                time: now_ms(),
+                by: by.into(),
+                label: label.into(),
+                objects,
+            });
             if l.len() > 2000 {
                 l.pop_front();
             }
@@ -449,30 +555,67 @@ impl Engine {
 
     /// The only way to change a document. `f` turns the current state into field assignments.
     /// Returns the document state after recomputation of what the edit touched.
-    pub fn edit<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>, Option<Tx>)> {
+    pub fn edit<T>(
+        &self,
+        d: &Arc<Doc>,
+        label: &str,
+        by: &str,
+        f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>,
+    ) -> R<(T, Arc<Snap>, Option<Tx>)> {
         let (tx, t) = {
             let mut s = d.store.lock();
             let v = s.view();
             let (sets, t) = f(&mut s, &v)?;
             let may = d.may.load(Ordering::Relaxed);
-            let note = |o: &str| s.kind(o) == "comment" || sets.iter().any(|x| x.0 == o && x.1 == "kind" && x.2 == "comment");
+            let note = |o: &str| {
+                s.kind(o) == "comment"
+                    || sets
+                        .iter()
+                        .any(|x| x.0 == o && x.1 == "kind" && x.2 == "comment")
+            };
             if may == MAY_LOOK || (may == MAY_COMMENT && !sets.iter().all(|x| note(&x.0))) {
-                return Err(if may == MAY_LOOK { "this document was opened with a link for viewing: it cannot be changed. Save a copy with doc_copy to work on your own".into() } else { "the link of this document allows comments only. Save a copy with doc_copy to work on your own".to_string() });
+                return Err(if may == MAY_LOOK {
+                    "this document was opened with a link for viewing: it cannot be changed. Save a copy with doc_copy to work on your own".into()
+                } else {
+                    "the link of this document allows comments only. Save a copy with doc_copy to work on your own".to_string()
+                });
             }
             (s.commit(label, by, sets), t)
         };
-        let Some(tx) = tx else { return Ok((t, d.snap(), None)) };
+        let Some(tx) = tx else {
+            return Ok((t, d.snap(), None));
+        };
         d.rev.fetch_add(1, Ordering::Relaxed);
         d.dirty.store(true, Ordering::Relaxed);
         let mut objects: Vec<String> = tx.ops.iter().map(|o| o.o.clone()).collect();
         objects.dedup();
         // dragging sends many small changes of the same fields: together they are one step
-        let key = |t: &Tx| { let mut k: Vec<(String, String)> = t.ops.iter().map(|o| (o.o.clone(), o.k.clone())).collect(); k.sort(); k };
-        let joined = d.undo.lock().get(by).and_then(|e| e.0.last()).is_some_and(|l| l.label == label && tx.time.saturating_sub(l.time) < 1500 && tx.ops.iter().all(|o| o.k != "kind" && o.k != "_del") && key(l) == key(&tx));
+        let key = |t: &Tx| {
+            let mut k: Vec<(String, String)> =
+                t.ops.iter().map(|o| (o.o.clone(), o.k.clone())).collect();
+            k.sort();
+            k
+        };
+        let joined = d
+            .undo
+            .lock()
+            .get(by)
+            .and_then(|e| e.0.last())
+            .is_some_and(|l| {
+                l.label == label
+                    && tx.time.saturating_sub(l.time) < 1500
+                    && tx.ops.iter().all(|o| o.k != "kind" && o.k != "_del")
+                    && key(l) == key(&tx)
+            });
         {
             let mut l = d.log.lock();
             if !joined {
-                l.push_back(LogEntry { time: tx.time, by: by.into(), label: label.into(), objects });
+                l.push_back(LogEntry {
+                    time: tx.time,
+                    by: by.into(),
+                    label: label.into(),
+                    objects,
+                });
             }
             if l.len() > 2000 {
                 l.pop_front();
@@ -480,7 +623,9 @@ impl Engine {
         }
         self.emit(Event::Ops(d.id.clone(), Arc::new(tx.ops.clone())));
         if !joined {
-            self.emit(Event::Activity(json!({"doc": d.id, "by": by, "label": label, "time": tx.time})));
+            self.emit(Event::Activity(
+                json!({"doc": d.id, "by": by, "label": label, "time": tx.time}),
+            ));
         }
         {
             let mut u = d.undo.lock();
@@ -513,7 +658,13 @@ impl Engine {
     pub fn back_to(&self, d: &Arc<Doc>, by: &str, depth: usize) -> usize {
         let mut n = 0;
         loop {
-            let tx = { d.undo.lock().get(by).filter(|e| e.0.len() > depth).and_then(|e| e.0.last().cloned()) };
+            let tx = {
+                d.undo
+                    .lock()
+                    .get(by)
+                    .filter(|e| e.0.len() > depth)
+                    .and_then(|e| e.0.last().cloned())
+            };
             let Some(tx) = tx else { break };
             self.rollback(d, by, &tx);
             n += 1;
@@ -532,7 +683,10 @@ impl Engine {
         }
         {
             let mut l = d.log.lock();
-            if let Some(i) = l.iter().rposition(|x| x.label == tx.label && x.by == by && x.time == tx.time) {
+            if let Some(i) = l
+                .iter()
+                .rposition(|x| x.label == tx.label && x.by == by && x.time == tx.time)
+            {
                 l.remove(i);
             }
         }
@@ -552,9 +706,17 @@ impl Engine {
         let tx = {
             let mut u = d.undo.lock();
             let e = u.entry(by.to_string()).or_default();
-            if redo { e.1.pop() } else { e.0.pop() }
+            if redo {
+                e.1.pop()
+            } else {
+                e.0.pop()
+            }
         };
-        let tx = tx.ok_or(if redo { "nothing to redo" } else { "nothing to undo" })?;
+        let tx = tx.ok_or(if redo {
+            "nothing to redo"
+        } else {
+            "nothing to undo"
+        })?;
         let word = if redo { "redo" } else { "undo" };
         let back = d.store.lock().revert(&tx, &tx.label, by);
         if let Some(back) = back {
@@ -562,7 +724,11 @@ impl Engine {
             {
                 let mut u = d.undo.lock();
                 let e = u.entry(by.to_string()).or_default();
-                if redo { e.0.push(back) } else { e.1.push(back) }
+                if redo {
+                    e.0.push(back)
+                } else {
+                    e.1.push(back)
+                }
             }
             self.after(d, &format!("{word}: {}", tx.label), by, &ops, true);
         }
@@ -576,14 +742,27 @@ impl Engine {
                 return Ok(Arc::new(x.store.lock().clone()));
             }
         }
-        let f = link["file"].as_str().filter(|f| !f.is_empty()).ok_or("the linked document is not open and has no file")?;
+        let f = link["file"]
+            .as_str()
+            .filter(|f| !f.is_empty())
+            .ok_or("the linked document is not open and has no file")?;
         let mut p = PathBuf::from(f);
         if p.is_relative() {
-            if let Some(dir) = d.path.lock().as_ref().and_then(|p| p.parent().map(Path::to_path_buf)) {
+            if let Some(dir) = d
+                .path
+                .lock()
+                .as_ref()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+            {
                 p = dir.join(p);
             }
         }
-        if let Some(x) = self.docs.read().values().find(|x| x.path.lock().as_ref() == std::fs::canonicalize(&p).ok().as_ref()) {
+        if let Some(x) = self
+            .docs
+            .read()
+            .values()
+            .find(|x| x.path.lock().as_ref() == std::fs::canonicalize(&p).ok().as_ref())
+        {
             return Ok(Arc::new(x.store.lock().clone()));
         }
         let m = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
@@ -598,7 +777,14 @@ impl Engine {
     }
 
     /// The view of a document with the parameters of linked documents, and the sources of linked components.
-    pub fn full_view(&self, d: &Doc) -> (View, BTreeMap<String, Arc<Vec<u8>>>, HashMap<String, Result<Arc<Source>, String>>) {
+    pub fn full_view(
+        &self,
+        d: &Doc,
+    ) -> (
+        View,
+        BTreeMap<String, Arc<Vec<u8>>>,
+        HashMap<String, Result<Arc<Source>, String>>,
+    ) {
         let (mut view, blobs) = {
             let s = d.store.lock();
             (s.view(), s.blobs.clone())
@@ -609,9 +795,23 @@ impl Engine {
             if let Ok(st) = self.linked_store(d, &l) {
                 let v = st.view();
                 let sc = v.scope();
-                for p in v.params.iter().filter(|p| !view.params.iter().any(|q| q.name == p.name)) {
-                    let expr = sc.vals.get(&p.name).and_then(|x| x.as_ref().ok()).map_or(p.expr.clone(), |x| x.to_string());
-                    extra.push(Param { id: format!("link:{}", p.name), name: p.name.clone(), expr, note: format!("from {}", v.name), pos: String::new() });
+                for p in v
+                    .params
+                    .iter()
+                    .filter(|p| !view.params.iter().any(|q| q.name == p.name))
+                {
+                    let expr = sc
+                        .vals
+                        .get(&p.name)
+                        .and_then(|x| x.as_ref().ok())
+                        .map_or(p.expr.clone(), |x| x.to_string());
+                    extra.push(Param {
+                        id: format!("link:{}", p.name),
+                        name: p.name.clone(),
+                        expr,
+                        note: format!("from {}", v.name),
+                        pos: String::new(),
+                    });
                 }
             }
         }
@@ -633,10 +833,18 @@ impl Engine {
                 let scope = v.scope();
                 let mut plugins = v.plugins.clone();
                 for (n, p) in self.lib.read().iter() {
-                    plugins.entry(n.clone()).or_insert_with(|| (String::new(), p.source.to_string()));
+                    plugins
+                        .entry(n.clone())
+                        .or_insert_with(|| (String::new(), p.source.to_string()));
                 }
                 let key = def_key(&comp, &scope, &plugins) ^ 0x5bd1e995;
-                Ok(Arc::new(Source { comp, scope, blobs: st.blobs.clone(), plugins, key }))
+                Ok(Arc::new(Source {
+                    comp,
+                    scope,
+                    blobs: st.blobs.clone(),
+                    plugins,
+                    key,
+                }))
             })();
             src.insert(c.id.clone(), r);
         }
@@ -649,7 +857,12 @@ impl Engine {
         let (view, blobs, src) = self.full_view(d);
         let scope = view.scope();
         let mut plugins = view.plugins.clone();
-        for c in view.comps.values().flat_map(|c| &c.features).filter(|f| f.ty == "custom") {
+        for c in view
+            .comps
+            .values()
+            .flat_map(|c| &c.features)
+            .filter(|f| f.ty == "custom")
+        {
             if let Some(n) = c.p.get("plugin").and_then(|v| v.as_str()) {
                 if !plugins.contains_key(n) {
                     if let Some(p) = self.lib.read().get(n) {
@@ -663,14 +876,24 @@ impl Engine {
             view.comps
                 .values()
                 .filter(|c| only.is_none_or(|o| o == c.id))
-                .map(|c| (c.id.clone(), match src.get(&c.id) { Some(Ok(x)) => x.key, Some(Err(e)) => fnv(e.as_bytes(), 3), None => def_key(c, &scope, &plugins) }))
+                .map(|c| {
+                    (
+                        c.id.clone(),
+                        match src.get(&c.id) {
+                            Some(Ok(x)) => x.key,
+                            Some(Err(e)) => fnv(e.as_bytes(), 3),
+                            None => def_key(c, &scope, &plugins),
+                        },
+                    )
+                })
                 .filter(|(id, k)| r.get(id).is_none_or(|x| x.0 != *k))
                 .collect()
         };
         if !todo.is_empty() {
             {
                 let mut b = d.busy.lock();
-                todo.iter().for_each(|(c, _)| *b.entry(c.clone()).or_default() += 1);
+                todo.iter()
+                    .for_each(|(c, _)| *b.entry(c.clone()).or_default() += 1);
             }
             self.publish(d, true);
             let stop = AtomicBool::new(false);
@@ -679,9 +902,19 @@ impl Engine {
                 let r = {
                     let mut c = cache.lock();
                     match src.get(id) {
-                        Some(Ok(x)) => Arc::new(evaluate(&x.comp, &x.scope, &x.blobs, &x.plugins, &mut c, None, &stop)),
+                        Some(Ok(x)) => Arc::new(evaluate(
+                            &x.comp, &x.scope, &x.blobs, &x.plugins, &mut c, None, &stop,
+                        )),
                         Some(Err(e)) => Arc::new(CompResult::failed(e)),
-                        None => Arc::new(evaluate(&view.comps[id], &scope, &blobs, &plugins, &mut c, None, &stop)),
+                        None => Arc::new(evaluate(
+                            &view.comps[id],
+                            &scope,
+                            &blobs,
+                            &plugins,
+                            &mut c,
+                            None,
+                            &stop,
+                        )),
                     }
                 };
                 d.results.lock().insert(id.clone(), (*key, r));
@@ -706,11 +939,30 @@ impl Engine {
     /// Documents that link to this one follow it.
     fn dependents(&self, d: &Arc<Doc>) {
         let path = d.path.lock().clone();
-        let mine = |l: &Value| l["doc"] == d.id.as_str() || (path.is_some() && l["file"].as_str().is_some_and(|f| path.as_ref().is_some_and(|p| p.ends_with(f))));
-        let l: Vec<Arc<Doc>> = self.docs.read().values().filter(|x| x.id != d.id).filter(|x| { let v = &x.snap().view; v.comps.values().any(|c| mine(&c.link)) || v.param_links.iter().any(mine) }).cloned().collect();
+        let mine = |l: &Value| {
+            l["doc"] == d.id.as_str()
+                || (path.is_some()
+                    && l["file"]
+                        .as_str()
+                        .is_some_and(|f| path.as_ref().is_some_and(|p| p.ends_with(f))))
+        };
+        let l: Vec<Arc<Doc>> = self
+            .docs
+            .read()
+            .values()
+            .filter(|x| x.id != d.id)
+            .filter(|x| {
+                let v = &x.snap().view;
+                v.comps.values().any(|c| mine(&c.link)) || v.param_links.iter().any(mine)
+            })
+            .cloned()
+            .collect();
         for x in l {
             let e = self.arc();
-            std::thread::Builder::new().stack_size(32 << 20).spawn(move || drop(e.recompute(&x, None))).ok();
+            std::thread::Builder::new()
+                .stack_size(32 << 20)
+                .spawn(move || drop(e.recompute(&x, None)))
+                .ok();
         }
     }
 
@@ -734,7 +986,14 @@ impl Engine {
             placed = old.placed.clone();
         }
         let busy = d.busy.lock().keys().cloned().collect();
-        let s = Arc::new(Snap { rev, view, scope, results, placed, busy });
+        let s = Arc::new(Snap {
+            rev,
+            view,
+            scope,
+            results,
+            placed,
+            busy,
+        });
         *d.snap.write() = s.clone();
         self.emit(Event::Doc(d.id.clone()));
         s
@@ -746,15 +1005,32 @@ impl Engine {
         let scope = view.scope();
         let plugins = self.all_plugins(&view);
         let mut c = view.comps.get(comp).ok_or("no such component")?.clone();
-        let i = c.features.iter().position(|f| f.id == feature).ok_or("no such feature")?;
+        let i = c
+            .features
+            .iter()
+            .position(|f| f.id == feature)
+            .ok_or("no such feature")?;
         c.features.truncate(if before { i } else { i + 1 });
         let cache = d.caches.lock().entry(comp.into()).or_default().clone();
         let mut g = cache.lock();
-        Ok(evaluate(&c, &scope, &blobs, &plugins, &mut g, None, &AtomicBool::new(false)))
+        Ok(evaluate(
+            &c,
+            &scope,
+            &blobs,
+            &plugins,
+            &mut g,
+            None,
+            &AtomicBool::new(false),
+        ))
     }
 
     pub fn all_plugins(&self, view: &View) -> BTreeMap<String, (String, String)> {
-        let mut m: BTreeMap<String, (String, String)> = self.lib.read().iter().map(|(k, p)| (k.clone(), (String::new(), p.source.to_string()))).collect();
+        let mut m: BTreeMap<String, (String, String)> = self
+            .lib
+            .read()
+            .iter()
+            .map(|(k, p)| (k.clone(), (String::new(), p.source.to_string())))
+            .collect();
         m.extend(view.plugins.clone());
         m
     }
@@ -779,7 +1055,15 @@ impl Engine {
         }
         let cache = d.caches.lock().entry(comp.into()).or_default().clone();
         let mut g = cache.lock();
-        let r = evaluate(&c, &scope, &blobs, &plugins, &mut g, None, &AtomicBool::new(false));
+        let r = evaluate(
+            &c,
+            &scope,
+            &blobs,
+            &plugins,
+            &mut g,
+            None,
+            &AtomicBool::new(false),
+        );
         let mut x = self.extra.lock();
         for b in &r.state.bodies {
             x.push_back(b.shape.clone());
@@ -817,7 +1101,10 @@ impl Doc {
         !self.dirty.load(Ordering::Relaxed)
     }
     pub fn can_undo(&self, by: &str) -> (bool, bool) {
-        self.undo.lock().get(by).map_or((false, false), |e| (!e.0.is_empty(), !e.1.is_empty()))
+        self.undo
+            .lock()
+            .get(by)
+            .map_or((false, false), |e| (!e.0.is_empty(), !e.1.is_empty()))
     }
 }
 
@@ -828,7 +1115,11 @@ fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, Str
         let t = serde_json::to_vec(&**f).unwrap_or_default();
         h = fnv(&t, h);
         if f.ty == "custom" {
-            if let Some(p) = f.p.get("plugin").and_then(|v| v.as_str()).and_then(|n| plugins.get(n)) {
+            if let Some(p) =
+                f.p.get("plugin")
+                    .and_then(|v| v.as_str())
+                    .and_then(|n| plugins.get(n))
+            {
                 h = fnv(p.1.as_bytes(), h);
             }
         }
@@ -846,16 +1137,19 @@ fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, Str
 
 pub fn read_store(p: &Path, actor: &str) -> R<Store> {
     let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let v: Value = serde_json::from_str(&t).map_err(|e| format!("{} is not a Tenon document: {e}", p.display()))?;
+    let v: Value = serde_json::from_str(&t)
+        .map_err(|e| format!("{} is not a Tenon document: {e}", p.display()))?;
     Store::from_json(&v, actor)
 }
 
 pub fn write_atomic(p: &Path, data: &[u8]) -> R<()> {
     let t = p.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&t, data).and_then(|_| std::fs::rename(&t, p)).map_err(|e| {
-        let _ = std::fs::remove_file(&t);
-        format!("{}: {e}", p.display())
-    })
+    std::fs::write(&t, data)
+        .and_then(|_| std::fs::rename(&t, p))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&t);
+            format!("{}: {e}", p.display())
+        })
 }
 
 /// Triangulation quality that suits the size of a body.

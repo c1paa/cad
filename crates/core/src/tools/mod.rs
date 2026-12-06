@@ -1,11 +1,12 @@
 //! Tools: the one interface through which agents, the window, the command line and scripts work with documents.
 mod assembly;
 pub mod branch;
-mod link;
+pub mod cam;
 pub mod catalog;
 mod docs;
 mod extend;
 mod inspect;
+mod link;
 mod model;
 pub mod query;
 
@@ -27,7 +28,10 @@ pub struct Session {
 }
 impl Session {
     pub fn new(agent: &str) -> Arc<Session> {
-        Arc::new(Session { agent: agent.into(), doc: Mutex::new(None) })
+        Arc::new(Session {
+            agent: agent.into(),
+            doc: Mutex::new(None),
+        })
     }
 }
 
@@ -39,7 +43,10 @@ pub struct Reply {
 }
 impl From<Value> for Reply {
     fn from(value: Value) -> Reply {
-        Reply { value, images: vec![] }
+        Reply {
+            value,
+            images: vec![],
+        }
     }
 }
 
@@ -61,13 +68,28 @@ pub struct Tool {
 }
 
 pub fn all() -> Vec<&'static Tool> {
-    [docs::TOOLS, branch::TOOLS, model::TOOLS, assembly::TOOLS, link::TOOLS, inspect::TOOLS, extend::TOOLS, catalog::TOOLS, query::TOOLS].into_iter().flatten().collect()
+    [
+        docs::TOOLS,
+        branch::TOOLS,
+        model::TOOLS,
+        assembly::TOOLS,
+        link::TOOLS,
+        inspect::TOOLS,
+        extend::TOOLS,
+        catalog::TOOLS,
+        query::TOOLS,
+        cam::TOOLS,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 const DOC_PROP: &str = "document id or name; default: the current one";
 
 pub fn schema(t: &Tool) -> Value {
-    let mut p: Map<String, Value> = serde_json::from_str(t.props).unwrap_or_else(|e| panic!("schema of {}: {e}", t.name));
+    let mut p: Map<String, Value> =
+        serde_json::from_str(t.props).unwrap_or_else(|e| panic!("schema of {}: {e}", t.name));
     for (k, v) in p.iter_mut() {
         if k == "doc" && v.is_null() {
             *v = json!({"type": "string", "description": DOC_PROP});
@@ -83,11 +105,21 @@ pub fn schema(t: &Tool) -> Value {
 pub fn call(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Reply> {
     let t0 = std::time::Instant::now();
     let r = checked(e, s, name, args);
-    let who = if s.agent.is_empty() { "you" } else { s.agent.as_str() };
+    let who = if s.agent.is_empty() {
+        "you"
+    } else {
+        s.agent.as_str()
+    };
     let ms = t0.elapsed().as_millis();
     match &r {
-        Err(x) if x.starts_with("internal error") => crate::log::error(&format!("tool {name} by {who}, {ms} ms: {x}\n  arguments: {}", cut(&args.to_string(), 2000))),
-        Err(x) => crate::log::info(&format!("tool {name} by {who}, {ms} ms, refused: {}", cut(x, 300))),
+        Err(x) if x.starts_with("internal error") => crate::log::error(&format!(
+            "tool {name} by {who}, {ms} ms: {x}\n  arguments: {}",
+            cut(&args.to_string(), 2000)
+        )),
+        Err(x) => crate::log::info(&format!(
+            "tool {name} by {who}, {ms} ms, refused: {}",
+            cut(x, 300)
+        )),
         Ok(_) => crate::log::info(&format!("tool {name} by {who}, {ms} ms")),
     }
     r
@@ -95,8 +127,19 @@ pub fn call(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Re
 
 fn checked(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Reply> {
     let t = all().into_iter().find(|t| t.name == name).ok_or_else(|| {
-        let near: Vec<&str> = all().iter().map(|t| t.name).filter(|n| n.contains(name) || name.split('_').any(|w| w.len() > 3 && n.contains(w))).collect();
-        format!("unknown tool '{name}'{}", if near.is_empty() { String::new() } else { format!(". Did you mean {}?", near.join(", ")) })
+        let near: Vec<&str> = all()
+            .iter()
+            .map(|t| t.name)
+            .filter(|n| n.contains(name) || name.split('_').any(|w| w.len() > 3 && n.contains(w)))
+            .collect();
+        format!(
+            "unknown tool '{name}'{}",
+            if near.is_empty() {
+                String::new()
+            } else {
+                format!(". Did you mean {}?", near.join(", "))
+            }
+        )
     })?;
     let empty = json!({});
     let args = if args.is_null() { &empty } else { args };
@@ -104,22 +147,39 @@ fn checked(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Rep
     let sc = schema(t);
     for k in o.keys() {
         if sc["properties"].get(k).is_none() {
-            return Err(format!("'{name}' has no argument '{k}'. Arguments: {}", sc["properties"].as_object().map_or(String::new(), |m| m.keys().cloned().collect::<Vec<_>>().join(", "))));
+            return Err(format!(
+                "'{name}' has no argument '{k}'. Arguments: {}",
+                sc["properties"].as_object().map_or(String::new(), |m| m
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "))
+            ));
         }
     }
     for k in t.required {
         if args[*k].is_null() {
-            return Err(format!("'{name}' needs '{k}': {}", sc["properties"][*k]["description"].as_str().unwrap_or("")));
+            return Err(format!(
+                "'{name}' needs '{k}': {}",
+                sc["properties"][*k]["description"].as_str().unwrap_or("")
+            ));
         }
     }
     if !s.agent.is_empty() {
-        e.agents.lock().insert(s.agent.clone(), std::time::Instant::now());
+        e.agents
+            .lock()
+            .insert(s.agent.clone(), std::time::Instant::now());
     }
     // a bug in one tool must not take the application down
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (t.run)(&Cx { e, s }, args))).unwrap_or_else(|p| {
-        let m = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-        Err(format!("internal error in '{name}': {m}"))
-    })
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (t.run)(&Cx { e, s }, args)))
+        .unwrap_or_else(|p| {
+            let m = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            Err(format!("internal error in '{name}': {m}"))
+        })
 }
 
 fn cut(s: &str, n: usize) -> String {
@@ -136,14 +196,26 @@ impl Cx<'_> {
             *self.s.doc.lock() = Some(d.id.clone());
             return Ok(d);
         }
-        if let Some(d) = self.s.doc.lock().as_ref().and_then(|id| self.e.docs.read().get(id).cloned()) {
+        if let Some(d) = self
+            .s
+            .doc
+            .lock()
+            .as_ref()
+            .and_then(|id| self.e.docs.read().get(id).cloned())
+        {
             return Ok(d);
         }
         let docs = self.e.docs.read();
         match docs.len() {
             1 => Ok(docs.values().next().unwrap().clone()),
             0 => Err("no document is open: use doc_new or doc_open".into()),
-            _ => Err(format!("several documents are open, say which one in 'doc': {}", docs.values().map(|d| format!("{} ({})", d.snap().view.name, d.id)).collect::<Vec<_>>().join(", "))),
+            _ => Err(format!(
+                "several documents are open, say which one in 'doc': {}",
+                docs.values()
+                    .map(|d| format!("{} ({})", d.snap().view.name, d.id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
         }
     }
     pub fn by(&self) -> &str {
@@ -207,14 +279,23 @@ pub fn report(snap: &Snap, comp: &str, id: &str) -> Value {
     let c = &snap.view.comps[comp];
     let f = c.features.iter().find(|f| f.id == id);
     let mut o = json!({"id": id, "name": f.map_or("", |f| &f.name)});
-    let Some(r) = snap.results.get(comp) else { return o };
+    let Some(r) = snap.results.get(comp) else {
+        return o;
+    };
     if let Some(s) = r.status.iter().find(|s| s.id == id) {
         o["state"] = json!(s.state);
         if !s.messages.is_empty() {
             o["messages"] = json!(s.messages);
         }
     }
-    o["bodies"] = Value::Array(r.state.bodies.iter().take(30).map(|b| body_info(c, b)).collect());
+    o["bodies"] = Value::Array(
+        r.state
+            .bodies
+            .iter()
+            .take(30)
+            .map(|b| body_info(c, b))
+            .collect(),
+    );
     let (a, b) = (format!("{id}."), format!("{id}("));
     let mut faces = vec![];
     let mut more = 0;
@@ -241,7 +322,12 @@ pub fn report(snap: &Snap, comp: &str, id: &str) -> Value {
     if more > 0 {
         o["more_faces"] = json!(more);
     }
-    let broken: Vec<Value> = r.status.iter().filter(|s| s.state == "error" && s.id != id).map(|s| json!({"id": s.id, "message": s.messages.first()})).collect();
+    let broken: Vec<Value> = r
+        .status
+        .iter()
+        .filter(|s| s.state == "error" && s.id != id)
+        .map(|s| json!({"id": s.id, "message": s.messages.first()}))
+        .collect();
     if !broken.is_empty() {
         o["other_features_with_errors"] = json!(broken);
     }
@@ -261,5 +347,8 @@ pub fn free_name(want: &str, taken: &[&str]) -> String {
     if !taken.iter().any(|t| t.eq_ignore_ascii_case(want)) {
         return want.into();
     }
-    (2..).map(|i| format!("{want} {i}")).find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n))).unwrap()
+    (2..)
+        .map(|i| format!("{want} {i}"))
+        .find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
+        .unwrap()
 }

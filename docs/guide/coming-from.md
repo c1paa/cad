@@ -28,6 +28,7 @@ what works differently. In the window, Cmd+K finds a command by its name in thos
 | Patch | Fill | Filled Surface | Patch |
 | Trim, Extend | Split, Extend surface | Trim Surface, Extend Surface | Trim Surface (by a plane, face or surface), Extend Surface |
 | Stitch | Enclose | Knit Surface | Stitch: a closed set of surfaces becomes a solid |
+| Manufacture: Face, 2D Pocket, 2D Contour, Drill, Post Process | CAM Studio | CAM: Face, Pocket, Contour, Hole | Milling (tool `cam`): face, pocket, profile, drill; G-code for GRBL, LinuxCNC or Fanuc; programs kept in the document |
 | Flange (on an edge) | Flange | Edge Flange | Flange: a bend and a leg on a long edge of the sheet's end |
 | Change Parameters | Variables | Equations | Parameters; any number field takes an expression |
 | Component | Part Studio / part | Part | Component |
@@ -69,5 +70,5 @@ Steps that cannot be rebuilt stay as exact geometry, and the import lists them.
   own undo. You see every change as it happens.
 - **Errors say what to try.** A fillet that is too big says which radius would work, with a button to apply it.
 
-Not there yet: CAM, flanges along the sides of a sheet in the flat pattern (flanges on its ends are
+Not there yet: 3D milling and ramped entries, flanges along the sides of a sheet in the flat pattern (flanges on its ends are
 counted), corner reliefs, and contact in strength analysis.

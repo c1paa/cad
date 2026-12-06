@@ -7,9 +7,22 @@ use tenon_core::tools::{call, Session};
 
 fn tasks() -> Vec<(String, Value)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/tasks");
-    let mut l: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    let mut l: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
     l.sort();
-    l.into_iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", p.display())))).collect()
+    l.into_iter()
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                serde_json::from_slice(&std::fs::read(&p).unwrap())
+                    .unwrap_or_else(|e| panic!("{}: {e}", p.display())),
+            )
+        })
+        .collect()
 }
 
 /// "{Name}" in a string becomes the id of the feature that a step named so.
@@ -23,7 +36,9 @@ fn fill(v: &Value, ids: &BTreeMap<String, String>) -> Value {
             json!(s)
         }
         Value::Array(a) => Value::Array(a.iter().map(|x| fill(x, ids)).collect()),
-        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), fill(x, ids))).collect()),
+        Value::Object(m) => {
+            Value::Object(m.iter().map(|(k, x)| (k.clone(), fill(x, ids))).collect())
+        }
         x => x.clone(),
     }
 }
@@ -35,7 +50,11 @@ fn reference_solutions_pass_their_checks() {
         for k in ["id", "prompt", "checks", "solution"] {
             assert!(!t[k].is_null(), "{file} has no '{k}'");
         }
-        let dir = std::env::temp_dir().join(format!("tenon-bench-{}-{}", std::process::id(), t["id"].as_str().unwrap()));
+        let dir = std::env::temp_dir().join(format!(
+            "tenon-bench-{}-{}",
+            std::process::id(),
+            t["id"].as_str().unwrap()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         let e = Engine::new(dir.join("home"));
         let s = Session::new("bench");
@@ -72,7 +91,13 @@ fn reference_solutions_pass_their_checks() {
         let r = call(&e, &s, "require", &json!({})).unwrap().value;
         for q in r["requirements"].as_array().unwrap() {
             if q["state"] != "pass" {
-                failed.push(format!("{file}: {} is {} ({})", q["expr"], q["state"], q.get("error").map_or_else(|| q["values"].to_string(), |e| e.to_string())));
+                failed.push(format!(
+                    "{file}: {} is {} ({})",
+                    q["expr"],
+                    q["state"],
+                    q.get("error")
+                        .map_or_else(|| q["values"].to_string(), |e| e.to_string())
+                ));
             }
         }
     }

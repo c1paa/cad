@@ -57,22 +57,72 @@ pub struct Spec {
     pub example: &'static str,
 }
 
-const fn p(name: &'static str, ty: Ty, label: &'static str, default: &'static str, doc: &'static str) -> Param {
-    Param { name, ty, label, default, required: false, options: "", doc, when: "" }
+const fn p(
+    name: &'static str,
+    ty: Ty,
+    label: &'static str,
+    default: &'static str,
+    doc: &'static str,
+) -> Param {
+    Param {
+        name,
+        ty,
+        label,
+        default,
+        required: false,
+        options: "",
+        doc,
+        when: "",
+    }
 }
 const fn req(name: &'static str, ty: Ty, label: &'static str, doc: &'static str) -> Param {
-    Param { name, ty, label, default: "", required: true, options: "", doc, when: "" }
+    Param {
+        name,
+        ty,
+        label,
+        default: "",
+        required: true,
+        options: "",
+        doc,
+        when: "",
+    }
 }
-const fn en(name: &'static str, label: &'static str, options: &'static str, default: &'static str, doc: &'static str) -> Param {
-    Param { name, ty: Ty::Enum, label, default, required: false, options, doc, when: "" }
+const fn en(
+    name: &'static str,
+    label: &'static str,
+    options: &'static str,
+    default: &'static str,
+    doc: &'static str,
+) -> Param {
+    Param {
+        name,
+        ty: Ty::Enum,
+        label,
+        default,
+        required: false,
+        options,
+        doc,
+        when: "",
+    }
 }
 const fn when(q: Param, when: &'static str) -> Param {
     Param { when, ..q }
 }
 
 const OP: Param = en("op", "Operation", "join,cut,intersect,new", "", "join adds to existing bodies, cut removes, new starts a separate body. Default: join, or new when there is no body yet");
-const TARGETS: Param = p("targets", Ty::Bodies, "Bodies", "", "bodies to change; default: every body the tool touches");
-const PROFILE: Param = req("profile", Ty::Profile, "Profile", "sketch id or name, or a flat face reference");
+const TARGETS: Param = p(
+    "targets",
+    Ty::Bodies,
+    "Bodies",
+    "",
+    "bodies to change; default: every body the tool touches",
+);
+const PROFILE: Param = req(
+    "profile",
+    Ty::Profile,
+    "Profile",
+    "sketch id or name, or a flat face reference",
+);
 const REGIONS: Param = p("regions", Ty::Regions, "Regions", "\"outer\"", "which closed regions of the sketch: \"outer\" (filled outlines with their holes), \"all\", a list of [x,y] points inside the wanted regions, or {\"bounded_by\":[\"e1\",...]}");
 
 pub static SPECS: &[Spec] = &[
@@ -404,10 +454,16 @@ pub fn describe(s: &Spec) -> Value {
                 m.insert("required".into(), json!(true));
             }
             if !q.default.is_empty() {
-                m.insert("default".into(), serde_json::from_str(q.default).unwrap_or(Value::Null));
+                m.insert(
+                    "default".into(),
+                    serde_json::from_str(q.default).unwrap_or(Value::Null),
+                );
             }
             if !q.options.is_empty() {
-                m.insert("options".into(), json!(q.options.split(',').collect::<Vec<_>>()));
+                m.insert(
+                    "options".into(),
+                    json!(q.options.split(',').collect::<Vec<_>>()),
+                );
             }
             if !q.when.is_empty() {
                 m.insert("when".into(), json!(q.when));
@@ -421,20 +477,40 @@ pub fn describe(s: &Spec) -> Value {
 
 /// Checks names and presence of parameters before anything is stored.
 pub fn validate(ty: &str, p: &Map<String, Value>, partial: bool) -> Result<(), String> {
-    let s = spec(ty).ok_or_else(|| format!("unknown feature type '{ty}'. Types: {}", SPECS.iter().map(|s| s.ty).collect::<Vec<_>>().join(", ")))?;
+    let s = spec(ty).ok_or_else(|| {
+        format!(
+            "unknown feature type '{ty}'. Types: {}",
+            SPECS.iter().map(|s| s.ty).collect::<Vec<_>>().join(", ")
+        )
+    })?;
     for (k, v) in p {
         let Some(q) = s.params.iter().find(|q| q.name == k) else {
-            return Err(format!("'{ty}' has no parameter '{k}'. Parameters: {}", s.params.iter().map(|q| q.name).collect::<Vec<_>>().join(", ")));
+            return Err(format!(
+                "'{ty}' has no parameter '{k}'. Parameters: {}",
+                s.params
+                    .iter()
+                    .map(|q| q.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         };
         if v.is_null() {
             continue;
         }
         let bad = |what: &str| Err(format!("{ty}.{k} must be {what}, got {v}"));
         match q.ty {
-            Ty::Length | Ty::Angle | Ty::Number | Ty::Int if !(v.is_number() || v.is_string()) => return bad("a number or an expression"),
+            Ty::Length | Ty::Angle | Ty::Number | Ty::Int if !(v.is_number() || v.is_string()) => {
+                return bad("a number or an expression")
+            }
             Ty::Bool if !v.is_boolean() => return bad("true or false"),
             Ty::Text if !v.is_string() => return bad("text"),
-            Ty::Enum if !v.as_str().is_some_and(|x| q.options.split(',').any(|o| o == x)) => return bad(&format!("one of {}", q.options)),
+            Ty::Enum
+                if !v
+                    .as_str()
+                    .is_some_and(|x| q.options.split(',').any(|o| o == x)) =>
+            {
+                return bad(&format!("one of {}", q.options))
+            }
             Ty::Vec if v.as_array().is_none_or(|a| a.len() != 3) => return bad("[x, y, z]"),
             _ => {}
         }
@@ -455,12 +531,23 @@ mod tests {
     #[test]
     fn table_is_consistent() {
         for s in SPECS {
-            let e: Value = serde_json::from_str(s.example).unwrap_or_else(|_| panic!("{} example", s.ty));
+            let e: Value =
+                serde_json::from_str(s.example).unwrap_or_else(|_| panic!("{} example", s.ty));
             validate(s.ty, e.as_object().unwrap(), false).unwrap();
             for q in s.params {
-                assert!(q.default.is_empty() || serde_json::from_str::<Value>(q.default).is_ok(), "{}.{} default", s.ty, q.name);
+                assert!(
+                    q.default.is_empty() || serde_json::from_str::<Value>(q.default).is_ok(),
+                    "{}.{} default",
+                    s.ty,
+                    q.name
+                );
                 if let Some((k, _)) = q.when.split_once('=') {
-                    assert!(s.params.iter().any(|x| x.name == k), "{}.{} when", s.ty, q.name);
+                    assert!(
+                        s.params.iter().any(|x| x.name == k),
+                        "{}.{} when",
+                        s.ty,
+                        q.name
+                    );
                 }
             }
         }

@@ -58,7 +58,11 @@ pub struct Solved {
 
 impl Solved {
     pub fn curves(&self) -> Vec<(String, Curve)> {
-        self.ents.iter().filter(|e| !e.construction).flat_map(|e| e.curves.iter().map(|c| (e.id.clone(), c.clone()))).collect()
+        self.ents
+            .iter()
+            .filter(|e| !e.construction)
+            .flat_map(|e| e.curves.iter().map(|c| (e.id.clone(), c.clone())))
+            .collect()
     }
     pub fn ent(&self, id: &str) -> Option<&SolvedEnt> {
         self.ents.iter().find(|e| e.id == id)
@@ -110,7 +114,10 @@ impl B<'_> {
         Ok(i)
     }
     fn point(&mut self, v: &Value, fixed: bool, what: &str) -> Result<Pt, String> {
-        let a = v.as_array().filter(|a| a.len() >= 2).ok_or_else(|| format!("'{what}' must be [x, y]"))?;
+        let a = v
+            .as_array()
+            .filter(|a| a.len() >= 2)
+            .ok_or_else(|| format!("'{what}' must be [x, y]"))?;
         let i = self.coord(&a[0], fixed)?;
         self.coord(&a[1], fixed)?;
         Ok(i)
@@ -123,7 +130,10 @@ impl B<'_> {
     }
 
     fn ent<'b>(&'b self, r: &str) -> Result<&'b Ent, String> {
-        self.ents.get(r).map(|i| &self.list[*i]).ok_or_else(|| format!("no sketch entity '{r}'"))
+        self.ents
+            .get(r)
+            .map(|i| &self.list[*i])
+            .ok_or_else(|| format!("no sketch entity '{r}'"))
     }
     fn pt(&self, r: &str) -> Result<Pt, String> {
         if r == "o" || r == "origin" {
@@ -135,10 +145,23 @@ impl B<'_> {
             return match en.ty.as_str() {
                 "point" => Ok(en.pts["p"]),
                 "circle" | "arc" | "ellipse" => Ok(en.pts["c"]),
-                _ => Err(format!("'{r}' is not a point; use {}", en.pts.keys().map(|k| format!("{e}.{k}")).collect::<Vec<_>>().join(", "))),
+                _ => Err(format!(
+                    "'{r}' is not a point; use {}",
+                    en.pts
+                        .keys()
+                        .map(|k| format!("{e}.{k}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
             };
         }
-        en.pts.get(p).copied().ok_or_else(|| format!("'{e}' ({}) has no point '{p}'; it has {}", en.ty, en.pts.keys().cloned().collect::<Vec<_>>().join(", ")))
+        en.pts.get(p).copied().ok_or_else(|| {
+            format!(
+                "'{e}' ({}) has no point '{p}'; it has {}",
+                en.ty,
+                en.pts.keys().cloned().collect::<Vec<_>>().join(", ")
+            )
+        })
     }
     fn is_pt(&self, r: &str) -> bool {
         r == "o" || r == "origin" || r.contains('.') || self.ent(r).is_ok_and(|e| e.ty == "point")
@@ -162,18 +185,41 @@ impl B<'_> {
     }
     fn circle(&self, r: &str) -> Result<(Pt, Rad), String> {
         let e = self.ent(r)?;
-        e.rad.map(|q| (e.pts["c"], q)).ok_or_else(|| format!("'{r}' is a {}, a circle or an arc is needed", e.ty))
+        e.rad
+            .map(|q| (e.pts["c"], q))
+            .ok_or_else(|| format!("'{r}' is a {}, a circle or an arc is needed", e.ty))
     }
 }
 
 pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Curve, String>;
 
-pub const DIMS: [&str; 6] = ["distance", "distance_x", "distance_y", "angle", "radius", "diameter"];
+pub const DIMS: [&str; 6] = [
+    "distance",
+    "distance_x",
+    "distance_y",
+    "angle",
+    "radius",
+    "diameter",
+];
 
 /// Solves a sketch. `pull` drags a point towards a position.
-pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(&str, [f64; 2])>) -> Solved {
+pub fn solve(
+    ents: &Items,
+    cons: &Items,
+    scope: &Scope,
+    ext: Ext,
+    pull: Option<(&str, [f64; 2])>,
+) -> Solved {
     let mut out = Solved::default();
-    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0 };
+    let mut b = B {
+        s: System::default(),
+        ents: HashMap::new(),
+        list: vec![],
+        scope,
+        o: 0,
+        ax: 0,
+        ay: 0,
+    };
     b.o = b.fixed_point([0., 0.]);
     b.ax = b.fixed_point([1., 0.]);
     b.ay = b.fixed_point([0., 1.]);
@@ -187,11 +233,19 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             Err(e) => out.errors.push(format!("{id}: {e}")),
         }
     }
-    let arcs: Vec<(Pt, Pt, Pt)> = b.list.iter().filter(|e| e.ty == "arc").map(|e| (e.pts["c"], e.pts["a"], e.pts["b"])).collect();
+    let arcs: Vec<(Pt, Pt, Pt)> = b
+        .list
+        .iter()
+        .filter(|e| e.ty == "arc")
+        .map(|e| (e.pts["c"], e.pts["a"], e.pts["b"]))
+        .collect();
 
     let of = |v: &Value| -> Vec<String> {
         match &v["of"] {
-            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            Value::Array(a) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect(),
             Value::String(s) => vec![s.clone()],
             _ => vec![],
         }
@@ -207,7 +261,14 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 let ids: Result<Vec<usize>, String> = if b.is_pt(&r) {
                     b.pt(&r).map(|p| vec![p, p + 1])
                 } else {
-                    b.ent(&r).map(|e| e.pts.values().flat_map(|p| [*p, *p + 1]).chain(e.rv).chain(e.rb).collect())
+                    b.ent(&r).map(|e| {
+                        e.pts
+                            .values()
+                            .flat_map(|p| [*p, *p + 1])
+                            .chain(e.rv)
+                            .chain(e.rb)
+                            .collect()
+                    })
                 };
                 match ids {
                     Ok(l) => l.into_iter().for_each(|x| b.s.fix(x)),
@@ -221,15 +282,22 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         let o = of(v);
         let ty = v["type"].as_str().unwrap_or("");
         let pair: Option<Result<(Pt, Pt), String>> = match ty {
-            "coincident" if o.len() == 2 && b.is_pt(&o[0]) && b.is_pt(&o[1]) => Some(b.pt(&o[0]).and_then(|p| Ok((p, b.pt(&o[1])?)))),
+            "coincident" if o.len() == 2 && b.is_pt(&o[0]) && b.is_pt(&o[1]) => {
+                Some(b.pt(&o[0]).and_then(|p| Ok((p, b.pt(&o[1])?))))
+            }
             "concentric" if o.len() == 2 => Some(b.pt(&o[0]).and_then(|p| Ok((p, b.pt(&o[1])?)))),
             _ => None,
         };
         match pair {
             Some(Ok((p, q))) => match b.s.merge(p, q) {
                 Ok(true) => {}
-                Ok(false) => drop(problems.insert(i, "redundant: the points already coincide".into())),
-                Err(()) => drop(problems.insert(i, "conflict: both points are fixed at different places".into())),
+                Ok(false) => {
+                    drop(problems.insert(i, "redundant: the points already coincide".into()))
+                }
+                Err(()) => drop(problems.insert(
+                    i,
+                    "conflict: both points are fixed at different places".into(),
+                )),
             },
             Some(Err(e)) => drop(problems.insert(i, e)),
             None => {}
@@ -245,7 +313,9 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         }
     }
     for (c, p, q) in arcs {
-        let all = [c, c + 1, p, p + 1, q, q + 1].iter().all(|v| b.s.fixed[b.s.root(*v)]);
+        let all = [c, c + 1, p, p + 1, q, q + 1]
+            .iter()
+            .all(|v| b.s.fixed[b.s.root(*v)]);
         if !all {
             b.s.add(Res::EqLen(c, p, c, q), none);
         }
@@ -286,19 +356,24 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     }
     for c in &rep.redundant {
         if *c < cons.len() {
-            problems.entry(*c).or_insert_with(|| "redundant: it follows from the other constraints".into());
+            problems
+                .entry(*c)
+                .or_insert_with(|| "redundant: it follows from the other constraints".into());
         }
     }
     for c in &rep.conflicting {
         if *c < cons.len() {
-            problems.entry(*c).or_insert_with(|| "conflict: it cannot hold together with the other constraints".into());
+            problems.entry(*c).or_insert_with(|| {
+                "conflict: it cannot hold together with the other constraints".into()
+            });
         }
     }
     out.solved = rep.solved;
     out.dof = rep.dof;
 
     for e in &b.list {
-        let mut points: BTreeMap<String, [f64; 2]> = e.pts.iter().map(|(k, p)| (k.clone(), b.s.pt(*p))).collect();
+        let mut points: BTreeMap<String, [f64; 2]> =
+            e.pts.iter().map(|(k, p)| (k.clone(), b.s.pt(*p))).collect();
         let curves = match curves_of(&b, e) {
             Ok(c) => c,
             Err(m) => {
@@ -311,7 +386,13 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 points.insert("c".into(), *c);
             }
         }
-        let vars: Vec<usize> = e.pts.values().flat_map(|p| [*p, *p + 1]).chain(e.rv).chain(e.rb).collect();
+        let vars: Vec<usize> = e
+            .pts
+            .values()
+            .flat_map(|p| [*p, *p + 1])
+            .chain(e.rv)
+            .chain(e.rb)
+            .collect();
         let mut val = e.val.clone();
         // write solved numbers back, leave expressions alone
         let mut put = |key: &str, p: Pt, idx: Option<usize>| {
@@ -348,7 +429,11 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         out.ents.push(SolvedEnt {
             id: e.id.clone(),
             ty: e.ty.clone(),
-            construction: e.val.get("construction").and_then(|v| v.as_bool()).unwrap_or(e.external),
+            construction: e
+                .val
+                .get("construction")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(e.external),
             external: e.external,
             curves,
             points,
@@ -360,7 +445,12 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             id: id.clone(),
             ty: v["type"].as_str().unwrap_or("").into(),
             of: of(v),
-            value: vals[i].or_else(|| v.get("driven").and_then(|d| d.as_bool()).filter(|d| *d).and_then(|_| measure(&b, v, &of(v)))),
+            value: vals[i].or_else(|| {
+                v.get("driven")
+                    .and_then(|d| d.as_bool())
+                    .filter(|d| *d)
+                    .and_then(|_| measure(&b, v, &of(v)))
+            }),
             expr: v.get("value").cloned(),
             problem: problems.get(&i).cloned(),
             at: v.get("at").cloned(),
@@ -369,7 +459,11 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     }
     for (i, p) in &problems {
         if !p.starts_with("redundant") {
-            out.errors.push(format!("{} {}: {p}", cons[*i].0, cons[*i].1["type"].as_str().unwrap_or("")));
+            out.errors.push(format!(
+                "{} {}: {p}",
+                cons[*i].0,
+                cons[*i].1["type"].as_str().unwrap_or("")
+            ));
             out.solved = false;
         }
     }
@@ -378,9 +472,22 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
 
 fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
     let m = v.as_object().ok_or("an entity must be an object")?;
-    let ty = v["type"].as_str().ok_or("the entity has no type")?.to_string();
+    let ty = v["type"]
+        .as_str()
+        .ok_or("the entity has no type")?
+        .to_string();
     let fx = v["fixed"].as_bool().unwrap_or(false);
-    let mut e = Ent { id: id.into(), ty: ty.clone(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, val: m.clone(), external: false };
+    let mut e = Ent {
+        id: id.into(),
+        ty: ty.clone(),
+        pts: BTreeMap::new(),
+        rad: None,
+        rv: None,
+        rb: None,
+        extra: None,
+        val: m.clone(),
+        external: false,
+    };
     let pt = |b: &mut B, e: &mut Ent, k: &str| -> Result<(), String> {
         let p = b.point(&v[k], fx, k)?;
         e.pts.insert(k.into(), p);
@@ -507,7 +614,11 @@ pub fn arc_through(a: [f64; 2], m: [f64; 2], b: [f64; 2]) -> Result<Curve, Strin
         (q(a) * (b[0] - m[0]) + q(m) * (a[0] - b[0]) + q(b) * (m[0] - a[0])) / d,
     ];
     let cross = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]);
-    Ok(if cross > 0.0 { arc_from(c, a, b) } else { arc_from(c, b, a) })
+    Ok(if cross > 0.0 {
+        arc_from(c, a, b)
+    } else {
+        arc_from(c, b, a)
+    })
 }
 
 fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
@@ -532,7 +643,12 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
         "arc3" => vec![arc_through(p("a"), p("m"), p("b"))?],
         "ellipse" => {
             let (c, m) = (p("c"), p("m"));
-            vec![Curve::Ellipse { c, rx: (m[0] - c[0]).hypot(m[1] - c[1]), ry: b.s.val(e.rb.unwrap()), rot: (m[1] - c[1]).atan2(m[0] - c[0]) }]
+            vec![Curve::Ellipse {
+                c,
+                rx: (m[0] - c[0]).hypot(m[1] - c[1]),
+                ry: b.s.val(e.rb.unwrap()),
+                rot: (m[1] - c[1]).atan2(m[0] - c[0]),
+            }]
         }
         "spline" => {
             let mut pts = vec![];
@@ -541,9 +657,16 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
                 pts.push(b.s.pt(*q));
                 i += 1;
             }
-            let closed = e.val.get("closed").and_then(|v| v.as_bool()).unwrap_or(false);
+            let closed = e
+                .val
+                .get("closed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if pts.len() == 2 {
-                vec![Curve::Line { a: pts[0], b: pts[1] }]
+                vec![Curve::Line {
+                    a: pts[0],
+                    b: pts[1],
+                }]
             } else {
                 vec![Curve::Interp { pts, closed }]
             }
@@ -609,7 +732,14 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
                 let e = d(p, q);
                 return Some(e[0].hypot(e[1]));
             }
-            let (p, l) = if b.is_line(&o[1]) { (b.pt(&o[0]).or_else(|_| b.line(&o[0]).map(|l| l.0)).ok()?, b.line(&o[1]).ok()?) } else { (b.pt(&o[1]).ok()?, b.line(&o[0]).ok()?) };
+            let (p, l) = if b.is_line(&o[1]) {
+                (
+                    b.pt(&o[0]).or_else(|_| b.line(&o[0]).map(|l| l.0)).ok()?,
+                    b.line(&o[1]).ok()?,
+                )
+            } else {
+                (b.pt(&o[1]).ok()?, b.line(&o[0]).ok()?)
+            };
             Some(side(b, p, l).abs())
         }
         "distance_x" => ends().map(|(p, q)| d(p, q)[0]),
@@ -617,7 +747,11 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
         "radius" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1)),
         "diameter" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1) * 2.0),
         "angle" => {
-            let m = if o.len() > 1 { b.line(&o[1]).ok()? } else { (b.o, b.ax) };
+            let m = if o.len() > 1 {
+                b.line(&o[1]).ok()?
+            } else {
+                (b.o, b.ax)
+            };
             Some(line_angle(b, m, b.line(&o[0]).ok()?).abs())
         }
         _ => None,
@@ -625,9 +759,22 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
 }
 
 /// Adds the equations of one constraint. Returns the angle branch when it had to be chosen.
-fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)], val: &mut Option<f64>) -> Result<Option<i64>, String> {
+fn equations(
+    b: &mut B,
+    v: &Value,
+    o: &[String],
+    i: usize,
+    on_circle: &[(Pt, Pt)],
+    val: &mut Option<f64>,
+) -> Result<Option<i64>, String> {
     let ty = v["type"].as_str().ok_or("the constraint has no type")?;
-    let need = |n: usize| if o.len() >= n { Ok(()) } else { Err(format!("'{ty}' needs {n} element(s) in 'of'")) };
+    let need = |n: usize| {
+        if o.len() >= n {
+            Ok(())
+        } else {
+            Err(format!("'{ty}' needs {n} element(s) in 'of'"))
+        }
+    };
     if o.is_empty() {
         return Err(format!("'{ty}' has no elements in 'of'"));
     }
@@ -635,7 +782,9 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)
         if v["driven"].as_bool().unwrap_or(false) {
             return Ok(None);
         }
-        let d = b.scope.num(v.get("value").ok_or("the dimension has no value")?)?;
+        let d = b
+            .scope
+            .num(v.get("value").ok_or("the dimension has no value")?)?;
         *val = Some(d);
         let two = |b: &B| -> Result<(Pt, Pt), String> {
             if o.len() == 1 {
@@ -674,7 +823,14 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)
                 let (p, q) = two(b)?;
                 let k = (ty == "distance_y") as usize;
                 let s = sg(b.s.pt(q)[k] - b.s.pt(p)[k]);
-                b.s.add(if k == 0 { Res::DistX(p, q, s * d.abs()) } else { Res::DistY(p, q, s * d.abs()) }, i);
+                b.s.add(
+                    if k == 0 {
+                        Res::DistX(p, q, s * d.abs())
+                    } else {
+                        Res::DistY(p, q, s * d.abs())
+                    },
+                    i,
+                );
             }
             "radius" | "diameter" => {
                 if d <= 0.0 {
@@ -684,7 +840,14 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)
                 for r in o {
                     let (_, q) = b.circle(r)?;
                     match sh {
-                        None => b.s.add(if ty == "radius" { Res::Radius(q, d) } else { Res::Diameter(q, d) }, i),
+                        None => b.s.add(
+                            if ty == "radius" {
+                                Res::Radius(q, d)
+                            } else {
+                                Res::Diameter(q, d)
+                            },
+                            i,
+                        ),
                         Some(f) => b.s.add(Res::EqRad(f, q), i),
                     }
                     sh.get_or_insert(q);
@@ -692,13 +855,25 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)
             }
             _ => {
                 let l = b.line(&o[0])?;
-                let m = if o.len() > 1 { b.line(&o[1])? } else { (b.o, b.ax) };
+                let m = if o.len() > 1 {
+                    b.line(&o[1])?
+                } else {
+                    (b.o, b.ax)
+                };
                 let (l, m) = if o.len() > 1 { (l, m) } else { (m, l) };
                 let cur = line_angle(b, l, m);
                 let t = norm180(d);
                 let cand = [t, -t, 180.0 - t, t - 180.0];
                 let sense = v["sense"].as_i64();
-                let k = sense.filter(|k| (0..4).contains(k)).unwrap_or_else(|| (0..4).min_by(|a, b| norm180(cand[*a as usize] - cur).abs().total_cmp(&norm180(cand[*b as usize] - cur).abs())).unwrap());
+                let k = sense.filter(|k| (0..4).contains(k)).unwrap_or_else(|| {
+                    (0..4)
+                        .min_by(|a, b| {
+                            norm180(cand[*a as usize] - cur)
+                                .abs()
+                                .total_cmp(&norm180(cand[*b as usize] - cur).abs())
+                        })
+                        .unwrap()
+                });
                 b.s.add(Res::Angle(l.0, l.1, m.0, m.1, cand[k as usize]), i);
                 return Ok(sense.is_none().then_some(k));
             }
@@ -862,8 +1037,29 @@ fn half(v: &Value) -> Value {
 
 impl<'a> Maker<'a> {
     pub fn new(ents: Items, cons: Items, scope: &'a Scope, tag: &str) -> Maker<'a> {
-        let max = |l: &Items| l.iter().filter_map(|(k, _)| k[1..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<usize>().ok()).max().unwrap_or(0) + 1;
-        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![] }
+        let max = |l: &Items| {
+            l.iter()
+                .filter_map(|(k, _)| {
+                    k[1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect::<String>()
+                        .parse::<usize>()
+                        .ok()
+                })
+                .max()
+                .unwrap_or(0)
+                + 1
+        };
+        Maker {
+            next_e: max(&ents),
+            next_c: max(&cons),
+            ents,
+            cons,
+            scope,
+            tag: tag.into(),
+            made: vec![],
+        }
     }
     pub fn ent(&mut self, v: Value) -> String {
         let id = format!("e{}{}", self.next_e, self.tag);
@@ -888,7 +1084,10 @@ impl<'a> Maker<'a> {
         self.scope.num(v).map_err(|e| format!("'{what}': {e}"))
     }
     fn xy(&self, v: &Value, what: &str) -> Result<[f64; 2], String> {
-        let a = v.as_array().filter(|a| a.len() >= 2).ok_or_else(|| format!("'{what}' must be [x, y]"))?;
+        let a = v
+            .as_array()
+            .filter(|a| a.len() >= 2)
+            .ok_or_else(|| format!("'{what}' must be [x, y]"))?;
         Ok([self.num(&a[0], what)?, self.num(&a[1], what)?])
     }
     /// Ties a point to given coordinates with dimensions from the origin.
@@ -899,7 +1098,10 @@ impl<'a> Maker<'a> {
             self.con("coincident", &[p, "o"], None);
             return Ok(());
         }
-        for (k, (dim, zero)) in [("distance_x", "vertical"), ("distance_y", "horizontal")].into_iter().enumerate() {
+        for (k, (dim, zero)) in [("distance_x", "vertical"), ("distance_y", "horizontal")]
+            .into_iter()
+            .enumerate()
+        {
             if lit0(&at[k]) || c[k].abs() < 1e-9 {
                 self.con(zero, &["o", p], None);
             } else {
@@ -920,7 +1122,13 @@ impl<'a> Maker<'a> {
         let dims = s["dims"].as_bool().unwrap_or(true);
         let cst = s["construction"].as_bool().unwrap_or(false);
         let first = self.ents.len();
-        let get = |k: &[&str]| k.iter().map(|k| &s[*k]).find(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
+        let get = |k: &[&str]| {
+            k.iter()
+                .map(|k| &s[*k])
+                .find(|v| !v.is_null())
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
         let base = |v: Value| {
             let mut v = v;
             if cst {
@@ -1188,13 +1396,25 @@ impl<'a> Maker<'a> {
         let shape = |m: &Self, v: &Value| -> Option<Curve> {
             let p = |k: &str| m.xy(&v[k], k).ok();
             match v["type"].as_str()? {
-                "line" => Some(Curve::Line { a: p("a")?, b: p("b")? }),
-                "circle" => Some(Curve::Circle { c: p("c")?, r: m.num(&v["r"], "r").ok()? }),
+                "line" => Some(Curve::Line {
+                    a: p("a")?,
+                    b: p("b")?,
+                }),
+                "circle" => Some(Curve::Circle {
+                    c: p("c")?,
+                    r: m.num(&v["r"], "r").ok()?,
+                }),
                 "arc" => Some(arc_from(p("c")?, p("a")?, p("b")?)),
                 _ => None,
             }
         };
-        let me = self.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1.clone();
+        let me = self
+            .ents
+            .iter()
+            .find(|e| e.0 == id)
+            .ok_or_else(|| format!("no sketch entity '{id}'"))?
+            .1
+            .clone();
         let cur = shape(self, &me).ok_or("only lines, arcs and circles can be trimmed")?;
         // parameter along the curve: 0..1 on a line, angle from the start on arcs and circles
         let (full, span) = match &cur {
@@ -1204,7 +1424,10 @@ impl<'a> Maker<'a> {
         };
         let par = |q: [f64; 2]| -> f64 {
             match &cur {
-                Curve::Line { a, b } => { let d = [b[0] - a[0], b[1] - a[1]]; ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]) }
+                Curve::Line { a, b } => {
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1])
+                }
                 Curve::Arc { c, a0, .. } => ((q[1] - c[1]).atan2(q[0] - c[0]) - a0).rem_euclid(TAU),
                 Curve::Circle { c, .. } => (q[1] - c[1]).atan2(q[0] - c[0]).rem_euclid(TAU),
                 _ => 0.0,
@@ -1213,13 +1436,19 @@ impl<'a> Maker<'a> {
         let point = |t: f64| -> [f64; 2] {
             match &cur {
                 Curve::Line { a, b } => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-                Curve::Arc { c, r, a0, .. } => [c[0] + r * (a0 + t).cos(), c[1] + r * (a0 + t).sin()],
+                Curve::Arc { c, r, a0, .. } => {
+                    [c[0] + r * (a0 + t).cos(), c[1] + r * (a0 + t).sin()]
+                }
                 Curve::Circle { c, r } => [c[0] + r * t.cos(), c[1] + r * t.sin()],
                 _ => [0.0; 2],
             }
         };
         let mut hits: Vec<(f64, String)> = vec![];
-        for (o, v) in self.ents.iter().filter(|e| e.0 != id && e.1["type"] != "point") {
+        for (o, v) in self
+            .ents
+            .iter()
+            .filter(|e| e.0 != id && e.1["type"] != "point")
+        {
             let Some(c) = shape(self, v) else { continue };
             for q in crossings(&cur, &c) {
                 let t = par(q);
@@ -1244,7 +1473,15 @@ impl<'a> Maker<'a> {
         let moved = |m: &mut Self, end: &str, h: &(f64, String), p: [f64; 2]| {
             let r = format!("{id}.{end}");
             m.ents.iter_mut().find(|e| e.0 == id).unwrap().1[end] = json!(p);
-            m.cons.retain(|(_, c)| !c["of"].as_array().is_some_and(|o| o.iter().any(|x| *x == r.as_str()) || (DIMS.contains(&c["type"].as_str().unwrap_or("")) && c["type"] == "distance" && o.len() == 1 && o[0] == id)));
+            m.cons.retain(|(_, c)| {
+                !c["of"].as_array().is_some_and(|o| {
+                    o.iter().any(|x| *x == r.as_str())
+                        || (DIMS.contains(&c["type"].as_str().unwrap_or(""))
+                            && c["type"] == "distance"
+                            && o.len() == 1
+                            && o[0] == id)
+                })
+            });
             m.con("coincident", &[&r, &h.1], None);
         };
         match (before, after, &cur) {
@@ -1261,7 +1498,11 @@ impl<'a> Maker<'a> {
                 for (_, k) in self.cons.iter_mut() {
                     if let Some(o) = k["of"].as_array_mut() {
                         for r in o.iter_mut() {
-                            if *r == id { *r = json!(n) } else if *r == format!("{id}.c").as_str() { *r = json!(format!("{n}.c")) }
+                            if *r == id {
+                                *r = json!(n)
+                            } else if *r == format!("{id}.c").as_str() {
+                                *r = json!(format!("{n}.c"))
+                            }
                         }
                     }
                 }
@@ -1277,7 +1518,9 @@ impl<'a> Maker<'a> {
                 let nb = format!("{n}.b");
                 for (_, k) in self.cons.iter_mut() {
                     if let Some(o) = k["of"].as_array_mut() {
-                        o.iter_mut().filter(|r| **r == old_b.as_str()).for_each(|r| *r = json!(nb));
+                        o.iter_mut()
+                            .filter(|r| **r == old_b.as_str())
+                            .for_each(|r| *r = json!(nb));
                     }
                 }
                 moved(self, "b", &x, point(x.0));
@@ -1295,11 +1538,20 @@ impl<'a> Maker<'a> {
 
     fn drop_ent(&mut self, id: &str) {
         self.ents.retain(|e| e.0 != id);
-        self.cons.retain(|(_, c)| c["of"].as_array().is_none_or(|o| !o.iter().any(|r| r.as_str().is_some_and(|r| r.split('.').next() == Some(id)))));
+        self.cons.retain(|(_, c)| {
+            c["of"].as_array().is_none_or(|o| {
+                !o.iter()
+                    .any(|r| r.as_str().is_some_and(|r| r.split('.').next() == Some(id)))
+            })
+        });
     }
 
     fn ent_of(&self, id: &str) -> Result<Value, String> {
-        self.ents.iter().find(|e| e.0 == id).map(|e| e.1.clone()).ok_or_else(|| format!("no sketch entity '{id}'"))
+        self.ents
+            .iter()
+            .find(|e| e.0 == id)
+            .map(|e| e.1.clone())
+            .ok_or_else(|| format!("no sketch entity '{id}'"))
     }
     /// Two points of a line, or of the x and y axes.
     fn axis_pts(&self, axis: &str) -> Result<([f64; 2], [f64; 2]), String> {
@@ -1309,7 +1561,9 @@ impl<'a> Maker<'a> {
             _ => {
                 let v = self.ent_of(axis)?;
                 if v["type"] != "line" {
-                    return Err(format!("the mirror line '{axis}' must be a line, or x or y"));
+                    return Err(format!(
+                        "the mirror line '{axis}' must be a line, or x or y"
+                    ));
                 }
                 Ok((self.xy(&v["a"], "a")?, self.xy(&v["b"], "b")?))
             }
@@ -1345,29 +1599,57 @@ impl<'a> Maker<'a> {
             let n = match v["type"].as_str().unwrap_or("") {
                 "line" => {
                     let n = self.ent(keep(json!({"type": "line", "a": m(self.xy(&v["a"], "a")?), "b": m(self.xy(&v["b"], "b")?)})));
-                    self.con("symmetric", &[&format!("{id}.a"), &format!("{n}.a"), axis], None);
-                    self.con("symmetric", &[&format!("{id}.b"), &format!("{n}.b"), axis], None);
+                    self.con(
+                        "symmetric",
+                        &[&format!("{id}.a"), &format!("{n}.a"), axis],
+                        None,
+                    );
+                    self.con(
+                        "symmetric",
+                        &[&format!("{id}.b"), &format!("{n}.b"), axis],
+                        None,
+                    );
                     n
                 }
                 "circle" => {
-                    let n = self.ent(keep(json!({"type": "circle", "c": m(self.xy(&v["c"], "c")?), "r": v["r"]})));
+                    let n = self.ent(keep(
+                        json!({"type": "circle", "c": m(self.xy(&v["c"], "c")?), "r": v["r"]}),
+                    ));
                     self.con("symmetric", &[id, &n, axis], None);
                     n
                 }
                 // a mirror image runs the other way round: its start is the image of the end
                 "arc" => {
                     let n = self.ent(keep(json!({"type": "arc", "c": m(self.xy(&v["c"], "c")?), "a": m(self.xy(&v["b"], "b")?), "b": m(self.xy(&v["a"], "a")?)})));
-                    self.con("symmetric", &[&format!("{id}.c"), &format!("{n}.c"), axis], None);
-                    self.con("symmetric", &[&format!("{id}.a"), &format!("{n}.b"), axis], None);
-                    self.con("symmetric", &[&format!("{id}.b"), &format!("{n}.a"), axis], None);
+                    self.con(
+                        "symmetric",
+                        &[&format!("{id}.c"), &format!("{n}.c"), axis],
+                        None,
+                    );
+                    self.con(
+                        "symmetric",
+                        &[&format!("{id}.a"), &format!("{n}.b"), axis],
+                        None,
+                    );
+                    self.con(
+                        "symmetric",
+                        &[&format!("{id}.b"), &format!("{n}.a"), axis],
+                        None,
+                    );
                     n
                 }
                 "point" => {
-                    let n = self.ent(keep(json!({"type": "point", "p": m(self.xy(&v["p"], "p")?)})));
+                    let n = self.ent(keep(
+                        json!({"type": "point", "p": m(self.xy(&v["p"], "p")?)}),
+                    ));
                     self.con("symmetric", &[id, &n, axis], None);
                     n
                 }
-                t => return Err(format!("'{id}' is a {t}: mirror takes lines, arcs, circles and points")),
+                t => {
+                    return Err(format!(
+                        "'{id}' is a {t}: mirror takes lines, arcs, circles and points"
+                    ))
+                }
             };
             out.push(n);
         }
@@ -1403,25 +1685,64 @@ impl<'a> Maker<'a> {
         for id in ids {
             let v = self.ent_of(id)?;
             match v["type"].as_str().unwrap_or("") {
-                "line" => segs.push(Seg { id: id.clone(), line: true, a: self.xy(&v["a"], "a")?, b: self.xy(&v["b"], "b")?, c: [0.0; 2] }),
-                "arc" => segs.push(Seg { id: id.clone(), line: false, a: self.xy(&v["a"], "a")?, b: self.xy(&v["b"], "b")?, c: self.xy(&v["c"], "c")? }),
+                "line" => segs.push(Seg {
+                    id: id.clone(),
+                    line: true,
+                    a: self.xy(&v["a"], "a")?,
+                    b: self.xy(&v["b"], "b")?,
+                    c: [0.0; 2],
+                }),
+                "arc" => segs.push(Seg {
+                    id: id.clone(),
+                    line: false,
+                    a: self.xy(&v["a"], "a")?,
+                    b: self.xy(&v["b"], "b")?,
+                    c: self.xy(&v["c"], "c")?,
+                }),
                 "circle" => {
                     let r = self.num(&v["r"], "r")? + dist;
                     if r <= 0.0 {
-                        return Err(format!("the circle '{id}' is too small to shrink by {}", -dist));
+                        return Err(format!(
+                            "the circle '{id}' is too small to shrink by {}",
+                            -dist
+                        ));
                     }
                     let n = self.ent(json!({"type": "circle", "c": v["c"], "r": r}));
                     self.con("concentric", &[id, &n], None);
                     // the size follows the original's dimension when it has one
-                    let size = self.cons.iter().find(|(_, c)| (c["type"] == "diameter" || c["type"] == "radius") && c["of"].as_array().is_some_and(|o| o.len() == 1 && o[0] == id.as_str())).map(|(_, c)| (c["type"] == "diameter", c["value"].clone()));
+                    let size = self
+                        .cons
+                        .iter()
+                        .find(|(_, c)| {
+                            (c["type"] == "diameter" || c["type"] == "radius")
+                                && c["of"]
+                                    .as_array()
+                                    .is_some_and(|o| o.len() == 1 && o[0] == id.as_str())
+                        })
+                        .map(|(_, c)| (c["type"] == "diameter", c["value"].clone()));
                     if let Some((dia, v)) = size {
-                        let e = |v: &Value| match v { Value::String(x) => format!("({x})"), v => v.to_string() };
-                        let x = if dia { format!("{} + 2 * ({})", e(&v), e(d)) } else { format!("{} + ({})", e(&v), e(d)) };
-                        self.con(if dia { "diameter" } else { "radius" }, &[&n], Some(&json!(x)));
+                        let e = |v: &Value| match v {
+                            Value::String(x) => format!("({x})"),
+                            v => v.to_string(),
+                        };
+                        let x = if dia {
+                            format!("{} + 2 * ({})", e(&v), e(d))
+                        } else {
+                            format!("{} + ({})", e(&v), e(d))
+                        };
+                        self.con(
+                            if dia { "diameter" } else { "radius" },
+                            &[&n],
+                            Some(&json!(x)),
+                        );
                     }
                     out.push(n);
                 }
-                t => return Err(format!("'{id}' is a {t}: offset takes lines, arcs and circles")),
+                t => {
+                    return Err(format!(
+                        "'{id}' is a {t}: offset takes lines, arcs and circles"
+                    ))
+                }
             }
         }
         let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
@@ -1431,20 +1752,45 @@ impl<'a> Maker<'a> {
         while let Some(s0) = left.pop() {
             let mut ch = vec![(s0, false)];
             loop {
-                let end = { let (s, r) = ch.last().unwrap(); if *r { s.a } else { s.b } };
-                let Some(i) = left.iter().position(|s| near(s.a, end) || near(s.b, end)) else { break };
+                let end = {
+                    let (s, r) = ch.last().unwrap();
+                    if *r {
+                        s.a
+                    } else {
+                        s.b
+                    }
+                };
+                let Some(i) = left.iter().position(|s| near(s.a, end) || near(s.b, end)) else {
+                    break;
+                };
                 let s = left.remove(i);
                 let r = !near(s.a, end);
                 ch.push((s, r));
             }
             loop {
-                let start = { let (s, r) = &ch[0]; if *r { s.b } else { s.a } };
-                let Some(i) = left.iter().position(|s| near(s.a, start) || near(s.b, start)) else { break };
+                let start = {
+                    let (s, r) = &ch[0];
+                    if *r {
+                        s.b
+                    } else {
+                        s.a
+                    }
+                };
+                let Some(i) = left
+                    .iter()
+                    .position(|s| near(s.a, start) || near(s.b, start))
+                else {
+                    break;
+                };
                 let s = left.remove(i);
                 let r = near(s.a, start);
                 ch.insert(0, (s, r));
             }
-            let (s, e) = { let (s0, r0) = &ch[0]; let (s1, r1) = ch.last().unwrap(); (if *r0 { s0.b } else { s0.a }, if *r1 { s1.a } else { s1.b }) };
+            let (s, e) = {
+                let (s0, r0) = &ch[0];
+                let (s1, r1) = ch.last().unwrap();
+                (if *r0 { s0.b } else { s0.a }, if *r1 { s1.a } else { s1.b })
+            };
             let closed = ch.len() > 1 && near(s, e);
             chains.push((ch, closed));
         }
@@ -1458,11 +1804,20 @@ impl<'a> Maker<'a> {
                 if !x.0.line {
                     // the bulge of an arc counts too
                     let m = arc_mid(x.0.c, x.0.a, x.0.b);
-                    area += (p[0] * m[1] - m[0] * p[1]) + (m[0] * q[1] - q[0] * m[1]) - (p[0] * q[1] - q[0] * p[1]);
+                    area += (p[0] * m[1] - m[0] * p[1]) + (m[0] * q[1] - q[0] * m[1])
+                        - (p[0] * q[1] - q[0] * p[1]);
                 }
             }
             // right of travel is outside of a counter-clockwise outline; an open chain goes to its left
-            let k = if closed { if area >= 0.0 { dist } else { -dist } } else { -dist };
+            let k = if closed {
+                if area >= 0.0 {
+                    dist
+                } else {
+                    -dist
+                }
+            } else {
+                -dist
+            };
             let mut made: Vec<(String, bool, [f64; 2], [f64; 2])> = vec![];
             for x in &ch {
                 let (p, q) = ends(x);
@@ -1470,7 +1825,12 @@ impl<'a> Maker<'a> {
                     let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
                     let l = dx.hypot(dy).max(1e-12);
                     let n = [dy / l * k, -dx / l * k];
-                    made.push((String::new(), true, [p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]]));
+                    made.push((
+                        String::new(),
+                        true,
+                        [p[0] + n[0], p[1] + n[1]],
+                        [q[0] + n[0], q[1] + n[1]],
+                    ));
                 } else {
                     let c = x.0.c;
                     let r = (p[0] - c[0]).hypot(p[1] - c[1]);
@@ -1478,9 +1838,15 @@ impl<'a> Maker<'a> {
                     let ccw = !x.1;
                     let r2 = if ccw { r + k } else { r - k };
                     if r2 <= 1e-9 {
-                        return Err(format!("the arc '{}' is too small for an offset of {}", x.0.id, dist.abs()));
+                        return Err(format!(
+                            "the arc '{}' is too small for an offset of {}",
+                            x.0.id,
+                            dist.abs()
+                        ));
                     }
-                    let f = |p: [f64; 2]| [c[0] + (p[0] - c[0]) * r2 / r, c[1] + (p[1] - c[1]) * r2 / r];
+                    let f = |p: [f64; 2]| {
+                        [c[0] + (p[0] - c[0]) * r2 / r, c[1] + (p[1] - c[1]) * r2 / r]
+                    };
                     made.push((String::new(), false, f(p), f(q)));
                 }
             }
@@ -1493,7 +1859,12 @@ impl<'a> Maker<'a> {
                 if near(e, s) {
                     continue;
                 }
-                let m = if made[i].1 && made[j].1 { meet(made[i].2, made[i].3, made[j].2, made[j].3).unwrap_or([(e[0] + s[0]) / 2.0, (e[1] + s[1]) / 2.0]) } else { [(e[0] + s[0]) / 2.0, (e[1] + s[1]) / 2.0] };
+                let m = if made[i].1 && made[j].1 {
+                    meet(made[i].2, made[i].3, made[j].2, made[j].3)
+                        .unwrap_or([(e[0] + s[0]) / 2.0, (e[1] + s[1]) / 2.0])
+                } else {
+                    [(e[0] + s[0]) / 2.0, (e[1] + s[1]) / 2.0]
+                };
                 made[i].3 = m;
                 made[j].2 = m;
             }
@@ -1515,11 +1886,20 @@ impl<'a> Maker<'a> {
                 }
                 ids.push(id);
             }
-            let end = |i: usize, start: bool| -> String { let r = ch[i].1; format!("{}.{}", ids[i], if start != r { "a" } else { "b" }) };
+            let end = |i: usize, start: bool| -> String {
+                let r = ch[i].1;
+                format!("{}.{}", ids[i], if start != r { "a" } else { "b" })
+            };
             for i in 0..joins {
                 let j = (i + 1) % n;
                 self.con("coincident", &[&end(i, false), &end(j, true)], None);
-                let tang = self.cons.iter().any(|(_, c)| c["type"] == "tangent" && c["of"].as_array().is_some_and(|o| o.iter().any(|x| *x == ch[i].0.id.as_str()) && o.iter().any(|x| *x == ch[j].0.id.as_str())));
+                let tang = self.cons.iter().any(|(_, c)| {
+                    c["type"] == "tangent"
+                        && c["of"].as_array().is_some_and(|o| {
+                            o.iter().any(|x| *x == ch[i].0.id.as_str())
+                                && o.iter().any(|x| *x == ch[j].0.id.as_str())
+                        })
+                });
                 if tang {
                     self.con("tangent", &[&ids[i], &ids[j]], None);
                 }
@@ -1534,10 +1914,27 @@ impl<'a> Maker<'a> {
 
     /// Cuts the corner between two lines that share an end with a straight line, `d` from the corner along each
     /// (and `d2` along the second when given). The corner lives on as a point that the sizes measure from.
-    pub fn chamfer(&mut self, l1: &str, l2: &str, d: &Value, d2: Option<&Value>) -> Result<String, String> {
-        let (a1, a2) = (self.num(d, "d")?, match d2 { Some(x) => self.num(x, "d2")?, None => self.num(d, "d")? });
+    pub fn chamfer(
+        &mut self,
+        l1: &str,
+        l2: &str,
+        d: &Value,
+        d2: Option<&Value>,
+    ) -> Result<String, String> {
+        let (a1, a2) = (
+            self.num(d, "d")?,
+            match d2 {
+                Some(x) => self.num(x, "d2")?,
+                None => self.num(d, "d")?,
+            },
+        );
         let ends = |m: &Self, id: &str| -> Result<[[f64; 2]; 2], String> {
-            let v = &m.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1;
+            let v = &m
+                .ents
+                .iter()
+                .find(|e| e.0 == id)
+                .ok_or_else(|| format!("no sketch entity '{id}'"))?
+                .1;
             if v["type"] != "line" {
                 return Err(format!("'{id}' is not a line"));
             }
@@ -1558,7 +1955,10 @@ impl<'a> Maker<'a> {
             let v = [e[0] - c[0], e[1] - c[1]];
             let l = v[0].hypot(v[1]);
             if t >= l - 1e-9 {
-                return Err(format!("a chamfer of {t} is longer than a line it cuts ({})", (l * 1000.0).round() / 1000.0));
+                return Err(format!(
+                    "a chamfer of {t} is longer than a line it cuts ({})",
+                    (l * 1000.0).round() / 1000.0
+                ));
             }
             Ok([c[0] + v[0] / l * t, c[1] + v[1] / l * t])
         };
@@ -1568,12 +1968,21 @@ impl<'a> Maker<'a> {
             self.ents.iter_mut().find(|z| z.0 == id).unwrap().1[e] = json!(at);
         }
         let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
-        self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        self.cons.retain(|(_, c)| {
+            !(c["type"] == "coincident" && {
+                let o = &c["of"];
+                (o[0] == r1.as_str() && o[1] == r2.as_str())
+                    || (o[0] == r2.as_str() && o[1] == r1.as_str())
+            })
+        });
         // whatever held the corner holds the point that stands for it now
         let corner = self.ent(json!({"type": "point", "p": c, "construction": true}));
         for (_, k) in self.cons.iter_mut() {
             if let Some(f) = k["of"].as_array_mut() {
-                for x in f.iter_mut().filter(|x| **x == r1.as_str() || **x == r2.as_str()) {
+                for x in f
+                    .iter_mut()
+                    .filter(|x| **x == r1.as_str() || **x == r2.as_str())
+                {
                     *x = json!(corner);
                 }
             }
@@ -1601,14 +2010,22 @@ impl<'a> Maker<'a> {
         let l = d[0].hypot(d[1]).max(1e-12);
         let u = [d[0] / l, d[1] / l];
         // the line as a long ray beyond the end
-        let ray = Curve::Line { a: from, b: [from[0] + u[0] * 1e6, from[1] + u[1] * 1e6] };
+        let ray = Curve::Line {
+            a: from,
+            b: [from[0] + u[0] * 1e6, from[1] + u[1] * 1e6],
+        };
         let mut best: Option<([f64; 2], f64, String)> = None;
         for (o, w) in self.ents.iter().filter(|e| e.0 != id) {
             let p = |k: &str| self.xy(&w[k], k).ok();
             let c = match w["type"].as_str() {
                 Some("line") => p("a").zip(p("b")).map(|(a, b)| Curve::Line { a, b }),
-                Some("circle") => p("c").zip(self.num(&w["r"], "r").ok()).map(|(c, r)| Curve::Circle { c, r }),
-                Some("arc") => p("c").zip(p("a")).zip(p("b")).map(|((c, a), b)| arc_from(c, a, b)),
+                Some("circle") => p("c")
+                    .zip(self.num(&w["r"], "r").ok())
+                    .map(|(c, r)| Curve::Circle { c, r }),
+                Some("arc") => p("c")
+                    .zip(p("a"))
+                    .zip(p("b"))
+                    .map(|((c, a), b)| arc_from(c, a, b)),
                 _ => None,
             };
             let Some(c) = c else { continue };
@@ -1622,7 +2039,12 @@ impl<'a> Maker<'a> {
         let (q, _, other) = best.ok_or("nothing lies ahead of that end of the line")?;
         self.ents.iter_mut().find(|e| e.0 == id).unwrap().1[end] = json!(q);
         // a length would hold the line back: what it meets decides now
-        self.cons.retain(|(_, c)| !(c["type"] == "distance" && c["of"].as_array().is_some_and(|o| o.len() == 1 && o[0] == id)));
+        self.cons.retain(|(_, c)| {
+            !(c["type"] == "distance"
+                && c["of"]
+                    .as_array()
+                    .is_some_and(|o| o.len() == 1 && o[0] == id))
+        });
         self.con("coincident", &[&format!("{id}.{end}"), &other], None);
         Ok(())
     }
@@ -1631,7 +2053,12 @@ impl<'a> Maker<'a> {
     pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
         let rad = self.num(r, "radius")?;
         let ends = |m: &Self, id: &str| -> Result<[[f64; 2]; 2], String> {
-            let v = &m.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1;
+            let v = &m
+                .ents
+                .iter()
+                .find(|e| e.0 == id)
+                .ok_or_else(|| format!("no sketch entity '{id}'"))?
+                .1;
             if v["type"] != "line" {
                 return Err(format!("'{id}' is not a line"));
             }
@@ -1663,7 +2090,10 @@ impl<'a> Maker<'a> {
         if t > lu - 1e-9 || t > lv - 1e-9 {
             return Err(format!("radius {rad} does not fit between {l1} and {l2}"));
         }
-        let (a, b) = ([c[0] + u[0] * t, c[1] + u[1] * t], [c[0] + v[0] * t, c[1] + v[1] * t]);
+        let (a, b) = (
+            [c[0] + u[0] * t, c[1] + u[1] * t],
+            [c[0] + v[0] * t, c[1] + v[1] * t],
+        );
         let bis = [u[0] + v[0], u[1] + v[1]];
         let bl = bis[0].hypot(bis[1]);
         let h = rad / (th / 2.0).sin();
@@ -1674,10 +2104,24 @@ impl<'a> Maker<'a> {
             v[e] = json!(p);
         }
         let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
-        self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        self.cons.retain(|(_, c)| {
+            !(c["type"] == "coincident" && {
+                let o = &c["of"];
+                (o[0] == r1.as_str() && o[1] == r2.as_str())
+                    || (o[0] == r2.as_str() && o[1] == r1.as_str())
+            })
+        });
         // dimensions keep measuring to the sharp corner, which lives on as a point
-        let (o1, o2) = (format!("{l1}.{}", end[1 - i]), format!("{l2}.{}", end[1 - k]));
-        let touches = |c: &Value| c["of"].as_array().is_some_and(|f| f.iter().any(|x| *x == r1.as_str() || *x == r2.as_str()) || (c["type"] == "distance" && f.len() == 1 && (f[0] == l1 || f[0] == l2)));
+        let (o1, o2) = (
+            format!("{l1}.{}", end[1 - i]),
+            format!("{l2}.{}", end[1 - k]),
+        );
+        let touches = |c: &Value| {
+            c["of"].as_array().is_some_and(|f| {
+                f.iter().any(|x| *x == r1.as_str() || *x == r2.as_str())
+                    || (c["type"] == "distance" && f.len() == 1 && (f[0] == l1 || f[0] == l2))
+            })
+        };
         if self.cons.iter().any(|(_, c)| touches(c)) {
             let p = self.ent(json!({"type": "point", "p": c}));
             for (_, c) in self.cons.iter_mut().filter(|(_, c)| touches(c)) {
@@ -1685,7 +2129,15 @@ impl<'a> Maker<'a> {
                 c["of"] = if c["type"] == "distance" && f.len() == 1 {
                     json!([if f[0] == l1 { &o1 } else { &o2 }, p])
                 } else {
-                    f.into_iter().map(|x| if x == r1.as_str() || x == r2.as_str() { json!(p) } else { x }).collect()
+                    f.into_iter()
+                        .map(|x| {
+                            if x == r1.as_str() || x == r2.as_str() {
+                                json!(p)
+                            } else {
+                                x
+                            }
+                        })
+                        .collect()
                 };
             }
             self.con("coincident", &[&p, l1], None);
@@ -1693,7 +2145,11 @@ impl<'a> Maker<'a> {
         }
         // counter-clockwise from a to b
         let cross = (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-        let (pa, pb, ra, rb) = if cross > 0.0 { (a, b, &r1, &r2) } else { (b, a, &r2, &r1) };
+        let (pa, pb, ra, rb) = if cross > 0.0 {
+            (a, b, &r1, &r2)
+        } else {
+            (b, a, &r2, &r1)
+        };
         let arc = self.ent(json!({"type": "arc", "c": o, "a": pa, "b": pb}));
         self.con("coincident", &[&format!("{arc}.a"), ra], None);
         self.con("coincident", &[&format!("{arc}.b"), rb], None);
@@ -1713,7 +2169,13 @@ fn crossings(x: &Curve, y: &Curve) -> Vec<[f64; 2]> {
         Curve::Arc { c, r, .. } => Some((*c, *r)),
         _ => None,
     };
-    let line = |c: &Curve| if let Curve::Line { a, b } = c { Some((*a, *b)) } else { None };
+    let line = |c: &Curve| {
+        if let Curve::Line { a, b } = c {
+            Some((*a, *b))
+        } else {
+            None
+        }
+    };
     let mut p: Vec<[f64; 2]> = vec![];
     match (line(x), line(y), circ(x), circ(y)) {
         (Some((a, b)), Some((c, d)), ..) => {
@@ -1743,15 +2205,26 @@ fn crossings(x: &Curve, y: &Curve) -> Vec<[f64; 2]> {
                 let a = (l * l + r * r - q * q) / (2.0 * l);
                 let h = (r * r - a * a).max(0.0).sqrt();
                 for s in [h, -h] {
-                    p.push([c[0] + (v[0] * a - v[1] * s) / l, c[1] + (v[1] * a + v[0] * s) / l]);
+                    p.push([
+                        c[0] + (v[0] * a - v[1] * s) / l,
+                        c[1] + (v[1] * a + v[0] * s) / l,
+                    ]);
                 }
             }
         }
         _ => {}
     }
     let on = |c: &Curve, q: &[f64; 2]| match c {
-        Curve::Line { a, b } => { let d = [b[0] - a[0], b[1] - a[1]]; let t = ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-18); (-1e-7..=1.0 + 1e-7).contains(&t) }
-        Curve::Arc { c, a0, a1, .. } => ((q[1] - c[1]).atan2(q[0] - c[0]) - a0 + 1e-7).rem_euclid(std::f64::consts::TAU) <= a1 - a0 + 2e-7,
+        Curve::Line { a, b } => {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let t = ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1])
+                / (d[0] * d[0] + d[1] * d[1]).max(1e-18);
+            (-1e-7..=1.0 + 1e-7).contains(&t)
+        }
+        Curve::Arc { c, a0, a1, .. } => {
+            ((q[1] - c[1]).atan2(q[0] - c[0]) - a0 + 1e-7).rem_euclid(std::f64::consts::TAU)
+                <= a1 - a0 + 2e-7
+        }
         _ => true,
     };
     p.retain(|q| on(x, q) && on(y, q));
@@ -1767,8 +2240,14 @@ mod tests {
         let sc = Scope::default();
         // two crossing lines and a circle: the middle of the line inside the circle goes away
         let mut m = Maker::new(vec![], vec![], &sc, "");
-        let l = m.add(&json!({"type": "line", "a": [-20, 0], "b": [20, 0]})).unwrap()[0].clone();
-        let c = m.add(&json!({"type": "circle", "center": [0, 0], "r": 5, "dims": false})).unwrap()[0].clone();
+        let l = m
+            .add(&json!({"type": "line", "a": [-20, 0], "b": [20, 0]}))
+            .unwrap()[0]
+            .clone();
+        let c = m
+            .add(&json!({"type": "circle", "center": [0, 0], "r": 5, "dims": false}))
+            .unwrap()[0]
+            .clone();
         m.trim(&l, [1.0, 0.0]).unwrap();
         let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
         assert!(r.solved, "{:?}", r.errors);
@@ -1778,14 +2257,24 @@ mod tests {
         let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
         assert!(r.solved, "{:?}", r.errors);
         let a = r.ents.iter().find(|e| e.ty == "arc").unwrap();
-        let Curve::Arc { a0, a1, .. } = a.curves[0] else { panic!() };
-        assert!((((a0 + a1) / 2.0).sin() + 1.0).abs() < 1e-6, "the lower half is left");
+        let Curve::Arc { a0, a1, .. } = a.curves[0] else {
+            panic!()
+        };
+        assert!(
+            (((a0 + a1) / 2.0).sin() + 1.0).abs() < 1e-6,
+            "the lower half is left"
+        );
         m.trim(&l, [-10.0, 0.0]).unwrap();
         assert_eq!(m.ents.iter().filter(|e| e.1["type"] == "line").count(), 1);
     }
 
     fn run(shapes: Value, params: &[(&str, &str)]) -> (Solved, Items, Items) {
-        let sc = Scope::new(&params.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
+        let sc = Scope::new(
+            &params
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>(),
+        );
         let mut m = Maker::new(vec![], vec![], &sc, "");
         for s in shapes.as_array().unwrap() {
             m.add(s).unwrap();
@@ -1797,49 +2286,116 @@ mod tests {
     #[test]
     fn shapes_come_out_fully_defined() {
         for (name, s) in [
-            ("rect center", json!([{"type": "rect", "center": [0, 0], "w": "w", "h": 20}])),
-            ("rect corner", json!([{"type": "rect", "corner": [5, -7], "w": "w", "h": 20}])),
-            ("rect round", json!([{"type": "rect", "center": [3, 4], "w": "w", "h": 20, "r": 3}])),
-            ("rect round corner", json!([{"type": "rect", "corner": [0, 0], "w": "w", "h": 20, "r": 3}])),
-            ("rect turned", json!([{"type": "rect", "center": [3, 4], "w": "w", "h": 20, "angle": 30}])),
-            ("circle", json!([{"type": "circle", "center": [10, "w/2"], "d": 8}])),
-            ("hexagon af", json!([{"type": "polygon", "center": [0, 0], "n": 6, "af": 10}])),
-            ("pentagon", json!([{"type": "polygon", "center": [1, 2], "n": 5, "d": 10, "angle": 12}])),
-            ("slot", json!([{"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6}])),
-            ("slot diagonal", json!([{"type": "slot", "center": [3, 3], "length": 20, "angle": 35, "w": 6}])),
+            (
+                "rect center",
+                json!([{"type": "rect", "center": [0, 0], "w": "w", "h": 20}]),
+            ),
+            (
+                "rect corner",
+                json!([{"type": "rect", "corner": [5, -7], "w": "w", "h": 20}]),
+            ),
+            (
+                "rect round",
+                json!([{"type": "rect", "center": [3, 4], "w": "w", "h": 20, "r": 3}]),
+            ),
+            (
+                "rect round corner",
+                json!([{"type": "rect", "corner": [0, 0], "w": "w", "h": 20, "r": 3}]),
+            ),
+            (
+                "rect turned",
+                json!([{"type": "rect", "center": [3, 4], "w": "w", "h": 20, "angle": 30}]),
+            ),
+            (
+                "circle",
+                json!([{"type": "circle", "center": [10, "w/2"], "d": 8}]),
+            ),
+            (
+                "hexagon af",
+                json!([{"type": "polygon", "center": [0, 0], "n": 6, "af": 10}]),
+            ),
+            (
+                "pentagon",
+                json!([{"type": "polygon", "center": [1, 2], "n": 5, "d": 10, "angle": 12}]),
+            ),
+            (
+                "slot",
+                json!([{"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6}]),
+            ),
+            (
+                "slot diagonal",
+                json!([{"type": "slot", "center": [3, 3], "length": 20, "angle": 35, "w": 6}]),
+            ),
         ] {
             let (r, ..) = run(s, &[("w", "40 mm")]);
-            assert!(r.solved && r.dof == 0 && r.errors.is_empty(), "{name}: dof {} {:?}", r.dof, r.errors);
-            assert!(r.cons.iter().all(|c| c.problem.is_none()), "{name}: {:?}", r.cons.iter().filter(|c| c.problem.is_some()).collect::<Vec<_>>());
+            assert!(
+                r.solved && r.dof == 0 && r.errors.is_empty(),
+                "{name}: dof {} {:?}",
+                r.dof,
+                r.errors
+            );
+            assert!(
+                r.cons.iter().all(|c| c.problem.is_none()),
+                "{name}: {:?}",
+                r.cons
+                    .iter()
+                    .filter(|c| c.problem.is_some())
+                    .collect::<Vec<_>>()
+            );
             assert!(r.ents.iter().all(|e| e.fixed), "{name}");
         }
     }
 
     #[test]
     fn dimension_change_moves_geometry() {
-        let (_, e, c) = run(json!([{"type": "rect", "center": [0, 0], "w": "w", "h": 20, "r": 3}]), &[("w", "40")]);
+        let (_, e, c) = run(
+            json!([{"type": "rect", "center": [0, 0], "w": "w", "h": 20, "r": 3}]),
+            &[("w", "40")],
+        );
         let sc = Scope::new(&[("w".into(), "100".into())]);
         let r = solve(&e, &c, &sc, &|_| Err("".into()), None);
         assert!(r.solved, "{:?}", r.errors);
-        let xs: Vec<f64> = r.ents.iter().flat_map(|e| e.points.values().map(|p| p[0])).collect();
-        assert!((xs.iter().cloned().fold(0.0, f64::max) - 50.0).abs() < 1e-6, "{xs:?}");
+        let xs: Vec<f64> = r
+            .ents
+            .iter()
+            .flat_map(|e| e.points.values().map(|p| p[0]))
+            .collect();
+        assert!(
+            (xs.iter().cloned().fold(0.0, f64::max) - 50.0).abs() < 1e-6,
+            "{xs:?}"
+        );
     }
 
     #[test]
     fn dragging_keeps_constraints() {
         let sc = Scope::default();
         let mut m = Maker::new(vec![], vec![], &sc, "");
-        let l = m.add(&json!({"type": "line", "a": [0, 0], "b": [10, 0]})).unwrap()[0].clone();
+        let l = m
+            .add(&json!({"type": "line", "a": [0, 0], "b": [10, 0]}))
+            .unwrap()[0]
+            .clone();
         m.con("coincident", &[&format!("{l}.a"), "o"], None);
         m.con("distance", &[&l], Some(&json!(10)));
-        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("{l}.b"), [0.0, 30.0])));
+        let r = solve(
+            &m.ents,
+            &m.cons,
+            &sc,
+            &|_| Err("".into()),
+            Some((&format!("{l}.b"), [0.0, 30.0])),
+        );
         let p = r.ents[0].points["b"];
-        assert!((p[0].hypot(p[1]) - 10.0).abs() < 1e-7 && p[1] > 8.0, "{p:?}");
+        assert!(
+            (p[0].hypot(p[1]) - 10.0).abs() < 1e-7 && p[1] > 8.0,
+            "{p:?}"
+        );
     }
 
     #[test]
     fn expression_coordinates_are_driven() {
-        let (r, ..) = run(json!([{"type": "polyline", "closed": true, "pts": [[0, 0], ["w", 0], ["w", "w/2"], [0, "w/2"]]}]), &[("w", "30")]);
+        let (r, ..) = run(
+            json!([{"type": "polyline", "closed": true, "pts": [[0, 0], ["w", 0], ["w", "w/2"], [0, "w/2"]]}]),
+            &[("w", "30")],
+        );
         assert!(r.solved, "{:?}", r.errors);
         assert_eq!(r.ents[2].points["a"], [30.0, 15.0]);
     }
@@ -1847,7 +2403,10 @@ mod tests {
 
 /// Where two infinite lines through p1 p2 and q1 q2 meet.
 fn meet(p1: [f64; 2], p2: [f64; 2], q1: [f64; 2], q2: [f64; 2]) -> Option<[f64; 2]> {
-    let (r, s) = ([p2[0] - p1[0], p2[1] - p1[1]], [q2[0] - q1[0], q2[1] - q1[1]]);
+    let (r, s) = (
+        [p2[0] - p1[0], p2[1] - p1[1]],
+        [q2[0] - q1[0], q2[1] - q1[1]],
+    );
     let den = r[0] * s[1] - r[1] * s[0];
     if den.abs() < 1e-12 {
         return None;
@@ -1858,7 +2417,10 @@ fn meet(p1: [f64; 2], p2: [f64; 2], q1: [f64; 2], q2: [f64; 2]) -> Option<[f64; 
 
 fn arc_mid(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     let r = (a[0] - c[0]).hypot(a[1] - c[1]);
-    let (t0, mut t1) = ((a[1] - c[1]).atan2(a[0] - c[0]), (b[1] - c[1]).atan2(b[0] - c[0]));
+    let (t0, mut t1) = (
+        (a[1] - c[1]).atan2(a[0] - c[0]),
+        (b[1] - c[1]).atan2(b[0] - c[0]),
+    );
     if t1 <= t0 {
         t1 += std::f64::consts::TAU;
     }

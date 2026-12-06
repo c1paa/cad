@@ -121,7 +121,11 @@ pub fn overview(snap: &Snap, d: &Doc, full: bool, only: Option<&str>) -> Value {
         })
         .collect();
     let mut o = json!({"doc": d.id, "name": v.name, "file": *d.path.lock(), "params": params, "components": comps});
-    let open: Vec<&Value> = v.comments.iter().filter(|c| c["resolved"] != true).collect();
+    let open: Vec<&Value> = v
+        .comments
+        .iter()
+        .filter(|c| c["resolved"] != true)
+        .collect();
     if !open.is_empty() {
         o["open_comments"] = json!(open);
     }
@@ -132,9 +136,19 @@ fn doc_new(c: &Cx, a: &Value) -> R<Reply> {
     let name = a["name"].as_str().unwrap_or("Untitled");
     let path = a["path"].as_str().map(|p| {
         let p = expand(p);
-        if p.is_dir() { p.join(format!("{name}.tenon")) } else if p.extension().is_none() { p.with_extension("tenon") } else { p }
+        if p.is_dir() {
+            p.join(format!("{name}.tenon"))
+        } else if p.extension().is_none() {
+            p.with_extension("tenon")
+        } else {
+            p
+        }
     });
-    if let Some(p) = path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(p) = path
+        .as_ref()
+        .and_then(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let d = c.e.new_doc(name, path)?;
@@ -144,7 +158,9 @@ fn doc_new(c: &Cx, a: &Value) -> R<Reply> {
 
 fn doc_open(c: &Cx, a: &Value) -> R<Reply> {
     let p = expand(a["path"].as_str().unwrap_or(""));
-    if p.extension().is_some_and(|e| !e.eq_ignore_ascii_case("tenon")) {
+    if p.extension()
+        .is_some_and(|e| !e.eq_ignore_ascii_case("tenon"))
+    {
         return Err("doc_open reads .tenon files; use import_file for other formats".into());
     }
     let d = c.e.open(&p)?;
@@ -161,11 +177,24 @@ fn doc_list(c: &Cx, _: &Value) -> R<Reply> {
             json!({"doc": d.id, "name": s.view.name, "file": *d.path.lock(), "components": s.view.comps.len(), "claims": *d.claims.lock()})
         })
         .collect();
-    let agents: Vec<Value> = c.e.agents.lock().iter().map(|(n, t)| json!({"name": n, "idle_s": t.elapsed().as_secs()})).collect();
+    let agents: Vec<Value> =
+        c.e.agents
+            .lock()
+            .iter()
+            .map(|(n, t)| json!({"name": n, "idle_s": t.elapsed().as_secs()}))
+            .collect();
     let mut drafts = vec![];
     if let Ok(r) = std::fs::read_dir(c.e.dir.join("drafts")) {
-        for f in r.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "tenon")) {
-            let id = f.path().file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        for f in r
+            .flatten()
+            .filter(|f| f.path().extension().is_some_and(|e| e == "tenon"))
+        {
+            let id = f
+                .path()
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             if !docs.contains_key(&id) {
                 drafts.push(json!(f.path()));
             }
@@ -177,8 +206,18 @@ fn doc_list(c: &Cx, _: &Value) -> R<Reply> {
 fn doc_overview(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
-    let only = if a["component"].is_null() { None } else { Some(comp_id(&s.view, a)?) };
-    Ok(overview(&s, &d, a["full"].as_bool().unwrap_or(only.is_some()), only.as_deref()).into())
+    let only = if a["component"].is_null() {
+        None
+    } else {
+        Some(comp_id(&s.view, a)?)
+    };
+    Ok(overview(
+        &s,
+        &d,
+        a["full"].as_bool().unwrap_or(only.is_some()),
+        only.as_deref(),
+    )
+    .into())
 }
 
 fn doc_save(c: &Cx, a: &Value) -> R<Reply> {
@@ -191,15 +230,23 @@ fn doc_save(c: &Cx, a: &Value) -> R<Reply> {
             } else if p.extension().is_none() {
                 p = p.with_extension("tenon");
             }
-            if p.exists() && *d.path.lock() != std::fs::canonicalize(&p).ok() && a["overwrite"].as_bool() != Some(true) {
-                return Err(format!("{} already exists; pass overwrite: true to replace it", p.display()));
+            if p.exists()
+                && *d.path.lock() != std::fs::canonicalize(&p).ok()
+                && a["overwrite"].as_bool() != Some(true)
+            {
+                return Err(format!(
+                    "{} already exists; pass overwrite: true to replace it",
+                    p.display()
+                ));
             }
             c.e.save_as(&d, &p)?;
         }
         None => c.e.save(&d)?,
     }
     if let Some(n) = a["name"].as_str() {
-        c.e.edit(&d, "rename document", c.by(), |_, _| Ok((vec![set(META, "name", json!(n))], ())))?;
+        c.e.edit(&d, "rename document", c.by(), |_, _| {
+            Ok((vec![set(META, "name", json!(n))], ()))
+        })?;
     }
     Ok(json!({"file": d.path.lock().clone().unwrap_or_else(|| c.e.draft_path(&d)), "draft": d.path.lock().is_none()}).into())
 }
@@ -209,7 +256,9 @@ fn doc_copy(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let mut s = d.store.lock().clone();
     s.id = crate::doc::rand_id(12);
-    let name = a["name"].as_str().map_or_else(|| format!("{} copy", d.snap().view.name), String::from);
+    let name = a["name"]
+        .as_str()
+        .map_or_else(|| format!("{} copy", d.snap().view.name), String::from);
     s.commit("name", c.by(), vec![set(META, "name", json!(name))]);
     let n = c.e.insert_doc(s, None);
     n.touch();
@@ -241,7 +290,15 @@ fn doc_merge(c: &Cx, a: &Value) -> R<Reply> {
     }
     let n = c.e.merge(&d, &o, "merge another copy");
     let s = d.snap();
-    let bad: Vec<Value> = s.results.iter().flat_map(|(c, r)| r.status.iter().filter(|s| s.state == "error").map(move |s| json!({"component": c, "feature": s.id, "message": s.messages.first()}))).collect();
+    let bad: Vec<Value> = s
+        .results
+        .iter()
+        .flat_map(|(c, r)| {
+            r.status.iter().filter(|s| s.state == "error").map(
+                move |s| json!({"component": c, "feature": s.id, "message": s.messages.first()}),
+            )
+        })
+        .collect();
     Ok(json!({"changes_taken": n, "features_with_errors": bad}).into())
 }
 
@@ -281,7 +338,13 @@ fn version(c: &Cx, a: &Value) -> R<Reply> {
         }
         "restore" => {
             let s = d.snap();
-            let v = s.view.versions.iter().find(|v| v["id"] == name || v["name"] == name).ok_or_else(|| format!("no version '{name}'"))?.clone();
+            let v = s
+                .view
+                .versions
+                .iter()
+                .find(|v| v["id"] == name || v["name"] == name)
+                .ok_or_else(|| format!("no version '{name}'"))?
+                .clone();
             let n = super::branch::restore(c, &d, &v)?;
             Ok(json!({"restored": v["name"], "changes": n}).into())
         }
@@ -290,9 +353,14 @@ fn version(c: &Cx, a: &Value) -> R<Reply> {
             if name.is_empty() {
                 return Err("compare needs 'name': the version to compare with; 'with' is the other side, default the document now".into());
             }
-            Ok(super::branch::compare_versions(c, &d, name, a["with"].as_str().unwrap_or("")).map(Reply::from)?)
+            Ok(
+                super::branch::compare_versions(c, &d, name, a["with"].as_str().unwrap_or(""))
+                    .map(Reply::from)?,
+            )
         }
-        x => Err(format!("unknown action '{x}' (save, restore, list, compare)")),
+        x => Err(format!(
+            "unknown action '{x}' (save, restore, list, compare)"
+        )),
     }
 }
 
@@ -355,7 +423,15 @@ fn params_set(c: &Cx, a: &Value) -> R<Reply> {
     }
     let s = d.snap();
     let o = overview(&s, &d, false, Some("-"));
-    let bad: Vec<Value> = s.results.iter().flat_map(|(c, r)| r.status.iter().filter(|s| s.state == "error").map(move |s| json!({"component": c, "feature": s.id, "message": s.messages.first()}))).collect();
+    let bad: Vec<Value> = s
+        .results
+        .iter()
+        .flat_map(|(c, r)| {
+            r.status.iter().filter(|s| s.state == "error").map(
+                move |s| json!({"component": c, "feature": s.id, "message": s.messages.first()}),
+            )
+        })
+        .collect();
     let mut r = json!({"params": o["params"]});
     if !bad.is_empty() {
         r["features_with_errors"] = json!(bad);
@@ -369,7 +445,11 @@ fn import_file(c: &Cx, a: &Value) -> R<Reply> {
         Ok(d) if a["new_doc"].as_bool() != Some(true) => d,
         Err(e) if !a["doc"].is_null() => return Err(e),
         _ => {
-            let d = c.e.new_doc(&p.file_stem().map_or("Imported".into(), |s| s.to_string_lossy().into_owned()), None)?;
+            let d = c.e.new_doc(
+                &p.file_stem()
+                    .map_or("Imported".into(), |s| s.to_string_lossy().into_owned()),
+                None,
+            )?;
             *c.s.doc.lock() = Some(d.id.clone());
             d
         }
@@ -397,7 +477,16 @@ fn comment(c: &Cx, a: &Value) -> R<Reply> {
     if let Some(t) = a["text"].as_str() {
         c.e.edit(&d, "comment", c.by(), |s, _| {
             let id = s.new_id("note", &[]);
-            Ok((vec![set(&id, "kind", json!("comment")), set(&id, "text", json!(t)), set(&id, "by", json!(c.by())), set(&id, "time", json!(now_ms())), set(&id, "on", a["on"].clone())], ()))
+            Ok((
+                vec![
+                    set(&id, "kind", json!("comment")),
+                    set(&id, "text", json!(t)),
+                    set(&id, "by", json!(c.by())),
+                    set(&id, "time", json!(now_ms())),
+                    set(&id, "on", a["on"].clone()),
+                ],
+                (),
+            ))
         })?;
     }
     Ok(json!({"comments": d.snap().view.comments}).into())
