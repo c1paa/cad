@@ -1,0 +1,99 @@
+// Run against an isolated Tenon instance: node tests/workspace.mjs <serve URL> [screenshot directory]
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const [, , url, shots] = process.argv;
+assert.ok(url, "Pass the address printed by tenon serve");
+if (shots) await mkdir(shots, { recursive: true });
+const browser = await chromium.launch();
+const errors = [];
+const run = (page, tool, args) => page.evaluate(([n, a]) => window.__tenon.S.run(n, a), [tool, args]);
+const shot = (page, name) => shots && page.screenshot({ path: join(shots, name + ".png") });
+const within = async (control, page) => {
+  const b = await control.boundingBox(), viewport = page.viewportSize();
+  assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= viewport.width + 1 && b.y + b.height <= viewport.height + 1, JSON.stringify(b));
+};
+try {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: "en-US", colorScheme: "light" });
+  page.on("pageerror", e => errors.push(e.message));
+  await page.goto(url);
+  const start = page.getByRole("button", { name: /New design/ });
+  await start.waitFor();
+  await shot(page, "01-start");
+  await start.click();
+  await page.getByText("New operations appear here").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Save", exact: true }).isEnabled());
+  console.log("ok   New design, empty timeline and Save");
+
+  await page.getByRole("button", { name: "Search commands", exact: true }).click();
+  await page.locator(".pal input").fill("extrude");
+  await page.locator(".pal button").filter({ hasText: "Extrude" }).first().waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".pal").waitFor({ state: "hidden" });
+  const solid = page.getByRole("tab", { name: "Solid", exact: true });
+  await solid.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getByRole("tab", { name: "Surfaces", exact: true }).getAttribute("aria-selected"), "true");
+  await page.keyboard.press("Home");
+  assert.equal(await solid.getAttribute("aria-selected"), "true");
+  assert.equal(await page.locator('.tb[data-id="extrude"] .tb-label').textContent(), "Extrude");
+  await page.getByRole("button", { name: "More commands: Create", exact: true }).click();
+  await page.locator(".menu").getByRole("button", { name: /Thicken/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".menu").waitFor({ state: "hidden" });
+  console.log("ok   Search, keyboard workspace navigation and ribbon overflow");
+
+  const sketch = await run(page, "sketch", { plane: "XY", name: "Mount sketch", shapes: [{ type: "rect", center: [0, 0], w: 70, h: 45 }, { type: "circle", center: [17, 0], d: 12 }, { type: "circle", center: [-17, 0], d: 12 }] });
+  await run(page, "feature_add", { type: "extrude", name: "Mount plate", params: { profile: "Mount sketch", distance: 9 } });
+  await page.waitForFunction(() => window.__view?.bodies?.children?.length > 0);
+  await page.locator('.fi[title^="Mount plate"]').waitFor();
+  const collapse = page.getByRole("button", { name: "Collapse model tree", exact: true });
+  await collapse.click();
+  assert.equal(await page.getByRole("button", { name: "Expand model tree", exact: true }).getAttribute("aria-expanded"), "false");
+  assert.ok(!(await page.locator("#model-tree").isVisible()));
+  await page.getByRole("button", { name: "Expand model tree", exact: true }).click();
+  assert.ok(await page.locator("#model-tree").isVisible());
+  assert.ok(await page.locator(".tree .ey").first().evaluate(el => Number(getComputedStyle(el).opacity) >= .8));
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await page.waitForTimeout(350);
+  await shot(page, "02-model");
+  console.log("ok   Real geometry, model tree and timeline");
+
+  await page.getByRole("tab", { name: "Simulation", exact: true }).click();
+  await page.locator('.tb[data-id="motion"]').getByText("Motion Study", { exact: true }).waitFor();
+  await page.locator('.tb[data-id="study"]').getByText("Strength", { exact: true }).waitFor();
+  await shot(page, "03-simulation");
+  await solid.click();
+
+  await page.setViewportSize({ width: 850, height: 640 });
+  await page.evaluate(id => window.__tenon.C.editSketch(id), sketch.feature ?? sketch.id);
+  const finish = page.getByRole("button", { name: "Finish Sketch", exact: true });
+  await finish.waitFor();
+  await within(finish, page);
+  await page.locator(".ribbon .grps").evaluate(e => e.scrollLeft = e.scrollWidth);
+  await within(finish, page);
+  await page.locator(".ribbon .grps").evaluate(e => e.scrollLeft = 0);
+  await shot(page, "04-sketch");
+  await finish.click();
+  await finish.waitFor({ state: "hidden" });
+  console.log("ok   Labeled Simulation tools and pinned Finish Sketch at 850 px");
+
+  const dark = await browser.newPage({ viewport: { width: 1000, height: 720 }, locale: "ru-RU", colorScheme: "dark" });
+  dark.on("pageerror", e => errors.push(e.message));
+  await dark.goto(url);
+  await dark.locator(".top").getByRole("button", { name: "Создать", exact: true }).click();
+  const ruSolid = dark.getByRole("tab", { name: "Тело", exact: true });
+  await ruSolid.waitFor();
+  await dark.locator(".browser-hd").getByText("Дерево модели", { exact: true }).waitFor();
+  await dark.waitForFunction(() => document.documentElement.classList.contains("dark"));
+  await dark.locator('.tb[data-id="extrude"]').click();
+  await dark.locator(".pane.dlg").waitFor();
+  await within(dark.locator(".pane.dlg"), dark);
+  await shot(dark, "05-dark-ru");
+  assert.deepEqual(errors, []);
+  console.log("ok   Russian dark theme and command panel laid out without page errors");
+} finally {
+  await browser.close();
+}
