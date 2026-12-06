@@ -216,7 +216,7 @@ export async function measure(l: Sel[]) {
 export function startStudy() {
   endCommand();
   const st = S.doc.value?.studies?.[0]?.p;
-  S.cmd.value = { kind: "study", comp: S.active.value.comp, field: st ? null : "support", supports: st?.supports ?? [], loads: st?.loads ?? [], quality: st?.quality ?? "normal", result: null, scale: 0 };
+  S.cmd.value = { kind: "study", comp: S.active.value.comp, field: st ? null : "support", supports: st?.supports ?? [], loads: st?.loads ?? [], quality: st?.quality ?? "normal", result: null, scale: 0, modes: st?.modes ?? 0 };
 }
 export function startMotion() {
   endCommand();

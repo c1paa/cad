@@ -51,6 +51,8 @@ pub struct Problem {
     pub gravity: DVec3,
     /// wanted number of cells
     pub cells: usize,
+    /// how many natural frequencies to find; 0 for the static answer to the loads
+    pub modes: usize,
 }
 
 /// Surface with results in every point, for pictures and for finding the worst place.
@@ -82,6 +84,8 @@ pub struct Answer {
     pub applied: DVec3,
     /// N mm, work of the loads: grows towards the exact value when the grid is refined
     pub energy: f64,
+    /// natural frequencies in Hz, lowest first, with how the surface moves in each (largest movement 1)
+    pub modes: Vec<(f64, Vec<[f32; 3]>)>,
 }
 
 const N: usize = 27;
@@ -648,11 +652,13 @@ pub fn solve(p: &Problem) -> R<Answer> {
             }
         }
     }
+    // how much of a cell each node stands for: all positive for these functions, so masses can be lumped
+    let w27 = { let mut w = [0.0; N]; for a in G3 { for b in G3 { for c in G3 { let s = shape([a.0, b.0, c.0], g.h); (0..N).for_each(|i| w[i] += s.n[i] * a.1 * b.1 * c.1); } } } w };
     if p.gravity != DVec3::ZERO {
         // the weight of a cell acts in its middle: exact enough for a smooth load
-        let w27 = { let mut w = [0.0; N]; for a in G3 { for b in G3 { for c in G3 { let s = shape([a.0, b.0, c.0], g.h); (0..N).for_each(|i| w[i] += s.n[i] * a.1 * b.1 * c.1); } } } w };
         for c in &cells {
-            let f = p.gravity * (p.parts[c.mat].2.density * 1e-6 * h3 * c.part);
+            // g/cm3 to t/mm3: with mm/s2 that gives newtons
+            let f = p.gravity * (p.parts[c.mat].2.density * 1e-9 * h3 * c.part);
             applied += f;
             for (l, nd) in c.nodes.iter().enumerate() {
                 for d in 0..3 {
@@ -722,8 +728,26 @@ pub fn solve(p: &Problem) -> R<Answer> {
 
     let mut colours = vec![vec![]; 8];
     cells.iter().enumerate().for_each(|(i, c)| colours[c.at[0] % 2 + 2 * (c.at[1] % 2) + 4 * (c.at[2] % 2)].push(i));
+    // lumped masses in tonnes, for vibration
+    let mass: Vec<f64> = if p.modes > 0 {
+        let mut m = vec![0.0; lat.len()];
+        for c in &cells {
+            let w = p.parts[c.mat].2.density * 1e-9 * h3 * c.part;
+            c.nodes.iter().enumerate().for_each(|(l, nd)| m[*nd as usize] += w * w27[l]);
+        }
+        m
+    } else {
+        vec![]
+    };
     let sys = System { cells, full, colours, n: dof };
-    let (u, rounds) = cg(&sys, &rhs, &lat, nn)?;
+    let (u, rounds, eig) = cg(&sys, &lat, nn, |solve| {
+        if p.modes == 0 {
+            let (u, r) = solve(&rhs)?;
+            return Ok((u, r, vec![]));
+        }
+        let (e, r) = vibrate(dof, &mass, p.modes, solve)?;
+        Ok((vec![0.0; dof], r, e))
+    })?;
     let energy: f64 = u.par_iter().zip(&rhs).map(|(a, b)| a * b).sum();
 
     // --- stresses: known best inside the cells, carried to the surface by a polynomial through the neighbourhood
@@ -856,6 +880,25 @@ pub fn solve(p: &Problem) -> R<Answer> {
         fl.s.push(s);
         fl.near.push(b);
     }
+    let modes: Vec<(f64, Vec<[f32; 3]>)> = eig
+        .into_iter()
+        .map(|(f, v)| {
+            let mut d: Vec<[f32; 3]> = (0..fl.pos.len())
+                .into_par_iter()
+                .map(|i| {
+                    let x = glam::Vec3::from_array(fl.pos[i]).as_dvec3();
+                    let nr = glam::Vec3::from_array(fl.nrm[i]).as_dvec3();
+                    let Some((ci, q)) = cell_of(x, nr) else { return [0.0; 3] };
+                    let s = shape(q, g.h);
+                    let d: DVec3 = sys.cells[ci].nodes.iter().enumerate().map(|(l, nd)| { let k = 3 * *nd as usize; DVec3::new(v[k], v[k + 1], v[k + 2]) * s.n[l] }).sum();
+                    d.as_vec3().to_array()
+                })
+                .collect();
+            let top = d.iter().map(|x| glam::Vec3::from_array(*x).length()).fold(0.0f32, f32::max).max(1e-30);
+            d.iter_mut().for_each(|x| x.iter_mut().for_each(|c| *c /= top));
+            (f, d)
+        })
+        .collect();
     // what the supports carry
     let reactions = held
         .iter()
@@ -874,7 +917,7 @@ pub fn solve(p: &Problem) -> R<Answer> {
             f
         })
         .collect();
-    Ok(Answer { field: fl, cell: g.h, cells: sys.cells.len(), unknowns: dof, rounds, reactions, applied, energy })
+    Ok(Answer { field: fl, cell: g.h, cells: sys.cells.len(), unknowns: dof, rounds, reactions, applied, energy, modes })
 }
 
 fn stress(s: &Shape27, c: &Cell, u: &[f64], m: &Material) -> [f64; 6] {
@@ -897,7 +940,9 @@ fn mises(s: &[f64; 6]) -> f64 {
 
 /// Conjugate gradients. The linear functions of the cells are solved directly in every round, which carries forces
 /// through the whole part at once; the rest is smoothed node by node.
-fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>, usize)> {
+/// The preparation is done once; `run` may then solve for as many right sides as it needs.
+#[allow(clippy::type_complexity)]
+fn cg<T>(a: &System, lat: &[[usize; 3]], nn: [usize; 3], run: impl FnOnce(&dyn Fn(&[f64]) -> R<(Vec<f64>, usize)>) -> R<T>) -> R<T> {
     use faer::sparse::{SparseColMat, Triplet};
     // corners of cells are the unknowns of the coarse problem
     let mut coarse = vec![u32::MAX; lat.len()];
@@ -1072,6 +1117,7 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
         smooth(r, z, 0.9);
     };
     let dot = |x: &[f64], y: &[f64]| -> f64 { x.par_chunks(4096).zip(y.par_chunks(4096)).map(|(a, b)| a.iter().zip(b).map(|(p, q)| p * q).sum::<f64>()).sum() };
+    let one = |b: &[f64]| -> R<(Vec<f64>, usize)> {
     let n = a.n;
     let mut x = vec![0.0; n];
     let mut r = b.to_vec();
@@ -1100,6 +1146,148 @@ fn cg(a: &System, b: &[f64], lat: &[[usize; 3]], nn: [usize; 3]) -> R<(Vec<f64>,
         d.par_iter_mut().zip(&z).for_each(|(d, z)| *d = z + be * *d);
     }
     Err("the analysis does not settle: try a finer quality, or check for extremely thin walls".into())
+    };
+    run(&one)
+}
+
+/// The lowest natural frequencies by subspace iteration: a few vectors are pushed through the inverse of the
+/// stiffness again and again, and the best combinations of them are taken each round (Rayleigh-Ritz).
+/// Returns (Hz, the movement of every unknown) and the rounds of the solver in all.
+#[allow(clippy::type_complexity)]
+fn vibrate(dof: usize, mass: &[f64], modes: usize, solve: &dyn Fn(&[f64]) -> R<(Vec<f64>, usize)>) -> R<(Vec<(f64, Vec<f64>)>, usize)> {
+    let nv = (modes * 2).min(modes + 6).max(modes + 2);
+    let m = |i: usize| mass[i / 3];
+    let dot = |x: &[f64], y: &[f64]| -> f64 { x.par_iter().zip(y).map(|(a, b)| a * b).sum() };
+    // a fixed spread of starting vectors
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    let mut x: Vec<Vec<f64>> = (0..nv)
+        .map(|_| {
+            (0..dof)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+                })
+                .collect()
+        })
+        .collect();
+    let (mut rounds, mut old) = (0, vec![f64::INFINITY; nv]);
+    for _ in 0..40 {
+        let y: Vec<Vec<f64>> = x.iter().map(|v| v.par_iter().enumerate().map(|(i, a)| a * m(i)).collect()).collect();
+        let mut z = vec![];
+        for v in &y {
+            let (s, r) = solve(v)?;
+            rounds += r;
+            z.push(s);
+        }
+        let mz: Vec<Vec<f64>> = z.iter().map(|v| v.par_iter().enumerate().map(|(i, a)| a * m(i)).collect()).collect();
+        let mut kr = vec![vec![0.0; nv]; nv];
+        let mut mr = vec![vec![0.0; nv]; nv];
+        for i in 0..nv {
+            for j in 0..=i {
+                let k = (dot(&z[i], &y[j]) + dot(&z[j], &y[i])) / 2.0;
+                let mm = dot(&z[i], &mz[j]);
+                kr[i][j] = k;
+                kr[j][i] = k;
+                mr[i][j] = mm;
+                mr[j][i] = mm;
+            }
+        }
+        let (lam, q) = general_eigen(&kr, &mr)?;
+        x = (0..nv).map(|c| (0..dof).into_par_iter().map(|i| (0..nv).map(|r| z[r][i] * q[r][c]).sum()).collect()).collect();
+        let done = (0..modes).all(|i| ((lam[i] - old[i]) / lam[i]).abs() < 1e-6);
+        old = lam;
+        if done {
+            break;
+        }
+    }
+    Ok(((0..modes).map(|i| (old[i].max(0.0).sqrt() / std::f64::consts::TAU, x[i].clone())).collect(), rounds))
+}
+
+/// k q = λ m q for small dense symmetric matrices with m positive: λ ascending, q in columns, m-normalised.
+#[allow(clippy::type_complexity)]
+fn general_eigen(k: &[Vec<f64>], m: &[Vec<f64>]) -> R<(Vec<f64>, Vec<Vec<f64>>)> {
+    let n = k.len();
+    // m = L Lᵀ
+    let mut l = vec![vec![0.0; n]; n];
+    for i in 0..n {
+        for j in 0..=i {
+            let s = m[i][j] - (0..j).map(|p| l[i][p] * l[j][p]).sum::<f64>();
+            if i == j {
+                if s <= 0.0 {
+                    return Err("the vibration vectors collapsed: try another quality".into());
+                }
+                l[i][i] = s.sqrt();
+            } else {
+                l[i][j] = s / l[j][j];
+            }
+        }
+    }
+    // a = L⁻¹ k L⁻ᵀ
+    let solve_l = |b: &[f64]| { let mut y = vec![0.0; n]; for i in 0..n { y[i] = (b[i] - (0..i).map(|p| l[i][p] * y[p]).sum::<f64>()) / l[i][i]; } y };
+    let t: Vec<Vec<f64>> = (0..n).map(|c| solve_l(&(0..n).map(|r| k[r][c]).collect::<Vec<_>>())).collect(); // columns of L⁻¹ k
+    let mut a = vec![vec![0.0; n]; n];
+    for r in 0..n {
+        let row = solve_l(&(0..n).map(|c| t[c][r]).collect::<Vec<_>>());
+        for c in 0..n {
+            a[r][c] = row[c];
+        }
+    }
+    for r in 0..n {
+        for c in 0..r {
+            let v = (a[r][c] + a[c][r]) / 2.0;
+            a[r][c] = v;
+            a[c][r] = v;
+        }
+    }
+    // Jacobi rotations
+    let mut v: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect();
+    for _ in 0..100 {
+        let off: f64 = (0..n).flat_map(|i| (0..n).filter(move |j| *j != i).map(move |j| (i, j))).map(|(i, j)| a[i][j] * a[i][j]).sum();
+        let diag: f64 = (0..n).map(|i| a[i][i] * a[i][i]).sum();
+        if off <= 1e-24 * diag {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                if a[p][q].abs() < 1e-300 {
+                    continue;
+                }
+                let th = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+                let t = th.signum() / (th.abs() + (th * th + 1.0).sqrt());
+                let t = if th == 0.0 { 1.0 } else { t };
+                let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
+                for r in 0..n {
+                    let (x, y) = (a[r][p], a[r][q]);
+                    a[r][p] = c * x - s * y;
+                    a[r][q] = s * x + c * y;
+                }
+                for r in 0..n {
+                    let (x, y) = (a[p][r], a[q][r]);
+                    a[p][r] = c * x - s * y;
+                    a[q][r] = s * x + c * y;
+                }
+                for r in 0..n {
+                    let (x, y) = (v[r][p], v[r][q]);
+                    v[r][p] = c * x - s * y;
+                    v[r][q] = s * x + c * y;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|i, j| a[*i][*i].total_cmp(&a[*j][*j]));
+    // back: q = L⁻ᵀ v
+    let solve_lt = |b: &[f64]| { let mut y = vec![0.0; n]; for i in (0..n).rev() { y[i] = (b[i] - (i + 1..n).map(|p| l[p][i] * y[p]).sum::<f64>()) / l[i][i]; } y };
+    let mut q = vec![vec![0.0; n]; n];
+    for (c, o) in order.iter().enumerate() {
+        let col = solve_lt(&(0..n).map(|r| v[r][*o]).collect::<Vec<_>>());
+        for r in 0..n {
+            q[r][c] = col[r];
+        }
+    }
+    Ok((order.iter().map(|o| a[*o][*o]).collect(), q))
 }
 
 #[cfg(test)]
@@ -1113,7 +1301,7 @@ mod tests {
     fn problem(s: &Shape, cells: usize, hold: impl Fn(DVec3, DVec3) -> bool, push: impl Fn(DVec3, DVec3) -> bool, p: Push) -> Problem {
         let t = s.topo();
         let f = |g: &dyn Fn(DVec3, DVec3) -> bool| -> Faces { t.faces.iter().enumerate().filter(|(_, f)| f.kind == "plane" && g(f.center, f.normal)).map(|(i, _)| (0, i as u32)).collect() };
-        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells }
+        Problem { parts: vec![(s.mesh(0.02, 0.12).unwrap(), Xf::IDENTITY, steel())], holds: vec![(f(&hold), Hold::Fixed)], pushes: vec![(f(&push), p)], gravity: DVec3::ZERO, cells, modes: 0 }
     }
     fn near(a: f64, b: f64, tol: f64, what: &str) {
         println!("{what}: {a:.5} expected {b:.5}, {:+.2}%", (a / b - 1.0) * 100.0);
@@ -1187,6 +1375,39 @@ mod tests {
             near(m(&|v| v.0), at(x).0, 0.05, &format!("stress {name}"));
             near(m(&|v| v.1), at(x).1, 0.02, &format!("widening {name}"));
         }
+    }
+
+    /// The weight of a part pulls with its mass times g.
+    #[test]
+    fn weight() {
+        tenon_kernel::init();
+        let s = Shape::cuboid(&Frame::XY, DVec3::new(100.0, 20.0, 10.0), "a").unwrap();
+        let mut p = problem(&s, 800, |_, n| n.x < -0.99, |_, _| false, Push::Force(DVec3::ZERO));
+        p.pushes.clear();
+        p.gravity = DVec3::new(0.0, 0.0, -9810.0);
+        let r = solve(&p).unwrap();
+        // 20 000 mm3 of steel: 157 g, 1.54 N
+        near(-r.applied.z, 20_000.0 * 7.85e-6 * 9.81, 0.01, "weight");
+    }
+
+    /// A cantilever's first two bending frequencies (Euler-Bernoulli), across the thin and the wide side.
+    #[test]
+    fn natural_frequencies() {
+        tenon_kernel::init();
+        let (l, b, h) = (100.0, 10.0, 8.0);
+        let s = Shape::cuboid(&Frame { o: DVec3::new(0.0, -b / 2.0, -h / 2.0), ..Frame::XY }, DVec3::new(l, b, h), "a").unwrap();
+        let mut p = problem(&s, 2000, |_, n| n.x < -0.99, |_, _| false, Push::Force(DVec3::ZERO));
+        p.pushes.clear();
+        p.modes = 2;
+        let t = std::time::Instant::now();
+        let r = solve(&p).unwrap();
+        println!("{} cells, {} rounds, {:?}", r.cells, r.rounds, t.elapsed());
+        let f = |i: f64| 1.8751f64.powi(2) / std::f64::consts::TAU * (210_000.0 * i / (7.85e-9 * b * h * l.powi(4))).sqrt();
+        near(r.modes[0].0, f(b * h * h * h / 12.0), 0.04, "first frequency");
+        near(r.modes[1].0, f(h * b * b * b / 12.0), 0.04, "second frequency");
+        // the free end moves most
+        let tip = r.field.pos.iter().zip(&r.modes[0].1).filter(|(p, _)| p[0] > 99.9).map(|(_, u)| glam::Vec3::from_array(*u).length()).fold(0.0, f32::max);
+        assert!(tip > 0.95, "{tip}");
     }
 
     #[test]
