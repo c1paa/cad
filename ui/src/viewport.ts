@@ -351,6 +351,17 @@ export class Viewport {
     }
     this.invalidate();
   }
+  /** Moves whole parts by kept offsets, keyed by instance id anywhere in their path. null puts them back. */
+  explodeBy(off: Record<string, number[]> | null) {
+    this.exploded = 0;
+    for (const it of this.items) {
+      const x = this.posed?.[it.path], d = off && it.path ? it.path.split("/").map(p => off[p]).find(Boolean) : null;
+      const m = x ? new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1) : it.xf.clone();
+      if (d) m.premultiply(new THREE.Matrix4().makeTranslation(d[0], d[1], d[2]));
+      for (const o of [it.mesh, it.back, it.lines]) if (o) o.matrix.copy(m);
+    }
+    this.invalidate();
+  }
   xfOf(path: string) { return this.items.find(i => i.path === path)?.xf ?? this.pathXf?.(path) ?? new THREE.Matrix4(); }
   pathXf: ((p: string) => THREE.Matrix4) | null = null;
 

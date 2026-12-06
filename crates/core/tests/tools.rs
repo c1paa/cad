@@ -913,3 +913,37 @@ fn more_standard_fasteners() {
     let s = c["size"].as_array().unwrap_or_else(|| panic!("{c}"));
     assert!((s[0].as_f64().unwrap() - 9.5).abs() < 0.01 && (s[2].as_f64().unwrap() - 14.75).abs() < 0.01, "{c}");
 }
+
+#[test]
+fn an_exploded_view_is_kept_and_drawn() {
+    let a = A::new("explode");
+    a.ok("doc_new", json!({"name": "Stack"}));
+    for (n, x) in [("base", 0), ("lid", 30)] {
+        a.ok("component_add", json!({"name": n, "at": [x, 0, 0]}));
+        a.ok("feature_add", json!({"component": n, "type": "box", "params": {"size": [20, 20, 20]}}));
+    }
+    let before = a.ok("drawing", json!({})).to_string();
+    // one step per part, pulled from the middle by its own distance: the middles are 30 apart, each moves 15
+    let r = a.ok("explode", json!({"name": "apart", "auto": 1}));
+    assert_eq!(r["saved"], "apart", "{r}");
+    let s = a.ok("explode", json!({"name": "apart"}));
+    assert_eq!(s["steps"].as_array().unwrap().len(), 2, "{s}");
+    near(&s["moved"]["base"][0], -15.0);
+    near(&s["moved"]["lid"][0], 15.0);
+    // half way through the first step only the first part has moved, half its way
+    let h = a.ok("explode", json!({"name": "apart", "step": 0.5}));
+    assert_eq!(h["moved"].as_object().unwrap().len(), 1, "{h}");
+    // steps by hand, with names of parts, and a part that is not there
+    a.ok("explode", json!({"name": "lift", "steps": [{"parts": ["lid"], "move": [0, 0, 25], "note": "take the lid off"}]}));
+    near(&a.ok("explode", json!({"name": "lift"}))["moved"]["lid"][2], 25.0);
+    assert!(a.err("explode", json!({"name": "bad", "steps": [{"parts": ["roof"], "move": [0, 0, 1]}]})).contains("Parts: base, lid"));
+    // a drawing of the view differs from the assembled one
+    let after = a.ok("drawing", json!({"explode": "apart"})).to_string();
+    assert_ne!(before, after);
+    assert!(a.err("drawing", json!({"explode": "nope"})).contains("Kept: apart, lift"));
+    // kept in the file
+    let o = a.ok("explode", json!({"action": "list"}));
+    assert_eq!(o["explodes"].as_array().unwrap().len(), 2, "{o}");
+    a.ok("explode", json!({"action": "delete", "name": "lift"}));
+    assert_eq!(a.ok("explode", json!({"action": "list"}))["explodes"].as_array().unwrap().len(), 1);
+}

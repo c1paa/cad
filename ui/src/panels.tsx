@@ -331,7 +331,25 @@ export function Cube() {
 // the cube is mirrored once so that css coordinates match the model
 const fix = (s: string) => s.replace(/rotateX\(([-\d]+)deg\)/, (_, a) => `rotateX(${-a}deg)`) + " scale3d(1,1,1)";
 
-function setExplode(k: number) { S.explode.value = k; }
+function setExplode(k: number) { S.explode.value = k; if (!k) S.explodeView.value = null; }
+async function keepExplode() {
+  const n = await S.ask(t("Name"), t("Exploded view") + " " + ((S.doc.value?.explodes?.length ?? 0) + 1), t("Keep as steps"));
+  if (!n) return;
+  const r = await S.run("explode", { name: n, auto: S.explode.value, component: S.active.value.comp });
+  if (r) S.explodeView.value = { name: n, t: 1e9 };
+}
+/** A kept exploded view: which one, and a slider through its steps with the note of the step reached. */
+function ExplodeSteps() {
+  const l = S.doc.value!.explodes!, ev = S.explodeView.value, e = ev && l.find(x => x.name === ev.name);
+  const n = e?.steps.length ?? 0, at = e ? Math.min(ev!.t, n) : 0, note = e?.steps[Math.max(0, Math.ceil(at) - 1)]?.note;
+  return <>
+    <select class="explode" value={e?.name ?? ""} title={t("Exploded view")} onChange={ev2 => { const v = ev2.currentTarget.value; S.explodeView.value = v ? { name: v, t: 0 } : null; }}>
+      <option value="">{t("Take apart")}</option>{l.map(x => <option value={x.name}>{x.name}</option>)}
+    </select>
+    {e && <input class="explode" type="range" min="0" max={n} step="0.02" value={at} title={`${t("Step")} ${Math.ceil(at)}/${n}${note ? " · " + note : ""}`} onInput={x => (S.explodeView.value = { name: e.name, t: +x.currentTarget.value })} />}
+    {e && <span class="dim" style={{ fontSize: "12px", whiteSpace: "nowrap" }}>{Math.ceil(at)}/{n}{note ? " · " + note : ""}</span>}
+  </>;
+}
 export function Nav() {
   const o = S.opts.value, set = (x: any) => { S.opts.value = { ...o, ...x }; };
   return (
@@ -340,8 +358,10 @@ export function Nav() {
       <button class="ib" title={t("Fit") + "  (F6)"} aria-label={t("Fit")} onClick={() => C.vp.value!.fit()}><Icon n="fit" size={17} /></button>
       <button class={"ib" + (o.wire ? " on" : "")} title={t(o.wire ? "Wireframe" : o.edges ? "Shaded" : "No edges")} aria-label={t("Shaded")} onClick={() => set(o.wire ? { wire: false, edges: true } : o.edges ? { edges: false } : { wire: true })}><Icon n="shade" size={17} /></button>
       <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} onClick={toggleSection}><Icon n="section" size={17} /></button>
-      {(S.doc.value?.components[S.active.value.comp]?.instances.length ?? 0) > 1 && <button class={"ib" + (S.explode.value ? " on" : "")} title={t("Take apart")} aria-label={t("Take apart")} onClick={() => setExplode(S.explode.value ? 0 : 0.8)}><Icon n="explode" size={17} /></button>}
-      {S.explode.value > 0 && <input class="explode" type="range" min="0.05" max="2" step="0.05" value={S.explode.value} title={t("Take apart")} onInput={e => setExplode(+e.currentTarget.value)} />}
+      {(S.doc.value?.components[S.active.value.comp]?.instances.length ?? 0) > 1 && <button class={"ib" + (S.explode.value || S.explodeView.value ? " on" : "")} title={t("Take apart")} aria-label={t("Take apart")} onClick={() => setExplode(S.explode.value || S.explodeView.value ? 0 : 0.8)}><Icon n="explode" size={17} /></button>}
+      {S.explode.value > 0 && !S.explodeView.value && <><input class="explode" type="range" min="0.05" max="2" step="0.05" value={S.explode.value} title={t("Take apart")} onInput={e => setExplode(+e.currentTarget.value)} />
+        <button class="ib" title={t("Keep as steps")} aria-label={t("Keep as steps")} onClick={keepExplode}><Icon n="save" size={17} /></button></>}
+      {(S.explode.value > 0 || S.explodeView.value) && (S.doc.value?.explodes?.length ?? 0) > 0 && <ExplodeSteps />}
       <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
       <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
     </div>

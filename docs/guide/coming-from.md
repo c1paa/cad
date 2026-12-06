@@ -30,6 +30,7 @@ what works differently. In the window, Cmd+K finds a command by its name in thos
 | Joint, As-built Joint | Mate (fastened, revolute…) | Mate | Joint (rigid, revolute, slider, cylindrical, pin_slot, planar, ball) |
 | Motion Link | Gear / screw relation | Gear Mate | Coupling (gear, belt, rack, screw) |
 | Motion Study | Animate | Motion Study | Motion Study, with collisions at each step |
+| Exploded view (Animation) | Exploded view | Exploded View | Exploded view: kept steps, played in the window and drawn (tool `explode`) |
 | Insert McMaster-Carr | Standard content | Toolbox | Library (screws, nuts, bearings, profiles, motors) |
 | Inspect → Measure | Measure | Measure | Measure; Properties for mass |
 | Section Analysis | Section view | Section View | Section |

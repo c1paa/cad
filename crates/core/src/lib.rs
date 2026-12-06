@@ -2,6 +2,7 @@
 pub mod asm;
 pub mod describe;
 pub mod eval;
+pub mod explode;
 pub mod feature;
 pub mod motion;
 pub mod geo;

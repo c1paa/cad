@@ -18,7 +18,7 @@ export interface Comp {
 }
 export interface Req { id: string; expr: string; text?: string; component?: string; study?: string; by?: string; state: "pass" | "fail" | "unknown"; values: Record<string, number>; error?: string }
 export interface Doc {
-  id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[];
+  id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[]; explodes?: { id: string; name: string; component: string; steps: { parts: string[]; move: number[]; note?: string }[] }[];
   configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[]; requirements?: Req[];
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
@@ -72,6 +72,8 @@ export const opts = signal({ edges: true, wire: false, persp: false, grid: true,
 export const section = signal<any>(null);
 /** how far the parts of the assembly are pulled apart in the view; 0 is assembled */
 export const explode = signal(0);
+/** a kept exploded view being played: its name and how many steps in, fractions part way */
+export const explodeView = signal<{ name: string; t: number } | null>(null);
 export const tab = signal("Solid");
 export const measured = signal<any>(null);
 
@@ -131,7 +133,7 @@ export async function loadState() {
 }
 export function show(id: string) {
   batch(() => {
-    docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0;
+    docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0; explodeView.value = null;
   });
   localStorage.setItem("doc", id);
   refresh();
