@@ -20,7 +20,24 @@ const initials = (n: string) => n.split(/[\s_-]+/).map(w => w[0]).slice(0, 2).jo
 export const Ava = ({ n, color }: { n: string; color?: string }) => <div class="ava" title={n} style={{ background: color ?? hue(n) }}>{initials(n)}</div>;
 
 // ---------------------------------------------------------------- actions, one list for toolbar, palette and keys
-export interface Act { id: string; label: string; icon: string; key?: string; group?: string; run: () => void; when?: () => boolean }
+export interface Act { id: string; label: string; icon: string; key?: string; group?: string; run: () => void; when?: () => boolean; /** the other forms of the tool, such as a rectangle by its centre */ variants?: Act[]; /** the tool a variant belongs to: hiding and pinning go by it */ fam?: string }
+/** Every command with its variants, for the search and the key list. */
+export const flat = (l: Act[]): Act[] => l.flatMap(a => a.variants ?? [a]);
+const VARIANTS: Record<string, [string, string][]> = {
+  rect: [["rect", "Rectangle"], ["crect", "Center Rectangle"], ["rect3", "3-Point Rectangle"]],
+  circle: [["circle", "Circle"], ["circle2", "2-Point Circle"], ["circle3", "3-Point Circle"]],
+  arc: [["arc", "3-Point Arc"], ["arcc", "Center Arc"]],
+  slot: [["slot", "Slot"], ["cslot", "Center Slot"]],
+  polygon: [["polygon", "Polygon"], ["polygonf", "Circumscribed Polygon"]],
+  pattern: [["patl", "Linear Pattern"], ["patc", "Circular Pattern"]],
+};
+const VKEY: Record<string, string> = { rect: "r", circle: "c", arc: "a" };
+/** A tool with forms: the toolbar shows the one used last, the arrow under it opens the others. */
+const Vr = (fam: string): Act => {
+  const list = VARIANTS[fam], mk = ([id, label]: [string, string]): Act => ({ id, label, icon: id, fam, key: id === list[0][0] ? VKEY[fam] : undefined, run: () => { Keys.setVariant(fam, id); setTool(id); } });
+  const cur = list.find(x => x[0] === Keys.variant.value[fam]) ?? list[0];
+  return { ...mk(cur), variants: list.map(mk) };
+};
 const F = (type: string, key?: string): Act => { const s = S.app.value?.feature_types.find((f: any) => f.type === type); return { id: type, label: s?.label ?? type, icon: type, key, run: () => C.startFeature(type), when: () => !!S.doc.value }; };
 const A = (id: string, label: string, icon: string, run: () => void, key?: string): Act => ({ id, label, icon, key, run, when: () => !!S.doc.value });
 const K = (id: string, label: string, key?: string): Act => ({ id, label, icon: id, key, run: () => setTool(id) });
@@ -30,7 +47,15 @@ const Z = (id: string): Act => ({ id, label: id === "hv" ? "Horizontal / Vertica
 export const TABS = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Render", "Manufacture", "Drawings"];
 export function toolbar(): Record<string, [string, Act[], number][]> {
   const tb = bar();
-  for (const groups of Object.values(tb)) for (const g of groups) g[1] = g[1].map(a => ({ ...a, key: Keys.keyOf(a.id, a.key) }));
+  const hid = Keys.hidden.value, pin = Keys.pinned.value, fam = (a: Act) => a.fam ?? a.id;
+  const keyed = (a: Act): Act => ({ ...a, key: Keys.keyOf(a.id, a.key), variants: a.variants?.map(keyed) });
+  for (const groups of Object.values(tb)) for (const g of groups) {
+    // hidden commands go, pinned ones move up to where the room is
+    const shown = g[1].slice(0, g[2]).filter(a => !hid.includes(fam(a))), rest = g[1].slice(g[2]).filter(a => !hid.includes(fam(a)));
+    const up = rest.filter(a => pin.includes(fam(a)));
+    g[1] = [...shown, ...up, ...rest.filter(a => !up.includes(a))].map(keyed);
+    g[2] = shown.length + up.length;
+  }
   return tb;
 }
 function bar(): Record<string, [string, Act[], number][]> {
@@ -79,8 +104,8 @@ function bar(): Record<string, [string, Act[], number][]> {
       ["Document", [A("drawing", "Drawing", "drawing", () => (S.dialog.value = { kind: "drawing" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
-      ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
-      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
+      ["Create", [K("line", "Line", "l"), Vr("rect"), Vr("circle"), Vr("arc"), Vr("slot"), Vr("polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), Vr("pattern"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 6],
       ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
     ],
   };
@@ -135,6 +160,31 @@ const toolHelp: Record<string, string> = {
   animmotion: "Turn a saved motion study into an animation.",
 };
 const tip = (a: Act) => [t(a.label) + (a.key ? "  (" + a.key.toUpperCase() + ")" : ""), toolHelp[a.id] && t(toolHelp[a.id])].filter(Boolean).join("\n");
+/** Right click on a tool: its own keys, a place on the toolbar. */
+function actMenu(e: MouseEvent, a: Act) {
+  e.preventDefault(); e.stopPropagation();
+  const id = a.fam ?? a.id, kept = Keys.pinned.value.includes(id), hasKey = !!(a.key || Keys.own.value[a.id]);
+  S.menu.value = { x: e.clientX, y: e.clientY, items: [
+    ...(a.variants ? [...a.variants.map(v => ({ label: t(v.label), icon: v.icon, key: v.key, run: v.run })), { hr: true }] : []),
+    { label: t("Set shortcut…"), icon: "gear", run: () => (S.dialog.value = { kind: "keys", focus: a.id }) },
+    ...(hasKey ? [{ label: t("Remove shortcut"), icon: "close", run: () => Keys.setOwn(a.id, "") }] : []),
+    { hr: true },
+    { label: kept ? t("Let it make room") : t("Keep on toolbar"), icon: "anchor", run: () => Keys.setPinned(id, !kept) },
+    { label: t("Hide from toolbar"), icon: "eyeoff", run: () => Keys.toggleHidden(id) },
+  ] };
+}
+/** Right click on the name of a group: bring back what was hidden, keep something from the overflow in sight. */
+function capMenu(e: MouseEvent, tab: string, group: string) {
+  e.preventDefault(); e.stopPropagation();
+  const all = bar()[tab]?.find(g => g[0] === group)?.[1] ?? [], fam = (a: Act) => a.fam ?? a.id;
+  const hid = all.filter(a => Keys.hidden.value.includes(fam(a))), tb = toolbar()[tab]?.find(g => g[0] === group), later = (tb?.[1] ?? []).slice(tb?.[2] ?? 0);
+  S.menu.value = { x: e.clientX, y: e.clientY, items: [
+    ...later.map(a => ({ label: t("Keep on toolbar") + ": " + t(a.label), icon: a.icon, run: () => Keys.setPinned(fam(a), true) })),
+    ...hid.map(a => ({ label: t("Show") + ": " + t(a.label), icon: a.icon, run: () => Keys.toggleHidden(fam(a)) })),
+    ...(later.length || hid.length ? [{ hr: true }] : []),
+    { label: t("Reset toolbar"), icon: "undo", run: Keys.resetToolbar },
+  ] };
+}
 export function Toolbar() {
   const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : TABS.includes(S.tab.value) ? S.tab.value : "Solid";
   const c = S.cmd.value;
@@ -186,14 +236,17 @@ export function Toolbar() {
               <div class="row">
                 {acts.slice(0, n).map(a => {
                   const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
-                  return <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}>
+                  const btn = <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run} onContextMenu={e => actMenu(e, a)}>
                     <Icon n={a.icon} size={25} /><span class="tb-label" aria-hidden="true">{t(a.id === "recognize" ? "Recognize" : a.label)}</span>
                   </button>;
+                  return a.variants
+                    ? <div class="tbw" key={a.id}>{btn}<button class="vch" aria-haspopup="true" aria-label={t("Other forms") + ": " + t(a.label)} title={t("Other forms")} onClick={e => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: a.variants!.map(v => ({ ...v, label: t(v.label) })) }; }}><Icon n="chev" size={10} /></button></div>
+                    : btn;
                 })}
               </div>
               {acts.length > n
-                ? <button class="cap" aria-haspopup="true" aria-label={t("More commands") + ": " + t(name)} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}<Icon n="chev" size={11} /></button>
-                : <div class="cap">{t(name)}</div>}
+                ? <button class="cap" aria-haspopup="true" aria-label={t("More commands") + ": " + t(name)} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }} onContextMenu={e => capMenu(e, cur, name)}>{t(name)}<Icon n="chev" size={11} /></button>
+                : <div class="cap" onContextMenu={e => capMenu(e, cur, name)}>{t(name)}</div>}
             </div>
           ))}
         </div>
@@ -1020,8 +1073,8 @@ function Reqs() {
 }
 /** Every shortcut, ready-made layouts, and own keys: click a key, press the new one. */
 function KeysDlg() {
-  const ru = lang.value === "ru", wait = useSignal<string | null>(null), tb = toolbar();
-  const rows = [...TABS, "Sketch"].map(k => [k, [...new Map(tb[k].flatMap(g => g[1]).map(a => [a.id, a])).values()]] as const);
+  const ru = lang.value === "ru", wait = useSignal<string | null>(S.dialog.value?.focus ?? null), tb = toolbar();
+  const rows = [...TABS, "Sketch"].map(k => [k, [...new Map(flat(tb[k].flatMap(g => g[1])).map(a => [a.id, a])).values()]] as const);
   const grab = (e: KeyboardEvent) => { if (!wait.value) return; e.preventDefault(); e.stopPropagation(); if (e.key === "Escape") { wait.value = null; return; } if (e.key === "Backspace" || e.key === "Delete") { Keys.setOwn(wait.value, ""); wait.value = null; return; } const p = Keys.pressed(e); if (p) { Keys.setOwn(wait.value, p); wait.value = null; } };
   useEffect(() => { addEventListener("keydown", grab, true); return () => removeEventListener("keydown", grab, true); }, []);
   return (
@@ -1241,7 +1294,7 @@ export const palette = S.panel;
 export function Palette() {
   const q = useSignal(""), i = useSignal(0);
   if (S.panel.value !== "palette") return null;
-  const tb = toolbar(), all = (S.sketching.value ? ["Sketch"] : TABS).flatMap(k => tb[k].flatMap(g => g[1]));
+  const tb = toolbar(), all = flat((S.sketching.value ? ["Sketch"] : TABS).flatMap(k => tb[k].flatMap(g => g[1])));
   const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" })), A("keys", "Keyboard shortcuts", "gear", () => (S.dialog.value = { kind: "keys" }))];
   const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s) || aliasHit(a.id, s)).slice(0, 40);
   const go = (a?: Act) => { S.panel.value = null; q.value = ""; i.value = 0; a?.run(); };

@@ -61,6 +61,14 @@ const I: Record<string, [string?, string?, string?]> = {
   crect: [undefined, "M3 6h18v12H3Z", "M12 9v6m-3-3h6"],
   circle: [undefined, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z", "M12 12h8m-8 0h.1"],
   arc: [undefined, "M4 17a10 10 0 0 1 16-8", "M2 17h4m-2-2v4m14-10h4m-2-2v4"],
+  rect3: [undefined, "M16.5 21.2 22.2 13 7.5 2.8 1.8 11Z", "M1 11h1.600m14.100 10.200h1.600M7.500 2.800h1.600"],
+  circle2: [undefined, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z", "M3 12h18M3 10v4m18-4v4"],
+  circle3: [undefined, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z", "M12 3h.1M4.200 16.500h.1m15.600 0h.1"],
+  arcc: [undefined, "M4 16a9 9 0 0 1 16 0", "M12 16h.1M12 16 4 16m8 0 8 0"],
+  cslot: [undefined, "M7 7h10a5 5 0 0 1 0 10H7A5 5 0 0 1 7 7Z", "M12 9v6M9 12h6"],
+  polygonf: [undefined, "M12 3l9 5v8l-9 5-9-5V8Z", "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"],
+  patl: [undefined, "M3 7h4v4H3Zm7 0h4v4h-4Zm7 0h4v4h-4Z", "M3 17h18m-3-2 3 2-3 2"],
+  patc: [undefined, "M12 2.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 1 0 0-5ZM19 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 1 0 0-5ZM5 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 1 0 0-5Z", "M12 10v2m3 2-2-1.200M9 14l2-1.200"],
   polygon: [undefined, "M12 3l9 5v8l-9 5-9-5V8Z", "M12 12v.15"],
   slot: [undefined, "M7 7h10a5 5 0 0 1 0 10H7A5 5 0 0 1 7 7Z", "M7 12h10"],
   spline: [undefined, "M3 18c5-1 5-13 10-13 3 0 3 8 8 8", "M2 18h2m8-13h2m6 8h2"],
@@ -130,7 +138,7 @@ const I: Record<string, [string?, string?, string?]> = {
   save: ["M7 14h10v6H7z", "M4 4h12l4 4v12H4zM7 14h10v6M8 4v5h7V4"],
 };
 const families: [string, string][] = [
-  ["profile", "sketch line rect crect circle arc slot polygon spline spoint text project dimension plane axis point"],
+  ["profile", "sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
   ["form", "extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
   ["change", "hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
   ["study", "stress motion motion_anim interference continuity curvature zebra measure section"],

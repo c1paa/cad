@@ -326,7 +326,7 @@ function App() {
       if (k === "?" && !S.cmd.value) return run(() => (S.dialog.value = { kind: "keys" }));
       const p = Keys.pressed(e);
       if (!p) return;
-      const tb = P.toolbar(), l = (S.sketching.value ? ["Sketch"] : P.TABS).flatMap(q => tb[q].flatMap(g => g[1])).find(a => a.key === p);
+      const tb = P.toolbar(), l = P.flat((S.sketching.value ? ["Sketch"] : P.TABS).flatMap(q => tb[q].flatMap(g => g[1]))).find(a => a.key === p);
       if (!l && p === "s" && !S.cmd.value) return run(() => (S.panel.value = "palette"));
       if (!l && p === "n") return run(C.lookNormal);
       if (l && !S.cmd.value) run(l.run);
