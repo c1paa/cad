@@ -304,7 +304,10 @@ impl Curve {
                 let n = (poles.len() * 8).clamp(16, 400);
                 (0..=n).map(|i| deboor(*degree, poles, weights, knots, k0 + (k1 - k0) * i as f64 / n as f64)).collect()
             }
-            Curve::Interp { pts, closed } => catmull(pts, *closed),
+            Curve::Interp { pts, closed } => match interpolate(pts, *closed) {
+                Some(c) => c.sample(),
+                None => pts.clone(),
+            },
         }
     }
 }
@@ -335,36 +338,100 @@ fn deboor(p: usize, poles: &[[f64; 2]], w: &[f64], kn: &[f64], t: f64) -> [f64; 
     [d[p][0] / d[p][2], d[p][1] / d[p][2]]
 }
 
-fn catmull(p: &[[f64; 2]], closed: bool) -> Vec<[f64; 2]> {
+/// Cubic spline through the points, as a B-spline curve: the same numbers feed the picture on screen and
+/// the kernel, so the outline that is drawn is the outline that encloses regions. Points are spaced by chord
+/// length, the ends are free (open) or joined smoothly (closed).
+pub fn interpolate(pts: &[[f64; 2]], closed: bool) -> Option<Curve> {
+    let mut p: Vec<[f64; 2]> = vec![];
+    for q in pts {
+        if p.last().is_none_or(|l| (l[0] - q[0]).hypot(l[1] - q[1]) > 1e-9) {
+            p.push(*q);
+        }
+    }
+    if closed && p.len() > 1 && (p[0][0] - p[p.len() - 1][0]).hypot(p[0][1] - p[p.len() - 1][1]) <= 1e-9 {
+        p.pop();
+    }
     let n = p.len();
     if n < 3 {
-        return p.to_vec();
+        return None;
     }
-    let seg = if closed { n } else { n - 1 };
-    let get = |i: isize| -> [f64; 2] {
-        if closed {
-            p[i.rem_euclid(n as isize) as usize]
-        } else if i < 0 {
-            [2. * p[0][0] - p[1][0], 2. * p[0][1] - p[1][1]]
-        } else if i >= n as isize {
-            [2. * p[n - 1][0] - p[n - 2][0], 2. * p[n - 1][1] - p[n - 2][1]]
-        } else {
-            p[i as usize]
-        }
-    };
-    let mut out = vec![];
-    for s in 0..seg as isize {
-        let (a, b, c, d) = (get(s - 1), get(s), get(s + 1), get(s + 2));
-        for k in 0..12 {
-            let t = k as f64 / 12.0;
-            let f = |i: usize| {
-                0.5 * (2. * b[i] + (c[i] - a[i]) * t + (2. * a[i] - 5. * b[i] + 4. * c[i] - d[i]) * t * t + (3. * b[i] - a[i] - 3. * c[i] + d[i]) * t * t * t)
+    let segs = if closed { n } else { n - 1 };
+    let d = |i: usize| -> f64 { let (a, b) = (p[i % n], p[(i + 1) % n]); (a[0] - b[0]).hypot(a[1] - b[1]) };
+    let mut t = vec![0.0; segs + 1];
+    for i in 0..segs {
+        t[i + 1] = t[i] + d(i);
+    }
+    let h: Vec<f64> = (0..segs).map(|i| t[i + 1] - t[i]).collect();
+    // second derivatives at the points: tridiagonal (open) or cyclic (closed), solved densely
+    let m = if closed { n } else { n - 2 };
+    let mut mom = [vec![0.0; n], vec![0.0; n]];
+    for c in 0..2 {
+        let y = |i: usize| p[i % n][c];
+        let slope = |i: usize| (y(i + 1) - y(i)) / h[i % segs];
+        let mut a = vec![vec![0.0; m + 1]; m];
+        for r in 0..m {
+            let i = if closed { r } else { r + 1 };
+            let (hp, hn) = (h[(i + segs - 1) % segs], h[i % segs]);
+            // column of the second derivative at point k; the free ends of an open spline are zero
+            let col = |k: isize| -> Option<usize> {
+                if closed { Some(k.rem_euclid(n as isize) as usize) } else if k >= 1 && k <= n as isize - 2 { Some(k as usize - 1) } else { None }
             };
-            out.push([f(0), f(1)]);
+            for (k, w) in [(i as isize - 1, hp), (i as isize, 2.0 * (hp + hn)), (i as isize + 1, hn)] {
+                if let Some(cl) = col(k) {
+                    a[r][cl] += w;
+                }
+            }
+            a[r][m] = 6.0 * (slope(i) - slope((i + segs - 1) % segs));
+        }
+        for col in 0..m {
+            let piv = (col..m).max_by(|x, y| a[*x][col].abs().total_cmp(&a[*y][col].abs()))?;
+            if a[piv][col].abs() < 1e-14 {
+                return None;
+            }
+            a.swap(col, piv);
+            for r in 0..m {
+                if r != col {
+                    let f = a[r][col] / a[col][col];
+                    for k in col..=m {
+                        a[r][k] -= f * a[col][k];
+                    }
+                }
+            }
+        }
+        for r in 0..m {
+            let v = a[r][m] / a[r][r];
+            if closed {
+                mom[c][r] = v;
+            } else {
+                mom[c][r + 1] = v;
+            }
         }
     }
-    out.push(get(seg as isize));
-    out
+    // every piece as a cubic Bezier, strung together with triple knots
+    let mut poles: Vec<[f64; 2]> = vec![];
+    for i in 0..segs {
+        let (j, k) = (i % n, (i + 1) % n);
+        let mut b = [[0.0; 2]; 4];
+        for c in 0..2 {
+            let (y0, y1, m0, m1, hh) = (p[j][c], p[k][c], mom[c][j], mom[c][k], h[i]);
+            let s = (y1 - y0) / hh;
+            let (d0, d1) = (s - hh * (2.0 * m0 + m1) / 6.0, s + hh * (m0 + 2.0 * m1) / 6.0);
+            b[0][c] = y0;
+            b[1][c] = y0 + d0 * hh / 3.0;
+            b[2][c] = y1 - d1 * hh / 3.0;
+            b[3][c] = y1;
+        }
+        if i == 0 {
+            poles.push(b[0]);
+        }
+        poles.extend([b[1], b[2], b[3]]);
+    }
+    let mut knots = vec![t[0]; 4];
+    for x in &t[1..segs] {
+        knots.extend([*x; 3]);
+    }
+    knots.extend([t[segs]; 4]);
+    Some(Curve::Bspline { degree: 3, poles, weights: vec![], knots })
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -885,4 +952,25 @@ fn encode(curves: &[(String, Curve)]) -> (Vec<f64>, Vec<CString>) {
         c.push(i, &mut b);
     }
     (b, curves.iter().map(|c| cs(&c.0)).collect())
+}
+
+#[cfg(test)]
+mod interp_tests {
+    use super::*;
+    #[test]
+    fn spline_passes_through_its_points() {
+        for closed in [false, true] {
+            let pts = [[0., 0.], [10., 5.], [20., -3.], [30., 8.], [40., 0.]];
+            let Some(Curve::Bspline { degree, poles, knots, .. }) = interpolate(&pts, closed) else { panic!() };
+            assert_eq!(knots.len(), poles.len() + degree + 1);
+            let s = Curve::Bspline { degree, poles, weights: vec![], knots }.sample();
+            for p in pts {
+                assert!(s.iter().any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < 0.35), "{p:?} closed={closed}");
+            }
+            if closed {
+                let (a, b) = (s[0], s[s.len() - 1]);
+                assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6 || (b[0] - pts[0][0]).hypot(b[1] - pts[0][1]) < 1e-6);
+            }
+        }
+    }
 }
