@@ -24,10 +24,18 @@ with `value`: `distance`, `distance_x`, `distance_y`, `angle`, `radius`, `diamet
 `e1.c` (centre), `o` is the origin, `x` and `y` are the axes.
 
 `sketch_edit` adds shapes and constraints, changes values (`"set": {"c4": {"value": 25}}`), rounds corners (`fillet`),
-cuts pieces off (`trim`), drags points, and removes ids. If the result cannot be solved, nothing changes and the answer
+cuts pieces off (`trim`, `chamfer`), repeats curves (`pattern`: `{"kind": "linear", "entities": [...], "count": 3, "dx": 10, "dy": 0}` or
+`{"kind": "circular", "entities": [...], "count": 6, "angle": 360, "center": "o"}`; the copies follow the originals), drags points, and removes ids. If the result cannot be solved, nothing changes and the answer
 names the constraints that fight.
 
 A sketch on a face uses model coordinates: for a horizontal face x and y are the x and y of the model.
 
 Regions: by default an extrusion fills outer outlines and leaves holes open. `"regions": "all"` takes everything,
 `[[5, 5]]` takes the area around a point.
+
+**Drawing in the window.** After the first point of a shape, type its size: the boxes next to the pointer take numbers, `Tab`
+goes to the next one, `Enter` finishes, and what was typed becomes a dimension. A polygon follows the mouse round its centre;
+its number of sides is a box too (`↑` `↓` change it). Rectangle, circle, arc, slot and polygon have other forms behind the
+arrow under their button (by centre, by three points, around a circle); the toolbar keeps the one used last. Right click on a
+tool sets its key, hides it or keeps it on the toolbar. `N` looks straight at the sketch or at the selected plane or face.
+The dimension tool carries the dimension on the pointer until it is put down; labels can be dragged afterwards.
