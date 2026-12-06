@@ -45,42 +45,42 @@ function bar(): Record<string, [string, Act[], number][]> {
     Surfaces: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
       ["Modify", [F("trim_surface"), F("extend_surface"), F("offset_surface"), F("stitch"), F("thicken")], 5],
-      ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "check", continuity)], 3],
+      ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
     ],
     "Sheet Metal": [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("sheet_metal"), F("flange")], 3],
       ["Modify", [F("hole", "h"), F("chamfer"), F("split"), F("mirror")], 4],
-      ["Flat Pattern", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
+      ["Flat Pattern", [A("flat", "Flat Pattern", "flat", flatPattern)], 1],
     ],
     Assemble: [
       ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
-      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m"), A("coupling", "Coupling", "gear", () => (S.dialog.value = { kind: "coupling" })), A("motion", "Motion Study", "motion", C.startMotion)], 4],
+      ["Assemble", [A("joint", "Joint", "joint", () => C.startJoint(), "j"), A("moveinst", "Move", "move", C.startMove, "m"), A("coupling", "Coupling", "coupling", () => (S.dialog.value = { kind: "coupling" })), A("motion", "Motion Study", "motion", C.startMotion)], 4],
       ["Inspect", [A("interference", "Interference", "interference", () => check()), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" }))], 2],
     ],
     Inspect: [
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection)], 3],
-      ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "check", continuity)], 3],
-      ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "check", () => (S.dialog.value = { kind: "reqs" }))], 3],
+      ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
+      ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "requirements", () => (S.dialog.value = { kind: "reqs" }))], 3],
     ],
     Simulation: [
       ["Strength", [A("study", "Strength", "stress", C.startStudy)], 1],
-      ["Motion", [A("motion", "Motion Study", "motion", C.startMotion), A("coupling", "Coupling", "gear", () => (S.dialog.value = { kind: "coupling" }))], 2],
+      ["Motion", [A("motion", "Motion Study", "motion", C.startMotion), A("coupling", "Coupling", "coupling", () => (S.dialog.value = { kind: "coupling" }))], 2],
     ],
     Manufacture: [
       ["Milling", [A("cam", "Milling", "cam", () => (S.dialog.value = { kind: "cam" }))], 1],
-      ["Cutting", [A("flat", "Flat Pattern", "sheet_metal", flatPattern)], 1],
+      ["Cutting", [A("flat", "Flat Pattern", "flat", flatPattern)], 1],
     ],
     Render: [
       ["Picture", [A("photo", "Photo render", "render", Studio.togglePhoto, "shift+r")], 1],
-      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion", "motion", () => Studio.openAnim("motion"))], 4],
+      ["Animation", [A("animation", "Animation", "film", () => Studio.openAnim()), A("turntable", "Turntable", "turntable", () => Studio.openAnim("turntable")), A("animexplode", "Take apart", "explode", () => Studio.openAnim("explode")), A("animmotion", "Motion Clip", "motion_anim", () => Studio.openAnim("motion"))], 4],
     ],
     Drawings: [
       ["Document", [A("drawing", "Drawing", "drawing", () => (S.dialog.value = { kind: "drawing" })), A("bom", "Parts List", "bom", () => (S.dialog.value = { kind: "bom" })), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" }))], 3],
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), K("rect", "Rectangle", "r"), K("crect", "Center Rectangle"), K("circle", "Circle", "c"), K("arc", "Arc", "a"), K("slot", "Slot"), K("polygon", "Polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
-      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), { id: "skoffset", label: "Offset curves", icon: "offset_face", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 5],
       ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
     ],
   };
@@ -121,25 +121,88 @@ export function toggleSection() {
   S.section.value = { f: s ?? { o: [c.x, c.y, c.z], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] }, off: 0, flip: false };
 }
 
-const tip = (a: Act) => t(a.label) + (a.key ? `  (${a.key.toUpperCase()})` : "");
+const toolHelp: Record<string, string> = {
+  newsketch: "Draw a 2D profile on a plane or flat face.",
+  extrude: "Give a profile depth in a straight line.",
+  revolve: "Spin a profile around an axis.",
+  sweep: "Carry a profile along a path.",
+  loft: "Blend between two or more profiles.",
+  hole: "Drill into a flat face. Choose the diameter and depth.",
+  shell: "Hollow out a solid and set the wall thickness.",
+  fillet: "Round an edge with a radius.",
+  chamfer: "Cut a straight bevel along an edge.",
+  motion: "Run an assembly motion study.",
+  animmotion: "Turn a saved motion study into an animation.",
+};
+const tip = (a: Act) => [t(a.label) + (a.key ? "  (" + a.key.toUpperCase() + ")" : ""), toolHelp[a.id] && t(toolHelp[a.id])].filter(Boolean).join("\n");
 export function Toolbar() {
   const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : TABS.includes(S.tab.value) ? S.tab.value : "Solid";
-  const c = S.cmd.value, v = sk && (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[sk.id];
+  const c = S.cmd.value;
+  const ribbon = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
+  const position = useSignal({ overflow: false, left: false, right: false });
+  const updateScroll = () => {
+    const host = ribbon.current, el = track.current;
+    if (!host || !el) return;
+    const total = [...el.children].reduce((width, group) => width + (group as HTMLElement).offsetWidth, 0) + 12;
+    const next = {
+      overflow: total > host.clientWidth + 2,
+      left: el.scrollLeft > 2,
+      right: el.scrollLeft < el.scrollWidth - el.clientWidth - 2,
+    };
+    const prev = position.peek();
+    if (next.overflow !== prev.overflow || next.left !== prev.left || next.right !== prev.right) position.value = next;
+  };
+  const locale = lang.value;
+  useEffect(() => {
+    updateScroll();
+    const observer = new ResizeObserver(updateScroll);
+    if (ribbon.current) observer.observe(ribbon.current);
+    if (track.current) {
+      observer.observe(track.current);
+      for (const group of track.current.children) observer.observe(group);
+    }
+    return () => observer.disconnect();
+  }, [cur, locale]);
+  const step = (direction: number) => {
+    const el = track.current;
+    if (el) el.scrollBy({ left: Math.max(100, el.clientWidth * .66) * direction, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  };
+  const tabs = sk ? ["Sketch"] : TABS;
   return (
-    <div class="bar">
-      <div class="ws" role="tablist">{(sk ? ["Sketch"] : TABS).map(k => <button role="tab" aria-selected={cur === k} class={cur === k ? "on" : ""} onClick={() => (S.tab.value = k)}>{t(k)}</button>)}</div>
-      <div class="grps">
-      {(tb[cur] ?? []).map(([name, acts, n]) => (
-        <div class="grp">
-          <div class="row">
-            {acts.slice(0, n).map(a => <button data-id={a.id} class={"tb" + (Lesson.lit.value === a.id ? " hl" : "") + ((c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value)) ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}><Icon n={a.icon} size={25} /></button>)}
-          </div>
-          <button class="cap" onClick={e => { const r = (e.currentTarget as Element).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}{acts.length > n ? " ▾" : ""}</button>
+    <div class="bar ribbon">
+      <div class="ws" role="tablist" aria-label={t("Workspaces")} onKeyDown={e => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        e.preventDefault(); e.stopPropagation();
+        const i = tabs.indexOf(cur), n = tabs.length;
+        const j = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + n) % n;
+        if (!sk) S.tab.value = tabs[j];
+        e.currentTarget.querySelectorAll<HTMLButtonElement>("button")[j]?.focus();
+      }}>{tabs.map(k => <button key={k} id={"ws-" + k.replaceAll(" ", "-")} role="tab" tabIndex={cur === k ? 0 : -1} aria-controls="workspace-ribbon" aria-selected={cur === k} class={cur === k ? "on" : ""} onClick={() => { if (!sk) S.tab.value = k; }}>{t(k)}</button>)}</div>
+      <div class="ribbon-body" id="workspace-ribbon" role="tabpanel" aria-labelledby={"ws-" + cur.replaceAll(" ", "-")}>
+        <div class="ribbon-scroll" ref={ribbon}>
+        <div class="grps" id="ribbon-tools" ref={track} key={cur} onScroll={updateScroll}>
+          {(tb[cur] ?? []).map(([name, acts, n]) => (
+            <div class="grp" key={name}>
+              <div class="row">
+                {acts.slice(0, n).map(a => {
+                  const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
+                  return <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run}>
+                    <Icon n={a.icon} size={25} /><span class="tb-label" aria-hidden="true">{t(a.id === "recognize" ? "Recognize" : a.label)}</span>
+                  </button>;
+                })}
+              </div>
+              {acts.length > n
+                ? <button class="cap" aria-haspopup="true" aria-label={t("More commands") + ": " + t(name)} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }}>{t(name)}<Icon n="chev" size={11} /></button>
+                : <div class="cap">{t(name)}</div>}
+            </div>
+          ))}
         </div>
-      ))}
-      {sk && (
-        <button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}{v && v.dof > 0 ? ` · ${v.dof}` : ""}</button>
-      )}
+        {position.value.overflow && <div class="ribbon-pager" aria-label={t("Browse more tools")}>
+          <button type="button" class="ib left" aria-controls="ribbon-tools" aria-label={t("Scroll tools left")} title={t("Scroll tools left")} disabled={!position.value.left} onClick={() => step(-1)}><Icon n="chev" size={16} /></button>
+          <button type="button" class="ib right" aria-controls="ribbon-tools" aria-label={t("Scroll tools right")} title={t("Scroll tools right")} disabled={!position.value.right} onClick={() => step(1)}><Icon n="chev" size={16} /></button>
+        </div>}
+        </div>
+        {sk && <div class="ribbon-end"><button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}</button></div>}
       </div>
     </div>
   );
@@ -152,6 +215,7 @@ export function TopBar() {
     <div class="top" onMouseDown={e => { if ((e.target as Element).classList.contains("drag")) api.native("drag"); }} onDblClick={e => { if ((e.target as Element).classList.contains("drag")) api.native("zoom"); }}>
       <button class="ib" title={t("New")} aria-label={t("New")} onClick={S.newDoc}><Icon n="plus" size={17} /></button>
       <button class="ib" title={t("Open")} aria-label={t("Open")} onClick={S.openDoc}><Icon n="folder" size={17} /></button>
+      <button class="ib" title={t("Save")} aria-label={t("Save")} disabled={!d || d.may !== "edit"} onClick={() => d?.file ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()}><Icon n="save" size={17} /></button>
       <button class="ib" title={t("Undo")} aria-label={t("Undo")} disabled={!d?.can_undo} onClick={() => S.undo()}><Icon n="undo" size={17} /></button>
       <button class="ib" title={t("Redo")} aria-label={t("Redo")} disabled={!d?.can_redo} onClick={() => S.undo(true)}><Icon n="redo" size={17} /></button>
       <div class="tabs">
@@ -163,6 +227,7 @@ export function TopBar() {
         ))}
       </div>
       <div class="drag" />
+      {d && <button class="chip command-search" title={t("Search commands")} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={16} /><span>{t("Search commands")}</span></button>}
       {d && d.may !== "edit" && <button class="chip" style={{ color: "var(--accent)" }} title={lang.value === "ru" ? "Сделать свою копию, чтобы править" : "Make a copy of your own to change it"} onClick={async () => { const r = await S.run("doc_copy"); if (r) { await S.loadState(); S.show(r.doc); } }}><Icon n="eye" size={16} />{lang.value === "ru" ? (d.may === "view" ? "Только просмотр · сделать копию" : "Можно комментировать · сделать копию") : d.may === "view" ? "View only · make a copy" : "Comments only · make a copy"}</button>}
       {!S.online.value && <span class="chip" style={{ color: "var(--err)" }}>{t("offline")}</span>}
       {(S.busy.value > 0 || (d?.busy.length ?? 0) > 0) && <span class="spin" title={t("computing")} />}
@@ -263,15 +328,16 @@ function color(cur: string, set: (v: string) => void) {
 }
 
 export function Browser() {
-  const d = S.doc.value;
+  const d = S.doc.value, collapsed = useSignal(false);
   if (!d) return null;
   return (
-    <div class="pane browser">
-      <div class="tree">
+    <aside class={"pane browser" + (collapsed.value ? " collapsed" : "")} aria-label={t("Model tree")}>
+      <div class="hd browser-hd"><Icon n="component" size={16} /><span class="sp">{t("Model tree")}</span><button class="ib" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n="chev" size={13} /></button></div>
+      <div class="tree" id="model-tree" hidden={collapsed.value}>
         <CompRows c={d.components.root} path="" d={0} />
         <Row d={0} k="origin" icon="point" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} />
       </div>
-    </div>
+    </aside>
   );
 }
 
@@ -296,9 +362,10 @@ export function Timeline() {
     const r = await api.post("/api/state_at", { doc: S.docId.value, component: c.id, feature: id, before: false }).catch(() => null);
     if (r && S.rollAt.value === id) S.override.value = { comp: c.id, state: r };
   };
-  const marker = <div class={"mk" + (drag.value?.id === "@" ? " on" : "")} draggable title={t("Drag to see the model at an earlier step")} onDragStart={e => { e.dataTransfer?.setData("text/plain", "@"); drag.value = { id: "@", over: null }; }} onDragEnd={() => (drag.value = null)} onDblClick={() => roll(null)} />;
+  const marker = <div class={"mk" + (drag.value?.id === "@" ? " on" : "")} draggable title={t("Drag to see the model at an earlier step")} onDragStart={e => { e.dataTransfer?.setData("text/plain", "@"); drag.value = { id: "@", over: null }; }} onDragEnd={() => (drag.value = null)} onClick={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); roll(null); }} />;
   return (
-    <div class="pane time">
+    <div class="pane time" role="region" aria-label={t("Timeline")}>
+      <span class="time-title"><Icon n="history" size={15} /><span>{t("Timeline")}</span></span>
       {S.active.value.path && <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => C.activate("root", "")}><Icon n="home" size={17} /></button>}
       <div class="list" ref={list} onWheel={e => { list.current!.scrollLeft += e.deltaY + e.deltaX; }}>
         {c.features.map((f, i) => {
@@ -317,7 +384,7 @@ export function Timeline() {
           );
         })}
         {!S.rollAt.value && n > 0 && !S.cmd.value && !S.sketching.value && marker}
-        {!n && <span style={{ color: "var(--faint)", paddingLeft: "8px" }}>{c.id === "root" ? "" : c.name}</span>}
+        {!n && <span class="time-empty">{t("New operations appear here")}</span>}
       </div>
       <Stat />
     </div>
@@ -401,13 +468,13 @@ export function Nav() {
       <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => { const v = C.vp.value!; v.look([1, -1, 0.8], [0, 0, 1], false); v.fit(); }}><Icon n="home" size={17} /></button>
       <button class="ib" title={t("Fit") + "  (F6)"} aria-label={t("Fit")} onClick={() => C.vp.value!.fit()}><Icon n="fit" size={17} /></button>
       <button class={"ib" + (o.wire ? " on" : "")} title={t(o.wire ? "Wireframe" : o.edges ? "Shaded" : "No edges")} aria-label={t("Shaded")} onClick={() => set(o.wire ? { wire: false, edges: true } : o.edges ? { edges: false } : { wire: true })}><Icon n="shade" size={17} /></button>
-      <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} onClick={toggleSection}><Icon n="section" size={17} /></button>
+      <button class={"ib" + (S.section.value ? " on" : "")} title={t("Section")} aria-label={t("Section")} aria-pressed={!!S.section.value} onClick={toggleSection}><Icon n="section" size={17} /></button>
       {(S.doc.value?.components[S.active.value.comp]?.instances.length ?? 0) > 1 && <button class={"ib" + (S.explode.value || S.explodeView.value ? " on" : "")} title={t("Take apart")} aria-label={t("Take apart")} onClick={() => setExplode(S.explode.value || S.explodeView.value ? 0 : 0.8)}><Icon n="explode" size={17} /></button>}
       {S.explode.value > 0 && !S.explodeView.value && <><input class="explode" type="range" min="0.05" max="2" step="0.05" value={S.explode.value} title={t("Take apart")} onInput={e => setExplode(+e.currentTarget.value)} />
         <button class="ib" title={t("Keep as steps")} aria-label={t("Keep as steps")} onClick={keepExplode}><Icon n="save" size={17} /></button></>}
       {(S.explode.value > 0 || S.explodeView.value) && (S.doc.value?.explodes?.length ?? 0) > 0 && <ExplodeSteps />}
-      <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
-      <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
+      <button class={"ib" + (o.persp ? " on" : "")} title={t("Perspective")} aria-label={t("Perspective")} aria-pressed={!!o.persp} onClick={() => set({ persp: !o.persp })}><Icon n="persp" size={17} /></button>
+      <button class={"ib" + (o.grid ? " on" : "")} title={t("Grid")} aria-label={t("Grid")} aria-pressed={!!o.grid} onClick={() => set({ grid: !o.grid })}><Icon n="grid" size={17} /></button>
     </div>
   );
 }
@@ -478,6 +545,7 @@ export function CommandPanel() {
       <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
         <div class="body">
+          {c.type === "hole" && <p class="command-tip">{t(c.values.on ? "Click again on the same face to add another hole." : "Click a flat face where you want the center of the hole.")}</p>}
           {c.spec.params.filter(show).map((p: any) => <Field key={p.name} p={p} c={c} />)}
           {c.error && <div class="msg">{c.error}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>}
           {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
@@ -1208,11 +1276,15 @@ export function Welcome() {
   const drafts = useSignal<string[]>([]);
   useEffect(() => { api.tool("doc_list").then(r => (drafts.value = r.unsaved_drafts)).catch(() => {}); }, []);
   const ru = lang.value === "ru";
-  return <div class="empty"><div class="in"><h1>Tenon</h1><p>{ru ? "Лёгкий CAD, в котором люди и ИИ работают над одной моделью." : "A light CAD where people and AI work on one model."}</p>
-    <div class="cards"><button class="card" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New")}</b><small>{t("Start something new")}</small></button><button class="card" onClick={S.openDoc}><Icon n="folder" size={22} /><b>{t("Open")}</b><small>.tenon, STEP, FreeCAD, Fusion, Onshape, STL…</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={22} /><b>{t("Agents")}</b><small>{t("Connect an AI agent")}</small></button><button class="card" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={22} /><b>{t("Share")}</b><small>{t("Join a document")}</small></button></div>
-    <p style={{ marginTop: "18px" }}>{ru ? "Урок на 5 минут:" : "A 5-minute lesson:"} {Lesson.LESSONS.map(l => <button class="btn" onClick={() => Lesson.start(l.id)}>{ru ? l.ru : l.en}</button>)}</p>
-    <p style={{ marginTop: "18px" }}>{ru ? "Начать с примера:" : "Start from an example:"}</p>
-    <div class="cards">{TEMPLATES.map(tp => <button class="card" onClick={() => fromTemplate(tp)}><b>{ru ? tp.ru : tp.name}</b><small>{ru ? tp.noteRu : tp.note}</small></button>)}</div>
+  return <div class="empty"><div class="in">
+    <div class="welcome-head"><div class="welcome-mark"><Icon n="tenon_mark" size={26} /></div><div><h1>Tenon</h1><p>{t("Sketch, build and assemble in 3D.")}</p></div></div>
+    <div class="welcome-actions">
+      <button class="card welcome-new" onClick={S.newDoc}><Icon n="plus" size={22} /><b>{t("New design")}</b><small>{t("Start with an empty model")}</small></button>
+      <button class="card" onClick={S.openDoc}><Icon n="folder" size={22} /><b>{t("Open a file")}</b><small>.tenon, STEP, FreeCAD, Fusion, Onshape, STL…</small></button>
+    </div>
+    <div class="welcome-section"><h2>{t("Learn the basics")}</h2><div class="welcome-lessons">{Lesson.LESSONS.map(l => <button class="btn" onClick={() => Lesson.start(l.id)}>{ru ? l.ru : l.en}</button>)}</div></div>
+    <div class="welcome-section"><h2>{t("Start from an example")}</h2><div class="cards">{TEMPLATES.map(tp => <button class="card" onClick={() => fromTemplate(tp)}><b>{ru ? tp.ru : tp.name}</b><small>{ru ? tp.noteRu : tp.note}</small></button>)}</div></div>
+    <div class="welcome-links"><button class="chip" onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={17} />{t("Connect an AI agent")}</button><button class="chip" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={17} />{t("Join a document")}</button></div>
     {drafts.value.length > 0 && <p>{t("Recent drafts")}: {drafts.value.slice(0, 5).map(d => <button class="btn" style={{ marginRight: "6px" }} onClick={() => S.openPath(d)}>{d.split("/").pop()!.replace(".tenon", "").slice(0, 8)}</button>)}</p>}
   </div></div>;
 }

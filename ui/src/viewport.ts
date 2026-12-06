@@ -23,7 +23,7 @@ const PICK_F = `varying vec3 vC; void main(){ gl_FragColor = vec4(vC,1.); }`;
 
 const GRID_F = `varying vec2 p; uniform float step; uniform vec3 col; uniform float alpha; uniform vec2 c; uniform float rad;
 float g(float s){ vec2 q = p/s; vec2 d = fwidth(q); vec2 a = abs(fract(q-.5)-.5)/max(d,vec2(1e-6)); return 1.-min(min(a.x,a.y),1.); }
-void main(){ float f = 1.-smoothstep(rad*.45, rad, length(p-c)); float a = max(g(step)*.5, g(step*10.)*1.)*alpha*f;
+void main(){ float f = 1.-smoothstep(rad*.45, rad, length(p-c)); vec2 px = fwidth(p); float fine = 1.-smoothstep(.15,.55,max(px.x,px.y)/step); float a = max(g(step)*.22*fine, g(step*10.)*.75)*alpha*f;
 vec2 d = fwidth(p); vec3 k = col; if(abs(p.y)<d.y){k=vec3(.83,.28,.28);a=alpha*f*1.6;} if(abs(p.x)<d.x){k=vec3(.26,.6,.34);a=alpha*f*1.6;} if(a<.01) discard; gl_FragColor = vec4(k,a); }`;
 
 // Surface analysis: zebra stripes from the reflected view, or the curvature the pixels see, blue flat to red tight.
