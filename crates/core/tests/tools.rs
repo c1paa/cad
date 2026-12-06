@@ -1428,4 +1428,7 @@ fn an_animation_is_kept_with_eased_keys() {
     assert_eq!(w["kb"], 1);
     let _ = std::fs::remove_file(&p);
     assert!(a.err("media_save", json!({"path": "/tmp/x.sh", "data": "aGk="})).contains("pictures and videos only"));
+    // the window sends the document it works on with every call
+    a.ok("media_save", json!({"doc": "Show", "path": p, "data": "aGk="}));
+    let _ = std::fs::remove_file(&p);
 }

@@ -224,7 +224,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "media_save", group: "inspect",
         doc: "Writes a picture or video given in base64 (PNG, JPEG, WebM, MP4, MOV) to a file. The window saves its photo-real renders and recorded animations with it.",
-        props: r#"{"path":{"type":"string","description":"file to write; the extension says the kind"},"data":{"type":"string","description":"the file in base64, or a data: URL"}}"#,
+        props: r#"{"doc":null,"path":{"type":"string","description":"file to write; the extension says the kind"},"data":{"type":"string","description":"the file in base64, or a data: URL"}}"#,
         required: &["path", "data"], read: true, run: media_save,
     },
 ];
