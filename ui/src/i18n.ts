@@ -4,6 +4,14 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Workspace sidebar": "Боковая панель", Model: "Модель", Params: "Парам.", Materials: "Материалы", Display: "Вид", Shortcuts: "Клавиши",
+  "Find in model": "Поиск по модели", "No matching model items": "Ничего не найдено",
+  "Component material": "Материал компонента", "No material": "Без материала",
+  "Material affects mass and supported simulations. It does not change the colour.": "Материал влияет на массу и поддерживаемые расчёты, но не меняет цвет.",
+  Steel: "Сталь", "Stainless steel": "Нержавеющая сталь", Aluminium: "Алюминий", Brass: "Латунь", Nylon: "Нейлон", Oak: "Дуб",
+  "Standard views": "Стандартные виды", "View from top": "Сверху", "View from front": "Спереди", "View from right": "Справа",
+  Isometric: "Изометрия", "Display style": "Стиль вида",
+
   "Motion Clip": "Ролик движения", "Run an assembly motion study.": "Проверьте движение сборки.",
   "Turn a saved motion study into an animation.": "Создайте анимацию из сохранённого расчёта движения.",
 
