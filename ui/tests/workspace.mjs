@@ -127,7 +127,7 @@ try {
   await dark.locator(".top").getByRole("button", { name: "Создать", exact: true }).click();
   const ruSolid = dark.getByRole("tab", { name: "Тело", exact: true });
   await ruSolid.waitFor();
-  await dark.locator(".browser-hd").getByText("Дерево модели", { exact: true }).waitFor();
+  await dark.locator(".browser-hd").getByText("Браузер", { exact: true }).waitFor();
   await dark.waitForFunction(() => document.documentElement.classList.contains("dark") && !!window.__tenon?.C.vp.value && !!window.__tenon?.S.doc.value);
   await dark.locator('.tb[data-id="extrude"]').click();
   await dark.locator(".pane.dlg").waitFor();

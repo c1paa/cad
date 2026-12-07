@@ -6,6 +6,7 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 const RU: Record<string, string> = {
   "First operation": "Первая операция", "Previous operation": "Предыдущая операция", "Next operation": "Следующая операция", "Latest operation": "Последняя операция",
 
+  Browser: "Браузер", "Browser options": "Действия браузера", "Document Settings": "Настройки документа", "Named Views": "Именованные виды", "Units: mm": "Единицы: мм", "Active component": "Активный компонент",
   "Model Browser": "Дерево модели", Appearance: "Внешний вид", Advanced: "Дополнительно", "One Side": "В одну сторону", "Two Sides": "В две стороны", "Through All": "Насквозь", Join: "Объединить", Cut: "Вырезать", Intersect: "Пересечение",
 
   "Join bodies": "Объединить тела", "Cut material": "Вырезать материал", "Keep intersection": "Оставить пересечение", "New Body": "Новое тело",
