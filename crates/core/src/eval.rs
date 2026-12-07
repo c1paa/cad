@@ -26,6 +26,9 @@ pub struct FeatStatus {
     /// bodies this feature changed, made or removed, by id; absent when it touched none
     #[serde(skip_serializing_if = "Option::is_none")]
     pub affected: Option<Affected>,
+    /// what its named references found, for the document to keep (decisions/0019)
+    #[serde(skip)]
+    pub pins: Vec<Pin>,
 }
 
 /// What a feature did to the bodies before it.
@@ -65,7 +68,7 @@ pub struct CompResult {
 impl CompResult {
     /// A component that cannot be computed, with the reason.
     pub fn failed(why: &str) -> CompResult {
-        CompResult { state: Default::default(), status: vec![FeatStatus { id: "link".into(), state: "error", messages: vec![why.to_string()], ms: 0.0, cached: false, affected: None }], key: crate::doc::fnv(why.as_bytes(), 9) }
+        CompResult { state: Default::default(), status: vec![FeatStatus { id: "link".into(), state: "error", messages: vec![why.to_string()], ms: 0.0, cached: false, affected: None, pins: vec![] }], key: crate::doc::fnv(why.as_bytes(), 9) }
     }
 }
 
@@ -77,6 +80,7 @@ enum Delta {
 struct Entry {
     out: Result<Delta, String>,
     warn: Vec<String>,
+    pins: Vec<Pin>,
     ms: f64,
 }
 
@@ -97,12 +101,22 @@ fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
+fn without_pins(v: &Value) -> Value {
+    match v {
+        Value::Array(a) => Value::Array(a.iter().map(without_pins).collect()),
+        Value::Object(o) if o.contains_key("ref") => Value::Object(o.iter().filter(|(k, _)| *k != "hist" && *k != "sig").map(|(k, x)| (k.clone(), x.clone())).collect()),
+        v => v.clone(),
+    }
+}
+
 fn own_key(f: &Feature, scope: &Scope, plugins: &BTreeMap<String, (String, String)>) -> u64 {
     let mut h = fnv(f.ty.as_bytes(), 1);
     if f.ty == "import" {
         h = fnv(f.name.as_bytes(), h);
     }
-    h = fnv(&serde_json::to_vec(&f.p).unwrap_or_default(), h);
+    // the history key and signature of a reference are kept up to date by the engine and decide nothing while the
+    // name still finds the element, so writing them must not recompute the feature
+    h = fnv(&serde_json::to_vec(&f.p.iter().map(|(k, v)| (k, without_pins(v))).collect::<BTreeMap<_, _>>()).unwrap_or_default(), h);
     h = fnv(&serde_json::to_vec(&f.ents).unwrap_or_default(), h);
     // label positions do not change the geometry
     for (k, c) in &f.cons {
@@ -147,7 +161,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
     for f in &comp.features {
         st.names.insert(f.id.clone(), f.name.clone());
         if f.suppressed {
-            status.push(FeatStatus { id: f.id.clone(), state: "suppressed", messages: vec![], ms: 0.0, cached: true, affected: None });
+            status.push(FeatStatus { id: f.id.clone(), state: "suppressed", messages: vec![], ms: 0.0, cached: true, affected: None, pins: vec![] });
             if upto == Some(f.id.as_str()) {
                 break;
             }
@@ -199,6 +213,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
                 let t = std::time::Instant::now();
                 let mut work = st.clone();
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| feature::run(&mut work, f, &cx))).unwrap_or_else(|_| Err("internal error while computing this feature".into()));
+                let pins = work.refs.take_pins();
                 let (out, warn) = match r {
                     Ok(w) => {
                         let d = if let Some(s) = work.sketches.get(&f.id) {
@@ -212,7 +227,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
                     }
                     Err(e) => (Err(e), vec![]),
                 };
-                let e = Arc::new(Entry { out, warn, ms: t.elapsed().as_secs_f64() * 1000.0 });
+                let e = Arc::new(Entry { out, warn, pins, ms: t.elapsed().as_secs_f64() * 1000.0 });
                 slot.push((key, e.clone()));
                 if slot.len() > KEEP {
                     slot.remove(0);
@@ -220,7 +235,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
                 (e, false)
             }
         };
-        let mut s = FeatStatus { id: f.id.clone(), state: "ok", messages: e.warn.clone(), ms: e.ms, cached, affected: None };
+        let mut s = FeatStatus { id: f.id.clone(), state: "ok", messages: e.warn.clone(), ms: e.ms, cached, affected: None, pins: if e.out.is_ok() { e.pins.clone() } else { vec![] } };
         match &e.out {
             Ok(Delta::Sketch(k)) => {
                 st.sketches.insert(f.id.clone(), k.clone());
