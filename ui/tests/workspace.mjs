@@ -87,7 +87,8 @@ try {
     assert.ok((await button.textContent()).trim());
   }
   assert.equal(await ops.locator("svg").count(), 4);
-  const outline = await ops.locator("svg").evaluateAll(icons => icons.map(svg => svg.querySelector("image")?.getAttribute("href")));
+  const outline = await ops.locator("svg").evaluateAll(icons => icons.map(svg => [...svg.querySelectorAll("path")].map(path => path.getAttribute("d")).filter(Boolean).join(" ")));
+  assert.ok(outline.every(Boolean));
   assert.equal(new Set(outline).size, 4);
   const direction = extrude.getByRole("group", { name: "Direction", exact: true });
   await direction.getByRole("button", { name: "Two Sides" }).click();

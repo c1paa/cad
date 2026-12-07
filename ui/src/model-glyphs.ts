@@ -42,7 +42,11 @@ export const solidGlyphs: Readonly<Record<string, Layer[]>> = {
   sketch: [panel("M3 4h13v13H3Z","steel"), L("M5 7h8m-8 3h4"), P("M10 20l1-4L19 6l3 2-8 10Z","amberTop")],
   extrude: [...block(3, 12, 18, 6, "blue", 3.2), fillArrowUp("blueTop")],
   revolve: [face("M13 5q7 1 7 5v8q-2 3-7 3Z","steel"), L("M13 4v17m0-16q7 1 7 5v8q-2 3-7 3"), P("M19 11l3 2.5-3 3v-1.6c-3 3.6-15 3.9-16-1q-.8-3.5 6-4.7v1.7q-4 1-3.7 2.4c.5 2 9.5 2 13-.9Z","blueTop")],
-  sweep: [P("M3 21v-9a7 7 0 0 1 7-7h4v-3l7 5-7 5V9h-3a4 4 0 0 0-4 4v8Z","blueTop"), face("M3 17h4v4H3Z","blueSide"), L("M5 15v4")],
+  sweep: [
+    P("M3 19c0-6 4-9 10-10 2.7-.5 3.3-2.3 2.8-4.7l4.8 1.2c.2 4.7-2 7.3-6.2 8-4 .7-5.7 2.4-5.8 5.5l-2.8 2.5Z","blue"),
+    face("M3.3 17.4c.8-4.6 4.3-7.3 9.7-8.4 2.7-.5 3.3-2.3 2.8-4.7l2.4.6c.4 3.2-.8 5.2-4.2 5.9-4.9 1-7.6 3.5-8 7.4Z","blueTop"),
+    P("M3 19l2.8 2.5 2.8-2.5-2.8-2.1Z","blueSide"),
+  ],
   loft: [P("M8 5h8l5 13-9 3-9-3Z","steel"), face("M12 6h4l5 12-9 3Z","steelSide"), L("M12 6v15"), P("M8 4h8l1 2-5 2-5-2Z","blueTop"), P("M3 17l9 3 9-3v2l-9 3-9-3Z","steelTop")],
   coil: [flow("M5 6c0-4 14-4 14 0S5 9 5 13s14 3 14 6-14 3-14 0m14-13c0 3-14 3-14 6","blue")],
   pipe: [P("M3 4h9a8 8 0 0 1 8 8v9h-6v-8a3 3 0 0 0-3-3H3Z","blue"), L("M3 6h8c4 0 7 3 7 8v5"), P("M14 20h6v2h-6Z","blueTop")],

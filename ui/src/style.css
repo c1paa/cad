@@ -339,7 +339,6 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .ribbon .grp { padding: 1px 5px 4px; }
 .ribbon .tb { min-width: clamp(49px, 4.55vw, 76px); min-height: 68px; max-width: 84px; height: auto; padding: 2px 3px; grid-template-rows: 39px minmax(17px, auto); align-content: center; gap: 1px; border-radius: 8px; }
 .ribbon .tb .tn-icon[data-depth] { width: 36px; height: 36px; }
-.ribbon .tb .reference-icon { width: 41px; height: 41px; }
 .ribbon .tb-label { color: var(--text); font-size: 12px; line-height: 14px; max-width: 75px; text-align: center; }
 .ribbon .tb.lead { background: transparent; }
 .ribbon .grp .cap { margin: 0; font-size: 13px; letter-spacing: 0; }

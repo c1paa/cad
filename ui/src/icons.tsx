@@ -2,6 +2,12 @@ import { solidGlyphs } from "./model-glyphs";
 
 // Tenon glyphs on a 24-unit grid: body fill, primary contour, affected feature.
 const I: Record<string, [string?, string?, string?]> = {
+  time_first: [, "M5 6v12m13-11-8 5 8 5z"],
+  time_prev: [, "M16 6l-9 6 9 6z"],
+  time_next: [, "M8 6l9 6-9 6z"],
+  time_last: [, "M19 6v12M6 7l8 5-8 5z"],
+  rail_library: [, "M12 6C8.5 3.5 5 4 3 5v14c3-1.6 6-1.5 9 .5 3-2 6-2.1 9-.5V5c-2-1-5.5-1.5-9 1zm0 0v13m-5-9v5m10-5v5"],
+  rail_appearance: [, "M12 3a9 9 0 1 0 0 18h1.7a2.1 2.1 0 0 0 1.65-3.4c-.9-1.1-.1-2.6 1.25-2.6h1.6a2.8 2.8 0 0 0 2.8-2.8A9 9 0 0 0 12 3zM7 11h.1M10 7h.1M14 7h.1M17 10h.1"],
   minus: [, "M5 12h14"],
   ellipsis: [, "M12 5h.1m-.1 7h.1m-.1 7h.1"],
   tree: [, "M4 6h6v5H4zm10 7h6v5h-6zM7 11v4.5h7"],
@@ -95,7 +101,6 @@ const families: [string, string][] = [
   ["assembly", "joint coupling component instance cam reference"],
 ];
 const familyByName = new Map(families.flatMap(([family, ids]) => ids.split(" ").map(id => [id, family] as const)));
-const referenceIcons = new Set("axis chamfer extent_one extent_sym extent_two fillet import library loft mirror offset_face op_cut op_intersect op_join op_new pattern_circular pattern_linear plane point rail_appearance rail_library rail_material rail_model rail_settings revolve shell sweep time_first time_last time_next time_prev ws_assembly ws_drawings ws_inspect ws_manufacture ws_motion ws_render ws_sheet ws_simulation ws_solid ws_surface".split(" "));
 export function Icon({ n, size = 20 }: { n: string; size?: number }) {
   if (n === "brand" || n === "tenon_mark") return (
     <svg class="tn-icon" data-icon={n} data-depth="layered" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
@@ -129,11 +134,11 @@ export function Icon({ n, size = 20 }: { n: string; size?: number }) {
       </>}
     </svg>
   );
-  if (referenceIcons.has(n)) return (
-    <svg class="tn-icon reference-icon" data-icon={n} data-depth="reference" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <image href={"/assets/reference/" + n + ".png"} width="24" height="24" />
-    </svg>
-  );
+  n = ({
+    rail_material: "material_rail", rail_model: "box", rail_settings: "gear",
+    ws_assembly: "component", ws_drawings: "drawing", ws_inspect: "measure", ws_manufacture: "cam", ws_motion: "motion",
+    ws_render: "render", ws_sheet: "sheet_metal", ws_simulation: "stress", ws_solid: "box", ws_surface: "patch",
+  } as Record<string, string>)[n] ?? n;
   const solid = Object.hasOwn(solidGlyphs, n) ? solidGlyphs[n] : null;
   const known = solid || Object.hasOwn(I, n);
   const [f, s, a] = Object.hasOwn(I, n) ? I[n] : I.custom;

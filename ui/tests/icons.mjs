@@ -30,7 +30,7 @@ const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
   return {
     id: svg.getAttribute("data-icon"),
     solid: svg.dataset.depth === "layered",
-    reference: svg.querySelector("image")?.getAttribute("href"),
+    raster: !!svg.querySelector("image"),
     faces: content.filter(p => p.hasAttribute("fill")).map(p => getComputedStyle(p).fill).filter(c => c !== "none"),
     fill: content.find(p => p.hasAttribute("fill")) && getComputedStyle(content.find(p => p.hasAttribute("fill"))).fill,
     strokes: content.filter(p => p.hasAttribute("stroke")).map(p => getComputedStyle(p).stroke),
@@ -40,7 +40,7 @@ const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
 }));
 const errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: "en-US", colorScheme: "light" });
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: "en-US", colorScheme: "light", deviceScaleFactor: 2 });
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem("theme", "system"));
   await page.goto(url);
@@ -50,7 +50,7 @@ try {
   const s = await run("sketch", { plane: "XY", name: "Bracket profile", shapes: [{ type: "rect", center: [0, 0], w: 70, h: 44 }, { type: "circle", center: [-17, 0], d: 12 }, { type: "circle", center: [17, 0], d: 12 }] });
   await run("feature_add", { type: "extrude", name: "Test bracket", params: { profile: "Bracket profile", distance: 9 } });
   await page.waitForFunction(() => window.__view?.bodies?.children?.length > 0);
-  const detected = new Set(), layered = new Set(), reference = new Set();
+  const detected = new Set(), layered = new Set();
   const expected = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Motion", "Simulation", "Render", "Manufacture", "Drawings"];
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -58,10 +58,10 @@ try {
     let min = Infinity;
     const check = (set, group) => {
       assert.ok(set.length > 0, group);
-      for (const { id, strokes, bg, fill, outline, solid, faces, reference: image } of set) {
+      for (const { id, strokes, bg, fill, outline, solid, faces, raster } of set) {
         assert.ok(id && id !== "custom", group + ": " + id);
         detected.add(id);
-        if (image) { reference.add(image); continue; }
+        assert.ok(!raster, group + ": " + id + " must be vector artwork");
         assert.ok(outline && strokes.length, group + ": " + id);
         if (solid) {
           layered.add(id);
@@ -101,19 +101,15 @@ try {
       }
       if (name === "Solid") {
         await page.locator('.tb[data-id="hole"]').getAttribute("title").then(title => assert.match(title, /diameter and depth/));
-        const ids = ["shell", "fillet", "chamfer", "revolve", "loft", "sweep"];
-        for (const id of ids) {
+        for (const id of ["sketch", "hole", "extrude", "shell", "fillet", "chamfer", "revolve", "loft", "sweep", "mirror", "pattern_linear", "pattern_circular", "plane", "axis", "point", "library", "import"]) {
           const icon = icons.find(icon => icon.id === id);
-          assert.equal(icon?.reference, "/assets/reference/" + id + ".png");
-        }
-        for (const id of ["sketch", "hole", "extrude"]) {
-          const icon = icons.find(icon => icon.id === id);
-          assert.ok(icon?.solid && !icon.reference, id + " is drawn in the new palette");
+          assert.ok(icon?.solid && !icon.raster, id + " is a layered vector");
         }
         if (shots) {
           await page.getByRole("button", { name: "Fit", exact: true }).click();
           await page.waitForTimeout(300);
           await page.screenshot({path: join(shots, scheme + "-solid.png")});
+          await page.locator(".ribbon").screenshot({path: join(shots, scheme + "-ribbon.png")});
           await page.addStyleTag({content: ".ribbon { filter: grayscale(1); }"});
           await page.locator(".ribbon").screenshot({path: join(shots, scheme + "-icons-grayscale.png")});
           await page.evaluate(() => { [...document.querySelectorAll("style")].find(x => x.textContent.includes(".ribbon { filter: grayscale(1); }"))?.remove(); });
@@ -136,14 +132,10 @@ try {
         await page.getByRole("button", { name: "Finish Sketch", exact: true }).click();
       }
     }
-    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered, " + reference.size + " exact sprites) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
+    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered, " + 0 + " raster icons) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
   }
   assert.ok(layered.size >= 25, "Layered glyphs must cover workspaces the reference did not show");
-  assert.ok(reference.size >= 12, "Unchanged command icons retain their reference artwork");
-  for (const path of reference) {
-    const response = await page.request.get(new URL(path, url).href);
-    assert.ok(response.ok() && response.headers()["content-type"].startsWith("image/png"), path);
-  }
+  assert.equal(await page.locator(".tn-icon image").count(), 0, "App icon elements must not embed raster assets");
   assert.ok(detected.size >= 75, "The test should exercise the majority of CAD glyphs");
   assert.deepEqual(errors, []);
 } finally {
