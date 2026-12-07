@@ -58,8 +58,21 @@ export const solidGlyphs: Readonly<Record<string, Layer[]>> = {
     L("M2 14l5-4h14v6l-4 4H2Z M17 14l4-4m-4 4v6 M7 14c0-3.3 7-3.3 7 0s-7 3.3-7 0Z"),
     P("M9 1.5h3v2.7h2.1l-3.6 3.5-3.6-3.5H9Z","amberTop")
   ],
-  fillet: [P("M3 19V11a7 7 0 0 1 7-7h6l5 4v12l-6 2Z","steel"), face("M15 12l6-4v12l-6 2Z","steelSide"), P("M3 11a7 7 0 0 1 7-7h6l5 4-6 4h-2c-.9-3-4-4.8-7-3.1Z","amberTop"), L("M15 12v10")],
-  chamfer: [P("M3 12l7-7h7l4 4v11l-6 2-12-3Z","steel"), face("M15 13l6-4v11l-6 2Z","steelSide"), P("M3 12l7-7h7l4 4-6 4Z","amberTop"), L("M15 13v9")],
+  // Identical stock and viewpoint. Only the treated edge changes: a roll or a bevel.
+  fillet: [
+    face("M2.5 7.5h8.5c4.15 0 7.5 3.35 7.5 7.5v7H2.5Z","steel"),
+    face("M2.5 7.5 7.5 3.5H16l-5 4Z","steelTop"),
+    face("M18.5 15l5-4v7l-5 4Z","steelSide"),
+    face("M11 7.5l5-4c4.15 0 7.5 3.35 7.5 7.5l-5 4c0-4.15-3.35-7.5-7.5-7.5Z","amberTop"),
+    L("M2.5 7.5 7.5 3.5H16c4.15 0 7.5 3.35 7.5 7.5v7l-5 4H2.5V7.5H11c4.15 0 7.5 3.35 7.5 7.5v7M11 7.5l5-4m2.5 11.5 5-4"),
+  ],
+  chamfer: [
+    face("M2.5 7.5H11l7.5 7.5v7H2.5Z","steel"),
+    face("M2.5 7.5 7.5 3.5H16l-5 4Z","steelTop"),
+    face("M18.5 15l5-4v7l-5 4Z","steelSide"),
+    face("M11 7.5l5-4 7.5 7.5-5 4Z","amberTop"),
+    L("M2.5 7.5 7.5 3.5H16l7.5 7.5v7l-5 4H2.5V7.5H11l7.5 7.5v7M11 7.5l5-4m2.5 11.5 5-4"),
+  ],
   shell: [P("M3 8l9-4 9 4v11l-9 3-9-3Z","steel"), face("M12 12l9-4v11l-9 3Z","steelSide"), P("M3 8l9-4 9 4-9 4Z M7 8l5 2.1L17 8l-5-2.1Z","steelTop"), face("M7 8l5-2.1L17 8l-5 2.1Z","void"), L("M12 12v10")],
   offset_face: [...plate(16,"steel"), ...plate(8,"amber"), flow("M21 5v9m-2-2 2 2 2-2","amber")],
   draft: [P("M4 20l3-14 8-2 5 14-8 3Z","steel"), P("M7 6l8-2 5 14-8 3Z","amber"), L("M7 6 12 21")],

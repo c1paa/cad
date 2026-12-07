@@ -105,6 +105,11 @@ try {
           const icon = icons.find(icon => icon.id === id);
           assert.ok(icon?.solid && !icon.raster, id + " is a layered vector");
         }
+        const fillet = icons.find(icon => icon.id === "fillet");
+        const chamfer = icons.find(icon => icon.id === "chamfer");
+        assert.match(fillet.outline, /[Cc]/, "Fillet shows an obvious continuous round");
+        assert.doesNotMatch(chamfer.outline, /[CcQqAa]/, "Chamfer shows straight edges and a single flat bevel");
+        assert.notEqual(fillet.outline, chamfer.outline, "Edge treatments remain distinguishable without color");
         if (shots) {
           await page.getByRole("button", { name: "Fit", exact: true }).click();
           await page.waitForTimeout(300);
@@ -132,7 +137,7 @@ try {
         await page.getByRole("button", { name: "Finish Sketch", exact: true }).click();
       }
     }
-    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered, " + 0 + " raster icons) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
+    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered, " + "0 raster icons) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
   }
   assert.ok(layered.size >= 25, "Layered glyphs must cover workspaces the reference did not show");
   assert.equal(await page.locator(".tn-icon image").count(), 0, "App icon elements must not embed raster assets");
