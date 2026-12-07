@@ -108,7 +108,21 @@ fn window(file: Option<String>) -> Result<(), String> {
 }
 #[cfg(not(feature = "gui"))]
 fn window(_: Option<String>) -> Result<(), String> {
-    Err("this build has no window; use 'tenon serve' and open the printed address".into())
+    // a build without the window (no WebKit, see scripts/package-mac.sh NO_WINDOW): the interface opens in the default browser
+    std::thread::spawn(|| {
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(250));
+            if let Some((p, t)) = client::running() {
+                let url = format!("http://127.0.0.1:{p}/?t={t}");
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&url).status();
+                #[cfg(not(target_os = "macos"))]
+                println!("open {url}");
+                return;
+            }
+        }
+    });
+    serve(7717, false)
 }
 
 fn serve(port: u16, background: bool) -> Result<(), String> {
