@@ -120,6 +120,7 @@ try {
   await finish.waitFor({ state: "hidden" });
   console.log("ok   Labeled Simulation, keyboard-accessible scrolling and pinned Finish Sketch at 850 px");
 
+  await page.close();
   const dark = await browser.newPage({ viewport: { width: 1000, height: 720 }, locale: "ru-RU", colorScheme: "dark" });
   dark.on("pageerror", e => errors.push(e.message));
   await dark.goto(url);
@@ -127,7 +128,7 @@ try {
   const ruSolid = dark.getByRole("tab", { name: "Тело", exact: true });
   await ruSolid.waitFor();
   await dark.locator(".browser-hd").getByText("Дерево модели", { exact: true }).waitFor();
-  await dark.waitForFunction(() => document.documentElement.classList.contains("dark"));
+  await dark.waitForFunction(() => document.documentElement.classList.contains("dark") && !!window.__tenon?.C.vp.value && !!window.__tenon?.S.doc.value);
   await dark.locator('.tb[data-id="extrude"]').click();
   await dark.locator(".pane.dlg").waitFor();
   await within(dark.locator(".pane.dlg"), dark);
