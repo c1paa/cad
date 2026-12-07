@@ -405,15 +405,137 @@ function color(cur: string, set: (v: string) => void) {
   document.body.appendChild(i); i.onchange = () => { set(i.value); i.remove(); }; i.click();
 }
 
+type RailPanel = "model" | "materials" | "view";
+
+export function WorkspaceSidebar() {
+  const panel = useSignal<RailPanel | null>("model");
+  const mode = panel.value;
+  const toggle = (id: RailPanel) => { panel.value = panel.value === id ? null : id; };
+  const entry = (id: string, label: string, icon: string, action: () => void, controls?: string) =>
+    <button class="rail-action" data-rail={id} type="button" aria-expanded={controls ? mode === id : undefined} aria-controls={controls} aria-label={t(label)} title={t(label)} onClick={action}>
+      <Icon n={icon} size={20} /><span>{t(id === "params" ? "Params" : label)}</span>
+    </button>;
+  return <>
+    <nav class="pane workspace-rail" aria-label={t("Workspace sidebar")}>
+      {entry("model", "Model", "bodies", () => toggle("model"), "sidebar-model")}
+      {entry("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))}
+      {entry("materials", "Materials", "material_rail", () => toggle("materials"), "sidebar-materials")}
+      {entry("view", "Display", "shade", () => toggle("view"), "sidebar-view")}
+      <div class="rail-separator" />
+      {entry("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }))}
+      {entry("keys", "Shortcuts", "shortcuts_rail", () => (S.dialog.value = { kind: "keys" }))}
+    </nav>
+    <div hidden={mode !== "model"}><Browser /></div>
+    {mode === "materials" && <PaneRail id="sidebar-materials" label="Materials" icon="material_rail" close={() => (panel.value = "model")}><MaterialShelf /></PaneRail>}
+    {mode === "view" && <PaneRail id="sidebar-view" label="Display" icon="shade" close={() => (panel.value = "model")}><DisplayShelf /></PaneRail>}
+  </>;
+}
+
+function PaneRail({ id, label, icon, close, children }: { id: string; label: string; icon: string; close: () => void; children: ComponentChildren }) {
+  return <aside id={id} class="pane browser rail-panel" aria-label={t(label)}>
+    <div class="hd browser-hd"><Icon n={icon} size={16} /><span class="sp">{t(label)}</span><button class="ib" onClick={close} aria-label={t("Close")} title={t("Close")}><Icon n="close" size={14} /></button></div>
+    <div class="rail-panel-body">{children}</div>
+  </aside>;
+}
+
+const materials = [
+  ["steel", "Steel"], ["stainless", "Stainless steel"], ["aluminium", "Aluminium"],
+  ["brass", "Brass"], ["PLA", "PLA"], ["PETG", "PETG"], ["ABS", "ABS"], ["nylon", "Nylon"], ["oak", "Oak"],
+];
+function MaterialShelf() {
+  const d = S.doc.value!;
+  const found = S.sel.value.length === 1 ? d.components[S.sel.value[0].comp] : null;
+  const c = found ?? S.comp.value ?? d.components.root;
+  const pending = useSignal("");
+  const change = async (value: string) => {
+    if (pending.peek()) return;
+    pending.value = c.id;
+    try { await S.run("component_edit", { component: c.id, material: value }); }
+    finally { pending.value = ""; }
+  };
+  return <div class="material-shelf">
+    <div class="rail-target"><span>{t("Component material")}</span><b title={c.name}>{c.id === "root" ? d.name : c.name}</b></div>
+    <label class="rail-field"><span>{t("Material")}</span><select disabled={d.may !== "edit" || !!pending.value}
+      value={c.material} onChange={e => change(e.currentTarget.value)}>
+      <option value="">{t("No material")}</option>
+      {c.material && !materials.some(([id]) => id === c.material) && <option value={c.material}>{c.material}</option>}
+      {materials.map(([id, name]) => <option key={id} value={id}>{t(name)}</option>)}
+    </select></label>
+    <p>{t("Material affects mass and supported simulations. It does not change the colour.")}</p>
+  </div>;
+}
+
+function DisplayShelf() {
+  const o = S.opts.value;
+  const change = (patch: Partial<typeof o>) => { S.opts.value = { ...S.opts.value, ...patch }; };
+  const camera = (direction: S.V3, up: S.V3) => C.vp.value?.look(direction, up, false);
+  return <>
+    <div class="rail-presets" aria-label={t("Standard views")}>
+      <button class="btn" type="button" onClick={() => camera([0, 0, 1], [0, 1, 0])}>{t("View from top")}</button>
+      <button class="btn" type="button" onClick={() => camera([0, -1, 0], [0, 0, 1])}>{t("View from front")}</button>
+      <button class="btn" type="button" onClick={() => camera([1, 0, 0], [0, 0, 1])}>{t("View from right")}</button>
+      <button class="btn" type="button" onClick={() => camera([1, -1, .8], [0, 0, 1])}>{t("Isometric")}</button>
+    </div>
+    <label class="rail-field"><span>{t("Display style")}</span><select value={o.wire ? "wire" : o.edges ? "edges" : "shade"}
+      onChange={e => change({ wire: e.currentTarget.value === "wire", edges: e.currentTarget.value === "edges" })}>
+      <option value="edges">{t("Shaded")}</option><option value="shade">{t("No edges")}</option><option value="wire">{t("Wireframe")}</option>
+    </select></label>
+    <label class="rail-field"><span>{t("Grid")}</span><input type="checkbox" checked={o.grid} onChange={e => change({ grid: e.currentTarget.checked })} /></label>
+    <label class="rail-field"><span>{t("Perspective")}</span><input type="checkbox" checked={o.persp} onChange={e => change({ persp: e.currentTarget.checked })} /></label>
+  </>;
+}
+
+function browserMatches(doc: S.Doc, query: string) {
+  const q = query.toLocaleLowerCase().trim();
+  const matches: { name: string; parent: string; icon: string; sel: Sel }[] = [];
+  if (!q) return matches;
+  const add = (name: string, parent: string, icon: string, sel: Sel) => {
+    if (matches.length < 60 && name.toLocaleLowerCase().includes(q)) matches.push({ name, parent, icon, sel });
+  };
+  const visit = (comp: Comp, path: string, title: string, prev: Set<string>) => {
+    if (prev.has(comp.id) || matches.length >= 60) return;
+    const lineage = new Set(prev).add(comp.id);
+    for (const body of comp.bodies) add(body.name, title, "bodies", { kind: "body", ref: body.id, comp: comp.id, path, body: body.id });
+    for (const feat of comp.features) {
+      if (feat.type === "sketch" && comp.sketches[feat.id]) add(feat.name, title, "sketch", { kind: "sketch", ref: feat.id, comp: comp.id, path });
+      else if (comp.datums[feat.id]) add(feat.name, title, feat.type, { kind: "plane", ref: feat.id, comp: comp.id, path, info: comp.datums[feat.id] });
+    }
+    for (const item of comp.instances) {
+      const sub = doc.components[item.component];
+      if (!sub) continue;
+      const branch = path ? path + "/" + item.id : item.id;
+      add(item.name, title, "component", { kind: "instance", ref: item.id, comp: sub.id, path: branch });
+      visit(sub, branch, title + " / " + item.name, lineage);
+    }
+  };
+  visit(doc.components.root, "", doc.name, new Set());
+  return matches;
+}
+
 export function Browser() {
-  const d = S.doc.value, collapsed = useSignal(false);
+  const d = S.doc.value, collapsed = useSignal(false), search = useSignal(false), query = useSignal("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (search.value && !collapsed.value) input.current?.focus(); }, [search.value, collapsed.value]);
   if (!d) return null;
+  const list = browserMatches(d, query.value);
+  const closeSearch = () => { query.value = ""; search.value = false; };
   return (
-    <aside class={"pane browser" + (collapsed.value ? " collapsed" : "")} aria-label={t("Model tree")}>
-      <div class="hd browser-hd"><Icon n="component" size={16} /><span class="sp">{t("Model tree")}</span><button class="ib" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n="chev" size={13} /></button></div>
+    <aside id="sidebar-model" class={"pane browser" + (collapsed.value ? " collapsed" : "")} aria-label={t("Model tree")}>
+      <div class="hd browser-hd"><Icon n="component" size={16} /><span class="sp">{t("Model tree")}</span>
+        <button class={"ib" + (search.value ? " on" : "")} aria-pressed={search.value} aria-label={t("Find in model")} title={t("Find in model")} onClick={() => { if (search.value) closeSearch(); else { collapsed.value = false; search.value = true; } }}><Icon n="search" size={15} /></button>
+        <button class="ib" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n="chev" size={13} /></button>
+      </div>
+      {search.value && !collapsed.value && <div class="tree-search"><input type="search" ref={input} placeholder={t("Find in model")} aria-label={t("Find in model")}
+        value={query.value} onInput={e => (query.value = e.currentTarget.value)}
+        onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); closeSearch(); } }} /></div>}
       <div class="tree" id="model-tree" hidden={collapsed.value}>
-        <CompRows c={d.components.root} path="" d={0} />
-        <Row d={0} k="origin" icon="point" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} />
+        {search.value && query.value.trim() ? <div class="tree-matches">
+          {list.length ? list.map(({ name, parent, icon, sel }) => <button key={sel.path + ":" + sel.kind + ":" + sel.ref} class="tree-result"
+            aria-pressed={isSel(sel.kind, sel.ref, sel.path)} title={parent + " / " + name} onClick={pickRow(sel)}>
+            <Icon n={icon} size={16} /><span><b>{name}</b><small>{parent}</small></span>
+          </button>) : <p>{t("No matching model items")}</p>}
+        </div> : <><CompRows c={d.components.root} path="" d={0} />
+          <Row d={0} k="origin" icon="point" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} /></>}
       </div>
     </aside>
   );

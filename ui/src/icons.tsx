@@ -1,5 +1,8 @@
 // Tenon glyphs on a 24-unit grid: body fill, primary contour, affected feature.
 const I: Record<string, [string?, string?, string?]> = {
+  material_rail: [undefined, "M12 3 21 8v8l-9 5-9-5V8Z M3 8l9 5 9-5m-9 5v8", "M6 7l9 5"],
+  shortcuts_rail: [undefined, "M3 6h18v12H3Z M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M6 12h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"],
+
   continuity: [undefined, "M2 19Q5 12 10 11 M14 10Q19 9 22 4", "M12 10.5h.1 M9 7l1.5 2m4.5 3 1.5 2"],
   motion_anim: [undefined, "M4 7h16v12H4Z", "M10 10l5 3-5 3ZM7 4h10"],
   coupling: [undefined, "M2 9a4 4 0 1 0 8 0 4 4 0 1 0-8 0Zm12 6a4 4 0 1 0 8 0 4 4 0 1 0-8 0Z", "M6 9h.1m11.9 6h.1M6 2v1m0 12v1m12-8v1m0 12v1M11 10l2 4"],
