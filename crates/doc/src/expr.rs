@@ -311,12 +311,14 @@ pub fn idents(s: &str) -> Vec<String> {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub vals: BTreeMap<String, Result<f64, String>>,
+    /// the definitions it was made from, so that a scope with more names can be made from it
+    pub defs: Vec<(String, String)>,
 }
 
 impl Scope {
     pub fn new(defs: &[(String, String)]) -> Scope {
         let map: HashMap<&str, &str> = defs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-        let mut s = Scope::default();
+        let mut s = Scope { defs: defs.to_vec(), ..Default::default() };
         for (n, _) in defs {
             let mut stack = vec![];
             let _ = s.resolve(n, &map, &mut stack);

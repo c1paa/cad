@@ -57,3 +57,4 @@
 | [0016](0016-sketch-snaps-and-autoconstraints.md) | Привязки при рисовании эскиза (касание, середина, шаг 15°, H/V) сразу создают ограничения | proposed |
 | [0017](0017-conflict-groups-api.md) | Группы конфликтов: тексты `problem`, поля ответа, `sketch_edit {remove_redundant}` | proposed |
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
+| [0026](0026-live-measurements.md) | Измерения — объекты документа: `type`, `of`, `m.<имя>` в выражениях, мерить до операции, состояние `lost` | proposed |

@@ -9,6 +9,7 @@ pub mod motion;
 pub mod geo;
 pub mod jobs;
 pub mod log;
+pub mod measure;
 pub mod plugin;
 pub mod publish;
 pub mod sheet;

@@ -23,7 +23,7 @@ pub type Sets = Vec<(String, String, Value)>;
 /// reference found in the last computation (decisions/0019). Only features that computed without errors.
 fn pin_sets(snap: &Snap) -> Sets {
     use crate::spec::Ty;
-    let mut sets = vec![];
+    let mut sets = crate::measure::pin_sets(snap);
     for c in snap.view.comps.values() {
         let Some(r) = snap.results.get(&c.id) else { continue };
         for f in &c.features {
@@ -808,6 +808,8 @@ impl Engine {
             placed = old.placed.clone();
         }
         let busy = d.busy.lock().keys().cloned().collect();
+        // measurements on the final geometry, so that parameters and requirements can use them (decisions/0026)
+        let scope = crate::measure::final_scope(&view, &results, scope);
         let s = Arc::new(Snap { rev, view, scope, results, placed, busy });
         *d.snap.write() = s.clone();
         self.emit(Event::Doc(d.id.clone()));
@@ -906,6 +908,9 @@ fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, Str
                 h = fnv(p.1.as_bytes(), h);
             }
         }
+    }
+    if !c.measures.is_empty() {
+        h = fnv(crate::measure::def_text(c).as_bytes(), h);
     }
     if !c.features.is_empty() {
         let text = serde_json::to_string(&c.features).unwrap_or_default();
