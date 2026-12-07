@@ -724,6 +724,16 @@ export function Expr({ v, set, bad }: { v: any; set: (v: any) => void; bad?: boo
 }
 const names = (v: any): string => { const r = typeof v === "string" ? v : v?.ref ?? v?.sketch; if (!r) return "…"; const c = S.comp.value, [h, ...q] = r.split("."); const f = c?.features.find(f => f.id === h), b = c?.bodies.find(b => b.id === r); return b ? b.name : f ? (q.length ? `${f.name}.${q.join(".")}` : f.name) : r; };
 
+const seriesLabels: Record<string, string> = { iso: "ISO metric", iso_fine: "ISO metric fine", unc: "UNC", unf: "UNF", g: "G (BSPP)" };
+/** The thread series a designation belongs to, for the hole dialog: M8 iso, M8x1 iso_fine, 1/4-20 UNC unc, G1/2 g. */
+function seriesOf(s: any): string {
+  const n = typeof s === "string" ? s.trim().toUpperCase() : "";
+  if (/UNF$/.test(n)) return "unf";
+  if (/UNC$/.test(n)) return "unc";
+  if (/^G/.test(n)) return "g";
+  if (/^M[\d.]+\s*[X×]/.test(n)) return "iso_fine";
+  return "iso";
+}
 const operationLabels: Record<string, string> = { join: "Join bodies", cut: "Cut material", intersect: "Keep intersection", new: "New Body" };
 const operationCaptions: Record<string, string> = { join: "Join", cut: "Cut", intersect: "Intersect", new: "New Body" };
 const extentIcons: Record<string, string> = { blind: "extent_one", two_sides: "extent_two", symmetric: "extent_sym", through: "extent_through", to: "extent_face" };
@@ -768,6 +778,9 @@ function Field({ p, c }: { p: any; c: any }) {
       <div class="fld"><label>{t("Extent")}</label><select aria-label={t("Extent")} value={mode === "to" || mode === "through" ? mode : "blind"}
         onChange={e => set(e.currentTarget.value)}><option value="blind">{t("Distance")}</option><option value="through">{t("Through All")}</option><option value="to">{t("Up to face")}</option></select></div>
     </>;
+  } else if (c.type === "hole" && p.name === "series") {
+    const cur = v ?? seriesOf(c.values.screw ?? c.values.thread);
+    el = <select aria-label={t(p.label)} value={cur} onChange={e => { const s = e.currentTarget.value; C.change({ series: s === "iso" ? null : s, screw: null }); }}>{p.options.map((o: string) => <option value={o}>{t(seriesLabels[o] ?? o)}</option>)}</select>;
   } else if (p.type === "enum") {
     const options = <select aria-label={t(p.label)} value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
     const icon = p.name === "extent" && c.type === "extrude" ? extentIcons[v ?? p.default ?? "blind"] : null;
@@ -775,7 +788,10 @@ function Field({ p, c }: { p: any; c: any }) {
   }
   else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
   else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
-  else if (p.name === "screw") el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20"].map(o => <option>{o}</option>)}</select>;
+  else if (p.name === "screw") {
+    const series = c.values.series ?? seriesOf(v), sizes: string[] = p.sizes?.[series] ?? [];
+    el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{v && !sizes.includes(v) && <option>{v}</option>}{sizes.map(o => <option>{o}</option>)}</select>;
+  }
   else if (p.name === "plugin") el = <select value={v ?? ""} onChange={e => C.change({ plugin: e.currentTarget.value, args: {} })}><option value="" />{Object.values(S.doc.value!.plugins).map((x: any) => <option value={x.name}>{x.label}</option>)}</select>;
   else if (p.name === "args") return <Args c={c} />;
   else el = <Expr v={v ?? (p.default !== undefined && p.type !== "any" ? p.default : null)} set={set} />;

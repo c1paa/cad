@@ -1273,6 +1273,22 @@ fn surfaces_are_offset_and_their_joins_graded() {
 }
 
 #[test]
+fn drawings_name_threaded_holes() {
+    let a = A::new("drawthread");
+    a.ok("doc_new", json!({"name": "Flange"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 60, 12]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[30, 15], [-30, 15]], "thread": "M8x1"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[30, -15]], "screw": "1/4-20 UNC", "fit": "tap"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[-30, -15]], "screw": "M5"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[0, 0]], "screw": "G1/2"}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    for t in ["2x M8x1", "1/4-20 UNC", "\u{2300}5.5", "G1/2"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+    assert!(!svg.contains("\u{2300}7<") && !svg.contains("\u{2300}19<"), "tapped holes keep their drill size off the note");
+}
+
+#[test]
 fn drawings_carry_tolerances_datums_and_a_detail() {
     let a = A::new("drawgdt");
     a.ok("doc_new", json!({"name": "Plate"}));
