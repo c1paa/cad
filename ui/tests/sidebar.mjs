@@ -57,6 +57,7 @@ try {
   assert.notEqual(await page.evaluate(() => window.__tenon.S.doc.value.components.root.material), "aluminium");
   console.log("ok   Material applies only to the shown selected component");
 
+  await materials.getByRole("button", { name: "Close", exact: true }).click();
   await act("Display");
   const view = page.getByRole("complementary", { name: "Display", exact: true });
   await view.getByRole("checkbox", { name: "Grid", exact: true }).uncheck();
