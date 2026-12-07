@@ -7,7 +7,7 @@ import { finishSketch, hint, sketchBox, vp } from "./commands";
 import { t } from "./i18n";
 import * as S from "./store";
 import { camTick } from "./viewport";
-import { addp, AXIS_X, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, liveOf, meetRays, mulp, NEED, polar, r3, type P, type Ray, splinePath, sub, type Typed, unit } from "./sketchmath";
+import { addp, alongTangent, arcStartDir, AXIS_X, angleBetween, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, leaving, liveOf, meetRays, midOf, mulp, NEED, nearAxis, polar, r3, type P, type Ray, splinePath, stepAngle, sub, TANGENT_TOL, tangentArcMid, type Typed, unit } from "./sketchmath";
 
 export const skSel = signal<string[]>([]);
 const live = signal<any>(null); // solved state while dragging
@@ -19,6 +19,14 @@ const editing = signal<{ id: string | null; x: number; y: number; make?: any; va
 /** Numbers typed while a shape is drawn: field -> text, and which field the next digit goes to. */
 const typed = signal<{ v: Record<string, string>; i: number }>({ v: {}, i: 0 });
 const polySides = signal(6), patCount = signal(3), ringCount = signal(6);
+/** the constraint with a problem under the pointer: its whole group lights up, the one to remove stands out */
+const conHover = signal<string | null>(null);
+/** constraints that depend on the given one (the solver's groups) and which of them it suggests removing */
+function linked(v: any, id: string) {
+  const ids = new Set<string>([id]);
+  for (const g of (v.groups ?? []) as string[][]) if (g.includes(id)) g.forEach(x => ids.add(x));
+  return { ids, pick: new Set<string>(((v.suggest ?? []) as string[]).filter(x => ids.has(x))) };
+}
 /** A dimension that is being dragged to a new place. */
 const dimDrag = signal<{ id: string; at: P } | null>(null);
 
@@ -172,8 +180,8 @@ function segDist(p: P, a: P, b: P): [number, P] {
   return [dist(p, q), q];
 }
 
-/** Nearest thing to the pointer: a point first, then a curve. */
-function near(p: P, tol: number, skip?: string, curves = false): any {
+/** Nearest thing to the pointer: a point first (with `mids`, also the middle of a line or an arc), then a curve. */
+function near(p: P, tol: number, skip?: string, curves = false, mids = false): any {
   const v = view();
   let best: any = null;
   const take = (d: number, o: any) => { if (d < tol && (!best || d < best.d)) best = { d, ...o }; };
@@ -182,6 +190,7 @@ function near(p: P, tol: number, skip?: string, curves = false): any {
     const ref = e.type === "point" ? e.id : `${e.id}.${k}`;
     if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
   }
+  if (mids && !curves) for (const e of v.entities) { const m = midOf(e); if (m && e.id !== skip?.split(".")[0]) take(dist(p, m), { ref: e.id, p: m, mid: e.type }); }
   if (best) return best;
   for (const e of v.entities) for (const l of e.lines) for (let i = 0; i + 1 < l.length; i++) {
     if (skip && e.id === skip.split(".")[0]) continue;
@@ -220,20 +229,49 @@ export function SketchLayer() {
   const path = (l: P[]) => l.map((p, i) => { const q = at(p); return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("");
   const tol = 9 * w.scale;
 
-  const snapTo = (e: MouseEvent): { p: P; snap: any } => {
-    const p = xy(e), s = near(p, tol);
-    if (e.metaKey || e.ctrlKey) return { p: R(p), snap: null };
+  /** Where a click would put the next point and what it would be tied to (decisions/0016): an existing point, the
+   * middle of a line or an arc, a tangent going on from the end of an arc, a curve, a 15° step with Shift, the axes,
+   * the grid. Ctrl or Cmd turns all of them off, Alt the tangent; typed numbers keep the direction snaps out. */
+  const snapTo = (e: { clientX: number; clientY: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): { p: P; snap: any } => {
+    const p = xy(e as MouseEvent), n = pts.value.length, l = pts.value[n - 1], q = R(p);
+    if (e.metaKey || e.ctrlKey) return { p: q, snap: null };
+    const s = near(p, tol, undefined, false, !tool.startsWith("pat") && tool !== "tarc");
+    if (s?.pt || s?.mid) return { p: s.p, snap: s };
+    const typing = Object.entries(nums()).some(([k2, x]) => x != null && k2 !== "n" && k2 !== "count");
+    // the first side of a line, a slot or a 3-point rectangle: the ones whose direction a click decides
+    const side = l && !typing && (tool === "line" || (n === 1 && (tool === "rect3" || tool === "slot" || tool === "cslot")));
+    if (side && e.shiftKey) {
+      const a = stepAngle(l, p), hv = tool !== "rect3" && a.hv;
+      return { p: R(a.p), snap: { step: a.deg, ...(hv ? { hv } : {}) } };
+    }
+    if (l && !typing && !e.altKey) {
+      const t0 = tangentStart();
+      if (t0 && tool === "line" && t0.owner.type === "arc") {
+        const at2 = alongTangent(l, t0.d, p);
+        if (at2) return { p: R(at2), snap: { tan: t0.owner.id, guide: [l, addp(l, mulp(t0.d, Math.max(dist(l, p), tol * 4)))] } };
+      }
+      if (t0 && tool === "arc" && n === 2) {
+        const dir0 = arcStartDir(pts.value[0], p, pts.value[1]), m = tangentArcMid(pts.value[0], t0.d, pts.value[1]);
+        if (dir0 && m && angleBetween(dir0, t0.d) <= TANGENT_TOL) return { p: R(m), snap: { tan: t0.owner.id } };
+      }
+    }
     if (s) return { p: s.p, snap: s };
-    const l = pts.value[pts.value.length - 1], q = R(p);
     const g = Math.pow(10, Math.floor(Math.log10(w.half / 4))) / 2; // half a grid step
     const round: P = [r3(Math.round(p[0] / g) * g), r3(Math.round(p[1] / g) * g)];
-    if (l && tool === "line") {
-      const dx = Math.abs(p[0] - l[0]), dy = Math.abs(p[1] - l[1]);
-      if (dy < dx * 0.045 || dy < tol * 0.5) return { p: [round[0], l[1]], snap: { hv: "horizontal" } };
-      if (dx < dy * 0.045 || dx < tol * 0.5) return { p: [l[0], round[1]], snap: { hv: "vertical" } };
+    if (side && tool !== "rect3") {
+      const hv = nearAxis(l, p) ?? (Math.abs(p[1] - l[1]) < tol * 0.5 ? "horizontal" : Math.abs(p[0] - l[0]) < tol * 0.5 ? "vertical" : null);
+      if (hv === "horizontal") return { p: [round[0], l[1]], snap: { hv } };
+      if (hv === "vertical") return { p: [l[0], round[1]], snap: { hv } };
     }
     // a spline follows the pointer smoothly: stepping to a grid would make the whole curve jump
     return { p: tool !== "spline" && dist(round, p) < tol * 0.8 ? round : q, snap: null };
+  };
+  /** The end of a line or an arc that the shape being drawn starts from, and the direction it leaves there. */
+  const tangentStart = () => {
+    const r = snaps.value[0]?.ref;
+    if (!r || !snaps.value[0]?.pt || !/\.(a|b)$/.test(r)) return null;
+    const owner = v.entities.find((x: any) => x.id === r.split(".")[0]), d = owner && (owner.type === "line" || owner.type === "arc") ? leaving(v.entities, r) : null;
+    return d ? { owner, d } : null;
   };
   const cst = k.construction ? { construction: true } : {};
   const opts = (alt = false) => ({ sides: sidesNow(), count: countNow(tool), ty: nums(), alt, sel: entsOf(skSel.value), ents: v.entities });
@@ -258,7 +296,7 @@ export function SketchLayer() {
     };
     const first = () => { hint.value = stageHint(tool, 0); };
     if (tool === "spline") { if (n > 3 && !typed.value.v.x && dist(c.p, pts.value[0]) < tol && pts.value.length > 2) return finishSpline(true); keep(); hint.value = t(HINTS.spline[1]); return; }
-    if (tool === "spoint") { await done({ type: "point", p: c.p, dims: false }, ids => (c.snap?.ref ? [{ type: "coincident", of: [ids[0], c.snap.ref] }] : [])); return first(); }
+    if (tool === "spoint") { await done({ type: "point", p: c.p, dims: false }, ids => (c.snap?.ref ? [{ type: c.snap.mid === "line" ? "midpoint" : "coincident", of: [ids[0], c.snap.ref] }] : [])); return first(); }
     if (tool === "text") { const p = c.p, size = r3(w!.half / 10); S.dialog.value = { kind: "ask", title: t("Text"), label: t("Text"), value: "", ok: async (x: string) => { if (x) await done({ type: "text", text: x, at: p, size }); } }; return; }
     if (n < NEED[tool]) { if (tool === "line" && dist(q[0], q[n - 1]) < 1e-6 && n > 1) return; return keep(); }
     const b = build(tool, q, sn, opts(alt));
@@ -495,15 +533,17 @@ export function SketchLayer() {
     const { q, sn } = placed(c), end = q[q.length - 1], n = pts.value.length, o = opts();
     const b = tool === "spline" ? { paths: [splinePath(q, false)], label: "" } : build(tool, q, sn, o), p = at(end);
     const fl = fieldsOf(tool, n), lv = fl.length ? liveOf(tool, q, o.sides, o.count) : {};
-    const hasSnap = (sn[sn.length - 1] ?? c.snap)?.ref;
+    const last = sn[sn.length - 1], hasSnap = last?.ref, cue = snapCue(last);
     return {
       svg: (
         <g>
           {b?.guides?.map(g => <path d={path(g)} fill="none" stroke={C.sel} stroke-width="1" stroke-opacity=".55" stroke-dasharray="5 4" />)}
           {b?.paths.map(d => <path d={path(d)} fill="none" stroke={C.sel} stroke-width="1.8" stroke-linejoin="round" />)}
           {pts.value.map(a => { const z = at(a); return <circle cx={z[0]} cy={z[1]} r="3" fill={C.sel} />; })}
-          {hasSnap ? <rect x={p[0] - 5} y={p[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={p[0]} cy={p[1]} r="2.5" fill={C.sel} />}
-          {c.snap?.hv && <text x={p[0] + 10} y={p[1] + 18} fill={C.sel}>{c.snap.hv === "horizontal" ? "—" : "|"}</text>}
+          {last?.guide && <path d={path(last.guide)} fill="none" stroke={C.sel} stroke-width="1" stroke-opacity=".55" stroke-dasharray="5 4" />}
+          {last?.mid ? <path d={`M${p[0]} ${p[1] - 6.5}L${p[0] + 6} ${p[1] + 4}L${p[0] - 6} ${p[1] + 4}Z`} fill="none" stroke={C.sel} stroke-width="1.5" />
+            : hasSnap ? <rect x={p[0] - 5} y={p[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={p[0]} cy={p[1]} r="2.5" fill={C.sel} />}
+          {cue && <text class="skcue" x={p[0] + 10} y={p[1] + 20} fill={C.sel}><tspan font-weight="700">{cue.glyph}</tspan>{cue.text && " " + cue.text}</text>}
           {!fl.length && b?.label && <text x={p[0] + 12} y={p[1] - 10} fill="var(--text)">{b.label}</text>}
         </g>
       ),
@@ -548,6 +588,17 @@ export function SketchLayer() {
   );
 }
 
+/** What the cursor shows about the constraint a click will add: its glyph and name, or the angle of a Shift step. */
+function snapCue(s: any): { glyph: string; text: string } | null {
+  if (!s) return null;
+  if (s.tan) return { glyph: GLYPH.tangent, text: t("tangent") };
+  if (s.mid) return { glyph: GLYPH.midpoint, text: t(s.mid === "line" ? "midpoint" : "On the arc") };
+  if (s.hv) return { glyph: GLYPH[s.hv], text: t(s.hv) };
+  if (s.step != null) return { glyph: "∠", text: `${s.step}°` };
+  if (s.ref) return { glyph: s.pt ? "●" : "◌", text: t(s.pt ? "coincident" : "On curve") };
+  return null;
+}
+
 const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓" };
 
 // ---- dimensions: drawn as on a drawing, with extension lines and arrows, and dragged to where they read best
@@ -579,7 +630,9 @@ async function dimUp(ev: PointerEvent) {
 
 function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean; places?: Map<string, P> }) {
   const e = (id: string) => v.entities.find((x: any) => x.id === id), bad = c.problem && !c.problem.startsWith("redundant");
-  const col = bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
+  const hg = conHover.value ? linked(v, conHover.value) : null, inG = !ghost && !!hg?.ids.has(c.id), pick = inG && hg!.pick.has(c.id);
+  const col = pick ? "var(--err)" : inG ? "#5aa9ff" : bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
+  const hover = c.problem && !ghost ? { onPointerEnter: () => (conHover.value = c.id), onPointerLeave: () => { if (conHover.value === c.id) conHover.value = null; } } : {};
   const of: string[] = c.of, en = of.map(x => e(x.split(".")[0]));
   if (c.hidden || of.some((x, i) => x !== "o" && x !== "x" && x !== "y" && !en[i])) return null;
   const mid = (r: string): P => { const x = e(r); if (!x || r.includes(".") || r === "o") return ptOf(v, r); if (x.type === "line") return [(x.points.a[0] + x.points.b[0]) / 2, (x.points.a[1] + x.points.b[1]) / 2]; return x.lines[0]?.[Math.floor(x.lines[0].length / 5)] ?? x.points.c ?? ptOf(v, r); };
@@ -587,7 +640,7 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
   if (!isDim) {
     const g = GLYPH[c.type];
     if (!g) return null;
-    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity=".75" style={{ fontSize: "11px", cursor: "pointer", pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
+    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : 0.75} font-weight={inG ? 700 : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{c.problem && <title>{c.problem}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
   const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
   const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
@@ -641,11 +694,12 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     return <path d={`M${T[0]} ${T[1]}L${T[0] - ux * L - uy * Wd} ${T[1] - uy * L + ux * Wd}L${T[0] - ux * L + uy * Wd} ${T[1] - uy * L - ux * Wd}Z`} fill={kc} fill-opacity=".9" />;
   };
   return (
-    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
+    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
       {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" />)}
       {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" fill="none" /></>)}
       {arrows.map(arrow)}
-      <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost ? 1 : 0.25} />
+      {c.problem && !ghost && <title>{c.problem}</title>}
+      <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost || inG ? 1 : 0.25} stroke-width={pick ? 2.5 : inG ? 1.6 : 1} />
       <text x={Q[0]} y={Q[1] + 4.2} text-anchor="middle" fill={kc}>{txt}</text>
     </g>
   );
@@ -702,6 +756,9 @@ export function offsetSel() {
 
 /** Adds what is missing so that the sketch is fully defined, without moving anything. */
 export async function defineSketch() { await edit({ define: true }, t("Define fully")); }
+
+/** Removes the constraints the solver found redundant (one per group); conflicting ones are left to the user. */
+export async function removeRedundant() { conHover.value = null; await edit({ remove_redundant: true }, t("Remove redundant")); }
 
 export function toggleConstruction() {
   const k = S.sketching.value!, v = view(), s = skSel.value.filter(x => v?.entities.some((e: any) => e.id === x));

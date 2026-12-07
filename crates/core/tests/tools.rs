@@ -312,6 +312,42 @@ fn sketch_editing() {
     assert!((x - 75.0).abs() < 1.5, "{x}");
 }
 
+/// An overdefined sketch tells which constraints depend on each other and which one to remove; remove_redundant
+/// removes it as one undo step.
+#[test]
+fn sketch_remove_redundant() {
+    let a = A::new("redundant");
+    a.ok("doc_new", json!({"name": "R"}));
+    let r = a.ok("sketch", json!({"name": "S", "shapes": [{"type": "polyline", "closed": true, "pts": [[0, 0], [40, 0], [40, 20], [0, 20]]}]}));
+    let e: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    a.ok("sketch_edit", json!({"sketch": "S", "constrain": [{"type": "coincident", "of": [format!("{}.a", e[0]), "o"]}, {"type": "distance", "of": [e[0]], "value": 50}, {"type": "distance", "of": [e[1]], "value": 25}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "constrain": [{"type": "parallel", "of": [e[0], e[2]]}]}));
+    let par = r["constraints"][0].as_str().unwrap().to_string();
+    assert_eq!(r["dof"], 0, "{r}");
+    assert_eq!(r["suggest"], json!([par]), "{r}");
+    let g = r["groups"].as_array().unwrap().iter().find(|g| g.as_array().unwrap().contains(&json!(par))).expect("a group with the parallel");
+    assert!(g.as_array().unwrap().len() >= 3, "{r}");
+    let p = r["constraint_problems"].as_array().unwrap().iter().find(|c| c["id"] == json!(par)).unwrap()["problem"].as_str().unwrap().to_string();
+    assert!(p.starts_with(&format!("redundant: {par} repeats ")) && p.ends_with(&format!("; remove {par}")), "{p}");
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "remove_redundant": true}));
+    assert_eq!(r["removed"], json!([par]), "{r}");
+    assert_eq!(r["dof"], 0, "{r}");
+    assert_eq!(r["fully_defined"], true, "{r}");
+    assert!(r["suggest"].is_null() && r["constraint_problems"].is_null(), "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert!(g["constraints"].get(&par).is_none(), "{g}");
+    a.ok("undo", json!({}));
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert!(g["constraints"].get(&par).is_some(), "{g}");
+    assert_eq!(g["suggest"], json!([par]), "{g}");
+    // a conflicting size is not removed: the agent is told what to do
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "force": true, "constrain": [{"type": "distance", "of": [e[2]], "value": 60}]}));
+    let big = r["constraints"][0].as_str().unwrap().to_string();
+    assert!(r["suggest"].as_array().unwrap().contains(&json!(big)), "{r}");
+    let er = a.err("sketch_edit", json!({"sketch": "S", "remove_redundant": true}));
+    assert!(er.contains(&format!("{big}: conflict: {big} contradicts")) && er.contains("or change"), "{er}");
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {
