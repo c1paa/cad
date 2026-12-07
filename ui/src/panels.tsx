@@ -65,18 +65,21 @@ function bar(): Record<string, [string, Act[], number][]> {
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
-      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 2],
+      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize)], 2],
+      DOCUMENT(),
     ],
     Surfaces: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
       ["Modify", [F("trim_surface"), F("extend_surface"), F("offset_surface"), F("stitch"), F("thicken")], 5],
       ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
+      DOCUMENT(),
     ],
     "Sheet Metal": [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("sheet_metal"), F("flange")], 3],
       ["Modify", [F("hole", "h"), F("chamfer"), F("split"), F("mirror")], 4],
       ["Flat Pattern", [A("flat", "Flat Pattern", "flat", flatPattern)], 1],
+      DOCUMENT(),
     ],
     Assemble: [
       ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
@@ -114,6 +117,18 @@ function bar(): Record<string, [string, Act[], number][]> {
   };
 }
 
+/** The last group of the modelling tabs: the document's parameters and its units. */
+const DOCUMENT = (): [string, Act[], number] => ["Document", [
+  A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p"),
+  A("units", "Units: mm", "dimension", units),
+], 2];
+/** Sizes are kept in millimetres; every field also takes other units. */
+function units() {
+  const ru = lang.value === "ru";
+  S.dialog.value = { kind: "text", title: t("Units: mm"), lines: ru
+    ? ["Размеры в документе хранятся в миллиметрах, углы в градусах.", "В любом поле можно писать и другие единицы: 1 in, 2.5 cm, 0.3 m, 10 mil, 0.5 rad."]
+    : ["Sizes in the document are kept in millimetres, angles in degrees.", "Any field also takes other units: 1 in, 2.5 cm, 0.3 m, 10 mil, 0.5 rad."] };
+}
 async function newComponent() {
   const r = await S.run("component_add", { name: t("Part"), parent: S.active.value.comp });
   if (r) { await S.refresh(); C.activate(r.component, S.active.value.path ? S.active.value.path + "/" + r.instance : r.instance); }
@@ -473,10 +488,6 @@ const showNamedView = (direction: S.V3, up: S.V3) => C.vp.value?.look(direction,
 function DocumentRows() {
   const id = S.doc.value!.id;
   return <>
-    <Row d={1} k={id + ":doc-settings"} icon="gear" name={t("Document Settings")} sub={() => <>
-      <Row d={2} k={id + ":units"} icon="dimension" name={t("Units: mm")} />
-      <Row d={2} k={id + ":params"} icon="params" name={t("Parameters")} onClick={() => (S.dialog.value = { kind: "params" })} />
-    </>} />
     <Row d={1} k={id + ":named-views"} icon="folder" name={t("Named Views")} shut sub={() => namedViews.map(([name, direction, up]) =>
       <div class="tree-indent" style={{ "--tree-depth": 2 }} key={name}><button type="button" class="ti tree-view" onClick={() => showNamedView(direction, up)}><Icon n="box" size={15} />{t(name)}</button></div>
     )} />
