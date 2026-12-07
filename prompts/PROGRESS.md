@@ -10,17 +10,17 @@
 
 | № | Промпт | Ветка | Зависит от | Статус | Попыток | Merge-коммит | Тесты (cargo / ui / i18n) | Заметки, блокеры |
 |---|---|---|---|---|---|---|---|---|
-| 01 | sketch-conflict-groups | | — | pending | 0 | | | |
+| 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | running | 1 |  |  |  |
 | 02 | solver-fallback-validation | | 01 | pending | 0 | | | |
 | 03 | sketch-analysis | | 01 | pending | 0 | | | |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
-| 05 | sketch-autoconstraints | | — | pending | 0 | | | |
+| 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | running | 1 |  |  |  |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
-| 07 | freecad-test-corpus | | — | pending | 0 | | | |
+| 07 | freecad-test-corpus | tenon/freecad-corpus | — | running | 1 |  |  |  |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
-| 11 | edge-history-names | | — | pending | 0 | | | |
+| 11 | edge-history-names | tenon/edge-history-names | — | running | 1 |  |  |  |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
 | 13 | hole-threads | | — | pending | 0 | | | |
 | 14 | drawing-balloons-centerlines | | — | pending | 0 | | | |
@@ -43,3 +43,8 @@
 ## Хронология
 
 (одна строка на событие: время, что случилось)
+
+- 2026-12-07 18:43 — 01: запущен субагент t01
+- 2026-12-07 18:43 — 05: запущен субагент t05
+- 2026-12-07 18:43 — 07: запущен субагент t07
+- 2026-12-07 18:43 — 11: запущен субагент t11
