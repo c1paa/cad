@@ -56,3 +56,4 @@
 | [0015](0015-managed-mac-cargo-wrapper.md) | На управляемом Mac cargo через `OBJC2_PATCHED=1 scripts/cargo.sh` | accepted |
 | [0016](0016-sketch-snaps-and-autoconstraints.md) | Привязки при рисовании эскиза (касание, середина, шаг 15°, H/V) сразу создают ограничения | proposed |
 | [0017](0017-conflict-groups-api.md) | Группы конфликтов: тексты `problem`, поля ответа, `sketch_edit {remove_redundant}` | proposed |
+| [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |

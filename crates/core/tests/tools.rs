@@ -1542,3 +1542,67 @@ fn polygon_sides_and_slot_moves_undo_cleanly() {
     a.ok("undo", json!({}));
     assert_eq!(count(&a), hex, "undo the sides");
 }
+
+// --- references keep their history key and signature (decisions/0019)
+
+fn edges_of(a: &A, doc: &str) -> Vec<tenon_kernel::Edge> {
+    let snap = a.e.doc(doc).unwrap().snap();
+    snap.results["root"].state.bodies.iter().flat_map(|b| b.shape.topo().edges.clone()).collect()
+}
+fn param(a: &A, doc: &str, f: &str, k: &str) -> Value {
+    let snap = a.e.doc(doc).unwrap().snap();
+    snap.view.comps["root"].features.iter().find(|x| x.id == f).unwrap().p[k].clone()
+}
+
+#[test]
+fn references_keep_history_key_and_signature() {
+    let a = A::new("pins");
+    let doc = a.ok("doc_new", json!({"name": "D"}))["doc"].as_str().unwrap().to_string();
+    a.ok("params_set", json!({"set": {"t": 5}}));
+    // a "D": both side edges lie between the line and the arc faces and differ only by #1/#2
+    a.ok("sketch", json!({"plane": "XY", "name": "D", "shapes": [{"type": "line", "a": [0, 0], "b": [20, 10]}, {"type": "arc", "a": [20, 10], "mid": [15, -5], "b": [0, 0]}]}));
+    let ex = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "D", "distance": "t"}}))["id"].as_str().unwrap().to_string();
+    let side: Vec<_> = edges_of(&a, &doc).into_iter().filter(|e| e.name.contains('#') && e.hist.is_some()).collect();
+    assert_eq!(side.len(), 2, "{side:?}");
+    let at0 = side.iter().find(|e| e.mid.x.abs() < 1e-6).unwrap().clone();
+    let other = side.iter().find(|e| e.mid.x.abs() > 1.0).unwrap().clone();
+    assert!(at0.hist.as_deref().unwrap().starts_with(&format!("{ex}.")));
+    let fl = a.ok("feature_add", json!({"type": "fillet", "params": {"edges": [at0.name], "r": 1}}))["id"].as_str().unwrap().to_string();
+    // the string became a reference with the history key and the signature of the edge it found
+    let e = param(&a, &doc, &fl, "edges");
+    assert_eq!(e[0]["ref"], json!(at0.name), "{e}");
+    assert_eq!(e[0]["hist"], json!(at0.hist), "{e}");
+    assert_eq!(e[0]["sig"]["len"], json!(5.0), "{e}");
+    assert_eq!(e[0]["sig"]["dir"], json!([0.0, 0.0, 1.0]), "{e}");
+    // a change of size brings the signature up to date
+    a.ok("params_set", json!({"set": {"t": 8}}));
+    assert_eq!(param(&a, &doc, &fl, "edges")[0]["sig"]["len"], json!(8.0));
+    // describe shows the name, not the object
+    let t = a.ok("describe", json!({}))["text"].as_str().unwrap_or_default().to_string();
+    assert!(t.contains(&at0.name), "{t}");
+    // undo takes back an edit even though the engine then pinned the edges it wrote
+    a.ok("feature_edit", json!({"feature": fl, "params": {"edges": [other.name]}}));
+    assert_eq!(param(&a, &doc, &fl, "edges")[0]["hist"], json!(other.hist));
+    a.ok("undo", json!({}));
+    let e = param(&a, &doc, &fl, "edges");
+    assert_eq!(e[0]["ref"], json!(at0.name), "{e}");
+    assert_eq!(e[0]["hist"], json!(at0.hist), "{e}");
+}
+
+#[test]
+fn a_change_that_loses_a_reference_says_so() {
+    let a = A::new("lost");
+    let doc = a.ok("doc_new", json!({"name": "L"}))["doc"].as_str().unwrap().to_string();
+    a.ok("sketch", json!({"plane": "XY", "name": "R", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 30}]}));
+    a.ok("sketch", json!({"plane": "XY", "name": "C", "shapes": [{"type": "circle", "center": [0, 0], "d": 20}]}));
+    let ex = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "R", "distance": 10}}))["id"].as_str().unwrap().to_string();
+    let e = edges_of(&a, &doc).into_iter().find(|e| e.name.ends_with(&format!("|{ex}.end")) && e.mid.x > 39.0).unwrap();
+    let ch = a.ok("feature_add", json!({"type": "chamfer", "params": {"edges": [e.name], "d": 1}}))["id"].as_str().unwrap().to_string();
+    let r = a.ok("feature_edit", json!({"feature": ex, "params": {"profile": "C"}}));
+    let notes = r["references"].as_array().unwrap_or_else(|| panic!("{r}"));
+    let m = notes[0].as_str().unwrap();
+    assert!(m.starts_with(&format!("chamfer {ch}: edge {} is lost (last at [40, 15, 10]); nearest: ", e.name)), "{m}");
+    assert!(m.ends_with("Set edges to the right one."), "{m}");
+    let t = a.ok("describe", json!({}))["text"].as_str().unwrap_or_default().to_string();
+    assert!(t.contains("is lost (last at"), "{t}");
+}

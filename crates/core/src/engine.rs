@@ -19,6 +19,50 @@ use tenon_kernel::Shape;
 pub type R<T> = Result<T, String>;
 pub type Sets = Vec<(String, String, Value)>;
 
+/// New values of `edges` and `faces` parameters that carry the history key and signature of what each named
+/// reference found in the last computation (decisions/0019). Only features that computed without errors.
+fn pin_sets(snap: &Snap) -> Sets {
+    use crate::spec::Ty;
+    let mut sets = vec![];
+    for c in snap.view.comps.values() {
+        let Some(r) = snap.results.get(&c.id) else { continue };
+        for f in &c.features {
+            let Some(st) = r.status.iter().find(|s| s.id == f.id && !s.pins.is_empty() && s.state != "error") else { continue };
+            let Some(spec) = crate::spec::spec(&f.ty) else { continue };
+            for q in spec.params.iter().filter(|q| matches!(q.ty, Ty::Edges | Ty::Faces)) {
+                let Some(v) = f.p.get(q.name) else { continue };
+                let faces = q.ty == Ty::Faces;
+                let pinned = |x: &Value| -> Value {
+                    let (r, mut o) = match x {
+                        Value::String(s) => (s.as_str(), serde_json::Map::new()),
+                        Value::Object(o) => match o.get("ref").and_then(|r| r.as_str()) {
+                            Some(r) => (r, o.clone()),
+                            None => return x.clone(),
+                        },
+                        _ => return x.clone(),
+                    };
+                    let Some(p) = st.pins.iter().find(|p| p.r == r && p.faces == faces) else { return x.clone() };
+                    o.insert("ref".into(), json!(r));
+                    match &p.hist {
+                        Some(h) => o.insert("hist".into(), json!(h)),
+                        None => o.remove("hist"),
+                    };
+                    o.insert("sig".into(), p.sig.clone());
+                    Value::Object(o)
+                };
+                let n = match v {
+                    Value::Array(a) => Value::Array(a.iter().map(pinned).collect()),
+                    x => pinned(x),
+                };
+                if &n != v {
+                    sets.push((f.id.clone(), format!("p.{}", q.name), n));
+                }
+            }
+        }
+    }
+    sets
+}
+
 /// Everything known about a document at one moment. Cheap to keep.
 pub struct Snap {
     pub rev: u64,
@@ -501,7 +545,37 @@ impl Engine {
                 e.0.remove(0);
             }
         }
-        Ok((t, self.recompute(d, None), Some(tx)))
+        let snap = self.recompute(d, None);
+        let (snap, tx) = self.pin_refs(d, by, snap, tx);
+        Ok((t, snap, Some(tx)))
+    }
+
+    /// Writes the history key and signature of what named edge and face references found into the document, so that
+    /// they can be found again when the name changes (decisions/0019). Outside undo: fields that the edit itself wrote
+    /// take the pinned value in its transaction, so that undoing the edit still takes them back.
+    fn pin_refs(&self, d: &Arc<Doc>, by: &str, snap: Arc<Snap>, mut tx: Tx) -> (Arc<Snap>, Tx) {
+        let sets = pin_sets(&snap);
+        if sets.is_empty() {
+            return (snap, tx);
+        }
+        let Some(pin) = d.store.lock().commit("", by, sets) else { return (snap, tx) };
+        let amend = |t: &mut Tx| {
+            for op in &pin.ops {
+                if let Some(x) = t.ops.iter_mut().find(|x| x.o == op.o && x.k == op.k) {
+                    x.v = op.v.clone();
+                    x.t = op.t.clone();
+                }
+            }
+        };
+        if let Some(e) = d.undo.lock().get_mut(by) {
+            if let Some(u) = e.0.iter_mut().rev().find(|u| u.ops.first() == tx.ops.first()) {
+                amend(u);
+            }
+        }
+        amend(&mut tx);
+        d.rev.fetch_add(1, Ordering::Relaxed);
+        self.emit(Event::Ops(d.id.clone(), Arc::new(pin.ops)));
+        (self.recompute(d, None), tx)
     }
 
     /// Takes back a transaction that turned out bad, as if it had never been made.
