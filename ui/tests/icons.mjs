@@ -23,7 +23,7 @@ const ratio = (a, b) => {
 };
 const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
   const btn = svg.closest("button");
-  const content = [...svg.querySelectorAll("path")];
+  const content = [...svg.querySelectorAll("path, circle")];
   const base = btn?.closest(".ribbon, .menu");
   const own = btn && getComputedStyle(btn).backgroundColor;
   const bg = own && own !== "rgba(0, 0, 0, 0)" ? own : getComputedStyle(base ?? document.body).backgroundColor;
@@ -34,7 +34,7 @@ const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
     faces: content.filter(p => p.hasAttribute("fill")).map(p => getComputedStyle(p).fill).filter(c => c !== "none"),
     fill: content.find(p => p.hasAttribute("fill")) && getComputedStyle(content.find(p => p.hasAttribute("fill"))).fill,
     strokes: content.filter(p => p.hasAttribute("stroke")).map(p => getComputedStyle(p).stroke),
-    outline: content.filter(p => p.hasAttribute("stroke")).map(p => p.getAttribute("d")).join(" "),
+    outline: content.filter(p => p.hasAttribute("stroke")).map(p => p.getAttribute("d") ?? p.outerHTML).join(" "),
     bg,
   };
 }));
