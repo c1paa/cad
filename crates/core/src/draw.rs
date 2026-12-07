@@ -197,8 +197,9 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", num(fh)));
     dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", num(th)));
     let fit = opts["hole_fit"].as_str().unwrap_or("");
+    let notes = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
     for (i, x, y) in place {
-        holes(&mut sh, &views[i], x, y, scale, fit);
+        holes(&mut sh, &views[i], x, y, scale, fit, &notes);
     }
     annotate(&mut sh, opts, &views, &place, scale, first_angle)?;
     roughness(&mut sh, opts);
@@ -308,8 +309,55 @@ fn dim_v(sh: &mut Sheet, x: f64, a: f64, b: f64, off: f64, t: &str) {
     sh.items.push(Item::Text([d - 1.2, (a + b) / 2.0], 3.2, t.into(), "middle", -90.0));
 }
 
-/// Notes such as "4x ⌀5.5" for groups of equal visible circles, with centre marks.
-fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str) {
+/// Threaded holes of these components: drill diameter and the designation to write instead of it (M8x1, 1/4-20 UNC, G1/2).
+/// A hole is threaded when it has a `thread` note or is drilled for tapping (`fit: tap`, or a pipe thread).
+fn thread_notes(snap: &Snap, comps: &[&str]) -> Vec<(f64, String)> {
+    let mut out: Vec<(f64, String)> = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    for c in comps {
+        if !seen.insert(*c) {
+            continue;
+        }
+        let Some(k) = snap.view.comps.get(*c) else { continue };
+        let sc = snap.scope_of(c);
+        for f in k.features.iter().filter(|f| f.ty == "hole" && !f.suppressed) {
+            let s = |n: &str| f.p.get(n).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let d = f.p.get("d").filter(|v| !v.is_null()).and_then(|v| sc.num(v).ok());
+            let (thread, series) = (s("thread"), s("series"));
+            let Ok(th) = crate::feature::hole_thread(&s("screw"), &thread, &series, d.is_some()) else { continue };
+            let tap = match f.p.get("fit").and_then(|v| v.as_str()) {
+                Some(x) => x == "tap",
+                None => th.is_some_and(|t| t.1),
+            };
+            let drill = match (d, th) {
+                (Some(d), _) => d,
+                (None, Some((t, _))) if tap => t.tap_drill,
+                (None, Some((t, _))) => match (f.p.get("fit").and_then(|v| v.as_str()).unwrap_or("normal"), t.clearance) {
+                    (_, None) => continue,
+                    ("close", Some(c)) => c[0],
+                    ("loose", Some(c)) => c[2],
+                    (_, Some(c)) => c[1],
+                },
+                _ => continue,
+            };
+            let se = crate::threads::Series::from_id(&series);
+            let note = if !thread.trim().is_empty() {
+                crate::threads::find(&thread, se).map_or_else(|| thread.trim().to_string(), |t| t.name.to_string())
+            } else if tap {
+                th.map(|t| t.0.name.to_string()).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if !note.is_empty() && !out.iter().any(|o| (o.0 - drill).abs() < 0.005) {
+                out.push((drill, note));
+            }
+        }
+    }
+    out
+}
+
+/// Notes such as "4x ⌀5.5", or "4x M8" for threaded holes, for groups of equal visible circles, with centre marks.
+fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str, notes: &[(f64, String)]) {
     let mut g: std::collections::BTreeMap<i64, Vec<[f64; 2]>> = Default::default();
     for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
         let c = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s];
@@ -329,8 +377,10 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str) {
         }
         c.sort_by(|a, b| (b[0] - b[1]).total_cmp(&(a[0] - a[1])));
         let q = c[0];
-        let mut t = if c.len() > 1 { format!("{}x \u{2300}{}", c.len(), num(d)) } else { format!("\u{2300}{}", num(d)) };
-        if !fit.is_empty() {
+        let thread = notes.iter().find(|n| (n.0 - d).abs() < 0.005).map(|n| n.1.clone());
+        let size = thread.clone().unwrap_or_else(|| format!("\u{2300}{}", num(d)));
+        let mut t = if c.len() > 1 { format!("{}x {size}", c.len()) } else { size };
+        if !fit.is_empty() && thread.is_none() {
             t = format!("{t} {fit}");
         }
         let ey = y - 3.0 - 4.6 * i as f64;

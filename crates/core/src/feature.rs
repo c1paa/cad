@@ -39,6 +39,10 @@ impl P<'_> {
             serde_json::from_str(d).unwrap_or(Value::Null)
         }
     }
+    /// Set in the feature itself, not taken from the catalogue default.
+    fn given(&self, k: &str) -> bool {
+        self.p.get(k).is_some_and(|v| !v.is_null())
+    }
     fn has(&self, k: &str) -> bool {
         !self.raw(k).is_null()
     }
@@ -409,28 +413,27 @@ fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, target
     Ok(())
 }
 
-/// Nominal, clearance (close, normal, loose), tap drill, counterbore diameter and depth, countersink diameter.
-const SCREWS: [(&str, [f64; 8]); 11] = [
-    ("M2", [2., 2.2, 2.4, 2.6, 1.6, 4.3, 2.3, 4.4]),
-    ("M2.5", [2.5, 2.7, 2.9, 3.1, 2.05, 5., 2.9, 5.5]),
-    ("M3", [3., 3.2, 3.4, 3.6, 2.5, 6.5, 3.4, 6.72]),
-    ("M4", [4., 4.3, 4.5, 4.8, 3.3, 8., 4.4, 8.96]),
-    ("M5", [5., 5.3, 5.5, 5.8, 4.2, 10., 5.4, 11.2]),
-    ("M6", [6., 6.4, 6.6, 7., 5., 11., 6.4, 13.44]),
-    ("M8", [8., 8.4, 9., 10., 6.8, 15., 8.6, 17.92]),
-    ("M10", [10., 10.5, 11., 12., 8.5, 18., 10.6, 22.4]),
-    ("M12", [12., 13., 13.5, 14.5, 10.2, 20., 12.6, 26.88]),
-    ("M16", [16., 17., 17.5, 18.5, 14., 26., 16.6, 33.6]),
-    ("M20", [20., 21., 22., 24., 17.5, 33., 20.6, 40.32]),
-];
-/// The thread that a ring between these two diameters belongs to.
+/// The thread that a ring between these two diameters belongs to (a screw in a hole drilled for tapping).
 pub fn thread_between(inner: f64, outer: f64) -> Option<&'static str> {
-    SCREWS.iter().find(|s| (s.1[0] - outer).abs() < 0.02 * outer && (0.76..0.9).contains(&(inner / outer))).map(|s| s.0)
+    crate::threads::between(inner, outer).map(|t| t.name)
 }
-pub fn screw(n: &str) -> Option<[f64; 8]> {
-    let n = n.trim().to_ascii_uppercase();
-    let n = n.split(['X', '-', ' ']).next().unwrap_or("").to_string();
-    SCREWS.iter().find(|s| s.0 == n).map(|s| s.1)
+
+/// The thread a hole takes its sizes from, and whether it is drilled for tapping by default: `screw` (any designation,
+/// with `series` for a bare size), else `thread` when no diameter is given.
+pub fn hole_thread(screw: &str, thread: &str, series: &str, has_d: bool) -> Result<Option<(&'static crate::threads::Thread, bool)>, String> {
+    let se = if series.is_empty() {
+        None
+    } else {
+        Some(crate::threads::Series::from_id(series).ok_or_else(|| format!("unknown thread series '{series}'. Series: iso, iso_fine, unc, unf, g"))?)
+    };
+    if !screw.trim().is_empty() {
+        let t = crate::threads::lookup(screw, se)?;
+        return Ok(Some((t, t.clearance.is_none())));
+    }
+    if !thread.trim().is_empty() && !has_d {
+        return Ok(Some((crate::threads::lookup(thread, se)?, true)));
+    }
+    Ok(None)
 }
 
 fn far(st: &State, o: DVec3) -> f64 {
@@ -757,12 +760,21 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     }
                 }
             }
-            let sc = p.str("screw");
-            let tb = if sc.is_empty() { None } else { Some(screw(&sc).ok_or_else(|| format!("unknown screw '{sc}'. Known: {}", SCREWS.map(|s| s.0).join(", ")))?) };
-            let d = match (p.opt("d")?, tb) {
+            let given_d = p.opt("d")?;
+            let th = hole_thread(&p.str("screw"), &p.str("thread"), &p.str("series"), given_d.is_some())?;
+            let tb = th.map(|x| x.0);
+            let d = match (given_d, th) {
                 (Some(d), _) => d,
-                (None, Some(t)) => t[match p.str("fit").as_str() { "close" => 1, "loose" => 3, "tap" => 4, _ => 2 }],
-                _ => return Err("the hole needs 'd' or 'screw'".into()),
+                (None, Some((t, tap))) => {
+                    let fit = p.str("fit");
+                    let fit = if !p.given("fit") && tap { "tap" } else { fit.as_str() };
+                    match (fit, t.clearance) {
+                        ("tap", _) => t.tap_drill,
+                        (f, Some(c)) => c[match f { "close" => 0, "loose" => 2, _ => 1 }],
+                        (f, None) => return Err(format!("{} is a pipe thread with no screw clearance, so fit '{f}' has no size. Use fit \"tap\" or give 'd'", t.name)),
+                    }
+                }
+                _ => return Err("the hole needs 'd', 'screw' or 'thread' (for example \"screw\": \"M5\")".into()),
             };
             let r = d / 2.0;
             if r <= 1e-6 {
@@ -775,8 +787,13 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let mut names = vec!["open"];
             match p.str("kind").as_str() {
                 "counterbore" => {
-                    let hd = p.opt("head_d")?.or(tb.map(|t| t[5])).ok_or("a counterbore needs 'head_d'")? / 2.0;
-                    let hh = p.opt("head_depth")?.or(tb.map(|t| t[6])).ok_or("a counterbore needs 'head_depth'")?;
+                    let cb = tb.and_then(|t| t.cbore);
+                    let miss = |w: &str| match tb {
+                        Some(t) => format!("{} has no socket head counterbore in the tables; give '{w}'", t.name),
+                        None => format!("a counterbore needs '{w}'"),
+                    };
+                    let hd = p.opt("head_d")?.or(cb.map(|c| c.0)).ok_or_else(|| miss("head_d"))? / 2.0;
+                    let hh = p.opt("head_depth")?.or(cb.map(|c| c.1)).ok_or_else(|| miss("head_depth"))?;
                     if hd <= r || hh <= 0.0 || hh >= dep {
                         return Err("the head must be wider than the hole and shallower than it is deep".into());
                     }
@@ -784,8 +801,14 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     names.extend(["head", "seat", "wall"]);
                 }
                 "countersink" => {
-                    let hd = p.opt("head_d")?.or(tb.map(|t| t[7])).ok_or("a countersink needs 'head_d'")? / 2.0;
-                    let a = p.pos("head_angle")?;
+                    let hd = p.opt("head_d")?.or(tb.and_then(|t| t.csink)).ok_or_else(|| match tb {
+                        Some(t) => format!("{} has no flat head screw countersink in the tables; give 'head_d'", t.name),
+                        None => "a countersink needs 'head_d'".to_string(),
+                    })? / 2.0;
+                    let a = match tb {
+                        Some(t) if !p.given("head_angle") => t.series.csink_angle(),
+                        _ => p.pos("head_angle")?,
+                    };
                     let hh = (hd - r) / (a / 2.0).to_radians().tan();
                     if hd <= r || hh >= dep || a >= 180.0 {
                         return Err("the countersink must be wider than the hole and shallower than it is deep".into());
