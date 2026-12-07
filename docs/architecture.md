@@ -28,6 +28,8 @@
 
 ## Decisions
 
+Each decision with its context and the alternatives that were rejected is recorded in [`decisions/`](../decisions/README.md).
+
 **One table of tools.** Agents, scripts, the command line and the window call the same functions. Whatever the interface can do, an agent can
 do too, and the documentation of a tool is the schema that checks its arguments. The same goes for features: `spec.rs` describes every
 feature once, and validation, the text for agents and the dialogs in the window come from it.

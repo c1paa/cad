@@ -8,3 +8,6 @@
 node_modules
 ui/tests/failure.png
 .occt/
+
+# local analysis notes, not for the repository
+/docs/freecad-analysis.md
