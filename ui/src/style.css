@@ -130,23 +130,23 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 
 /* Drafting bench: preserve the CAD layout, and let the geometry carry the colour. */
 :root {
-  --bg: #ededeb; --bg2: #e4e6e4; --pane: rgba(253,253,250,.97); --pane-solid: #fcfcf9;
-  --line: #cbd2d0; --line2: #e0e5e2; --text: #192b30; --dim: #45595f; --faint: #52666a;
-  --blue: #166768; --blue-button: #166565; --sel: #d7edeb; --hov: #edf2ef;
+  --bg: #eaf1fa; --bg2: #dce7f5; --pane: rgba(250,253,255,.97); --pane-solid: #f9fcff;
+  --line: #c3d5eb; --line2: #d9e5f4; --text: #172a43; --dim: #425977; --faint: #506989;
+  --blue: #185c9e; --blue-button: #175b99; --sel: #d9ebff; --hov: #eaf2fd;
   --brand-bg: #f7e9dd; --brand-ink: #843e18; --finish-bg: #216452;
-  --glyph-ink: #203439; --glyph-profile: #0e6569; --glyph-form: #126170;
-  --glyph-edit: #a04923; --glyph-study: #625098; --glyph-assembly: #4a6374;
-  --glyph-surface: #d9e8e7; --glyph-cut: #f0dfd6; --glyph-analysis: #e9e3f2;
+  --glyph-ink: #203750; --glyph-profile: #245aab; --glyph-form: #195da0;
+  --glyph-edit: #9b410d; --glyph-study: #235891; --glyph-assembly: #365774;
+  --glyph-surface: #cfe4fd; --glyph-cut: #f8e3cc; --glyph-analysis: #d8eaff;
   --shadow: 0 1px 2px #17294512, 0 5px 16px #17294514;
 }
 :root.dark {
-  --bg: #232b2e; --bg2: #192326; --pane: rgba(36,47,51,.97); --pane-solid: #253135;
-  --line: #4d6064; --line2: #39494c; --text: #edf3ee; --dim: #c0d0ca; --faint: #a8bdb8;
-  --blue: #87dbd4; --blue-button: #1d6666; --sel: #25494b; --hov: #364448;
+  --bg: #142239; --bg2: #111d31; --pane: rgba(24,38,61,.97); --pane-solid: #1a2a45;
+  --line: #3e5a80; --line2: #2e4666; --text: #eef5ff; --dim: #c4d5eb; --faint: #a9c1e0;
+  --blue: #8fc9ff; --blue-button: #23619d; --sel: #233e62; --hov: #2a4262;
   --brand-bg: #513827; --brand-ink: #ffc294; --finish-bg: #216452;
-  --glyph-ink: #e3ebe5; --glyph-profile: #86d8d1; --glyph-form: #84d0e3;
-  --glyph-edit: #ffb58a; --glyph-study: #d6befc; --glyph-assembly: #aecbdf;
-  --glyph-surface: #395c60; --glyph-cut: #634739; --glyph-analysis: #4d4162;
+  --glyph-ink: #e3efff; --glyph-profile: #9dcbff; --glyph-form: #83c6ff;
+  --glyph-edit: #ffb56f; --glyph-study: #91ccff; --glyph-assembly: #a8c9f0;
+  --glyph-surface: #264a78; --glyph-cut: #5c3b28; --glyph-analysis: #243e63;
   --shadow: 0 1px 2px #0005, 0 7px 22px #0005;
 }
 .main { grid-template-rows: 40px auto minmax(0, 1fr); }
@@ -165,7 +165,6 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .ribbon .grp:last-child { border-right: 0; }
 .ribbon .grp .row { gap: 1px; align-items: flex-start; }
 .ribbon .tb { flex: 0 0 auto; width: auto; min-width: 52px; max-width: 80px; height: 56px; padding: 4px 4px 2px; grid-template-rows: 22px 1fr; gap: 2px; }
-.tb-label { font-size: 10.5px; line-height: 11px; width: max-content; max-width: 72px; max-height: 22px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ribbon .tb.lead { background: var(--brand-bg); color: var(--brand-ink); font-weight: 650; }
 .ribbon .tb.lead:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--accent); }
 .ribbon .tb.on { box-shadow: inset 0 0 0 1px var(--blue); }
@@ -234,8 +233,7 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .tn-icon[data-family="assembly"] { --glyph-accent: var(--glyph-assembly); --glyph-fill: var(--glyph-surface); }
 .tn-icon[data-icon="tenon_mark"] { --glyph-accent: var(--brand-ink); --glyph-fill: none; }
 .tn-icon[data-icon="hole"] path:last-child { stroke-width: 1.8; }
-.ribbon .tb { height: 61px; grid-template-rows: 25px 1fr; border-radius: 6px; }
-.ribbon .tb-label { font-weight: 525; }
+.ribbon .tb { height: 50px; grid-template-rows: 1fr; padding: 3px; border-radius: 6px; }
 .ribbon .tb.on { box-shadow: inset 0 -3px var(--blue); }
 .ribbon .tb.lead { font-weight: 650; }
 .ribbon .grp { padding-bottom: 3px; }
@@ -268,8 +266,7 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 
 /* Workspace dock: model-adjacent tools stay separate from the modelling ribbon. */
 .workspace-rail { z-index: 7; left: 8px; top: 10px; width: 58px; max-height: calc(100% - 86px); overflow: auto; scrollbar-width: thin; padding: 3px; display: flex; flex-direction: column; gap: 2px; }
-.rail-action { flex: 0 0 auto; display: grid; width: 100%; min-height: 47px; grid-template-rows: 20px auto; place-items: center; gap: 1px; padding: 4px 1px; color: var(--dim); }
-.rail-action span { font-size: 9px; font-weight: 580; line-height: 11px; max-width: 100%; overflow-wrap: anywhere; }
+.rail-action { flex: 0 0 auto; display: grid; width: 100%; min-height: 40px; place-items: center; padding: 4px 1px; color: var(--dim); }
 .rail-action:hover { background: var(--hov); color: var(--text); }
 .rail-action:focus-visible { outline-offset: -2px; }
 .rail-action[aria-expanded="true"] { background: var(--brand-bg); color: var(--brand-ink); box-shadow: inset 2px 0 var(--accent); }
@@ -299,6 +296,13 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 @media (max-width: 760px) {
   .workspace-rail { width: 40px; }
   .rail-action { min-height: 34px; grid-template-rows: 20px; }
-  .rail-action span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .browser, .rail-panel { left: 54px; }
 }
+
+.op-options { display: flex; gap: 4px; min-width: 0; }
+.op-option { display: grid; place-items: center; flex: 1 1 0; min-width: 0; height: 35px; border: 1px solid var(--line); background: var(--pane-solid); }
+.op-option svg { width: min(25px, 100%); }
+.op-option:hover { background: var(--hov); }
+.op-option[aria-pressed="true"] { border-color: var(--blue); background: var(--sel); box-shadow: inset 0 -2px var(--blue); }
+.extent-indicator { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.extent-indicator svg { flex: 0 0 20px; }

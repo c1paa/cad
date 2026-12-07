@@ -1,5 +1,15 @@
 // Tenon glyphs on a 24-unit grid: body fill, primary contour, affected feature.
 const I: Record<string, [string?, string?, string?]> = {
+  op_join: ["M3 5h9v4h9v10h-9v-4H3Z", "M3 5h9v4h9v10h-9v-4H3Z", "M12 9v6M7 8v4m-2-2h4"],
+  op_cut: ["M3 5h9v5h5v9H3Z", "M3 5h9v5h5v9H3Z", "M15 5h2m2 0h2v2m0 2v2m0 2v3h-2"],
+  op_intersect: ["M9 9h6v6H9Z", "M3 4h12v11H3Z M9 9h12v11H9Z", "M9 9h6v6H9Z"],
+  op_new: ["M15 6h6v12h-6Z", "M3 6h7v12H3Z", "M15 6h6v12h-6Z"],
+  extent_one: [undefined, "M5 4v16", "M8 12h13m-4-4 4 4-4 4"],
+  extent_two: [undefined, "M9 4v16", "M6 12H2m2-2-2 2 2 2m8-2h10m-3-3 3 3-3 3"],
+  extent_sym: [undefined, "M12 3v3m0 3v6m0 3v3", "M9 12H2m3-3-3 3 3 3m10-3h7m-3-3 3 3-3 3"],
+  extent_through: [undefined, "M7 5v14m10-14v14", "M2 12h20m-3-3 3 3-3 3"],
+  extent_face: [undefined, "M20 5v14", "M3 12h13m-3-3 3 3-3 3"],
+
   material_rail: [undefined, "M12 3 21 8v8l-9 5-9-5V8Z M3 8l9 5 9-5m-9 5v8", "M6 7l9 5"],
   shortcuts_rail: [undefined, "M3 6h18v12H3Z M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M6 12h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"],
 
@@ -141,9 +151,9 @@ const I: Record<string, [string?, string?, string?]> = {
   save: ["M7 14h10v6H7z", "M4 4h12l4 4v12H4zM7 14h10v6M8 4v5h7V4"],
 };
 const families: [string, string][] = [
-  ["profile", "sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
-  ["form", "extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
-  ["change", "hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
+  ["profile", "extent_one extent_two extent_sym extent_through extent_face sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
+  ["form", "op_new extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
+  ["change", "op_join op_cut op_intersect hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
   ["study", "stress motion motion_anim interference continuity curvature zebra measure section"],
   ["assembly", "joint coupling component instance cam reference"],
 ];

@@ -4,6 +4,8 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Join bodies": "Объединить тела", "Cut material": "Вырезать материал", "Keep intersection": "Оставить пересечение", "New Body": "Новое тело",
+
   "Workspace sidebar": "Боковая панель", Model: "Модель", Params: "Парам.", Materials: "Материалы", Display: "Вид", Shortcuts: "Клавиши",
   "Find in model": "Поиск по модели", "No matching model items": "Ничего не найдено",
   "Component material": "Материал компонента", "No material": "Без материала",

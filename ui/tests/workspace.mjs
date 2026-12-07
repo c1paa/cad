@@ -38,7 +38,8 @@ try {
   assert.equal(await page.getByRole("tab", { name: "Surfaces", exact: true }).getAttribute("aria-selected"), "true");
   await page.keyboard.press("Home");
   assert.equal(await solid.getAttribute("aria-selected"), "true");
-  assert.equal(await page.locator('.tb[data-id="extrude"] .tb-label').textContent(), "Extrude");
+  assert.equal(await page.locator('.tb[data-id="extrude"]').getAttribute("aria-label"), "Extrude");
+  assert.equal(await page.locator('.tb[data-id="extrude"]').textContent(), "");
   await page.getByRole("button", { name: "More commands: Create", exact: true }).click();
   await page.locator(".menu").getByRole("button", { name: /Thicken/ }).waitFor();
   await page.keyboard.press("Escape");
@@ -61,6 +62,28 @@ try {
   await shot(page, "02-model");
   console.log("ok   Real geometry, model tree and timeline");
 
+  await page.locator('.tb[data-id="extrude"]').click();
+  const extrude = page.locator(".pane.dlg");
+  const ops = extrude.getByRole("group", { name: "Operation", exact: true });
+  const expectedOps = ["Join bodies", "Cut material", "Keep intersection", "New Body"];
+  for (const name of expectedOps) {
+    const button = ops.getByRole("button", { name, exact: true });
+    await button.click();
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    assert.equal(await button.textContent(), "");
+  }
+  assert.equal(await ops.locator("svg").count(), 4);
+  const outline = await ops.locator("svg").evaluateAll(icons => icons.map(svg => [...svg.querySelectorAll("path[stroke]")].map(p => p.getAttribute("d")).join(" ")));
+  assert.equal(new Set(outline).size, 4);
+  const extent = extrude.getByRole("combobox", { name: "Extent" });
+  await extent.selectOption("two_sides");
+  await extrude.locator('svg[data-icon="extent_two"]').waitFor();
+  await extent.selectOption("symmetric");
+  await extrude.locator('svg[data-icon="extent_sym"]').waitFor();
+  await extrude.locator(".foot").getByRole("button", { name: "Cancel", exact: true }).click();
+  await extrude.waitFor({ state: "hidden" });
+  console.log("ok   Four visually distinct operations and distinct symmetric / two-side extent glyphs");
+
   await page.locator('.tb[data-id="hole"]').click();
   await page.getByText("Click a flat face where you want the center of the hole.").waitFor();
   const viewport = await page.locator(".view").boundingBox();
@@ -71,8 +94,8 @@ try {
   console.log("ok   Hole guidance follows the actual face click and the operation commits");
 
   await page.getByRole("tab", { name: "Simulation", exact: true }).click();
-  await page.locator('.tb[data-id="motion"]').getByText("Motion Study", { exact: true }).waitFor();
-  await page.locator('.tb[data-id="study"]').getByText("Strength", { exact: true }).waitFor();
+  await page.locator('.tb[data-id="motion"]').waitFor();
+  await page.locator('.tb[data-id="study"]').waitFor();
   await shot(page, "03-simulation");
   await solid.click();
 
