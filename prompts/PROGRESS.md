@@ -10,6 +10,7 @@
 
 | № | Промпт | Ветка | Зависит от | Статус | Попыток | Merge-коммит | Тесты (cargo / ui / i18n) | Заметки, блокеры |
 |---|---|---|---|---|---|---|---|---|
+| 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | running | 1 |  |  |  |
@@ -64,3 +65,4 @@
 - 2026-12-07 23:14 — 11: проверки зелёные, влит в main (e901121)
 - 2026-12-07 23:14 — 03: запущен субагент t03
 - 2026-12-07 23:14 — 07: начата проверка
+- 2026-12-07 23:14 — Пуш main в origin: 618fa87
