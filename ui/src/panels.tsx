@@ -297,13 +297,12 @@ export function TopBar() {
   const ai = Object.entries(S.agents.value).filter(([, x]) => now - x < 120000).map(x => x[0]);
   return (
     <div class="top" onMouseDown={e => { if ((e.target as Element).classList.contains("drag")) api.native("drag"); }} onDblClick={e => { if ((e.target as Element).classList.contains("drag")) api.native("zoom"); }}>
-      <button type="button" class="brand-tenon" aria-label="Tenon" title="Tenon" onClick={() => (S.home.value = true)}><Icon n="brand" size={34} /><b>TENON</b></button>
+      <button type="button" class="brand-tenon" aria-label="Tenon" title={"Tenon · " + t("Home page") + " (⌘0)"} onClick={() => (S.home.value = true)}><Icon n="brand" size={34} /><b>TENON</b></button>
       <button class="ib" title={t("New")} aria-label={t("New")} onClick={S.newDoc}><Icon n="plus" size={17} /></button>
       <button class="ib" title={t("Open")} aria-label={t("Open")} onClick={S.openDoc}><Icon n="folder" size={17} /></button>
       <button class="ib" title={t("Save")} aria-label={t("Save")} disabled={!d || d.may !== "edit"} onClick={() => d?.file ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()}><Icon n="save" size={17} /></button>
       <button class="ib" title={t("Undo")} aria-label={t("Undo")} disabled={!d?.can_undo} onClick={() => S.undo()}><Icon n="undo" size={17} /></button>
       <button class="ib" title={t("Redo")} aria-label={t("Redo")} disabled={!d?.can_redo} onClick={() => S.undo(true)}><Icon n="redo" size={17} /></button>
-      <button class={"ib homebtn" + (S.home.value || !d ? " on" : "")} title={t("Home") + " (⌘0)"} aria-label={t("Home page")} onClick={() => (S.home.value = true)}><Icon n="home" size={17} /></button>
       <Tabs d={d}>
         {S.docs.value.map(x => (
           <div class={"tabx" + (x.id === S.docId.value && !S.home.value ? " on" : "")} data-on={x.id === S.docId.value && !S.home.value ? "1" : undefined} onMouseDown={() => (x.id !== S.docId.value || S.home.value) && S.show(x.id)} title={x.file ?? ""}>

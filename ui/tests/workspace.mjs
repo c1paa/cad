@@ -33,6 +33,11 @@ try {
   assert.ok(logo && logo.x < 24, "The native header has no traffic-light spacer");
   assert.ok(designTab && designTab.x < 24 && firstTool && firstTool.x < 28, "Tabs and tools start from the left");
   assert.equal(await page.locator(".design-switch").count(), 0);
+  assert.equal(await page.locator(".top .homebtn").count(), 0, "Tenon is the only home button in the header");
+  await page.getByRole("button", { name: "Tenon", exact: true }).click();
+  await start.waitFor();
+  await page.locator(".tabx").first().click();
+  await start.waitFor({ state: "hidden" });
   console.log("ok   New design, empty timeline and Save");
 
   await page.getByRole("button", { name: "Search commands", exact: true }).click();
