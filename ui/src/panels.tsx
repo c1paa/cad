@@ -236,13 +236,6 @@ export function Toolbar() {
         {t(workspaceLabels[k] ?? k)}
       </button>)}</div>
       <div class="ribbon-body" id="workspace-ribbon" role="tabpanel" aria-labelledby={"ws-" + cur.replaceAll(" ", "-")}>
-        {!sk && <button class="design-switch" title={t("Workspaces")} aria-label={t("Workspaces")} aria-haspopup="true" onClick={e => {
-          const r = e.currentTarget.getBoundingClientRect();
-          S.menu.value = { x: r.left, y: r.bottom + 3, items: TABS.map(k => ({
-            label: t(workspaceLabels[k] ?? k), icon: k === cur ? "check" : "ws_" + workspaceIcons[k],
-            run: () => { S.tab.value = k; },
-          })) };
-        }}>{t("Design")}<Icon n="chev" size={11} /></button>}
         <div class="ribbon-scroll" ref={ribbon}>
         <div class="grps" id="ribbon-tools" ref={track} key={cur} onScroll={updateScroll}>
           {(tb[cur] ?? []).map(([name, acts, n]) => (

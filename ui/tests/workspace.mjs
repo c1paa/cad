@@ -25,6 +25,14 @@ try {
   await start.click();
   await page.getByText("New operations appear here").waitFor();
   assert.ok(await page.getByRole("button", { name: "Save", exact: true }).isEnabled());
+  await page.evaluate(() => document.documentElement.classList.add("native"));
+  const [logo, designTab, firstTool] = await Promise.all([
+    page.locator(".brand-tenon").boundingBox(), page.getByRole("tab", { name: "Solid", exact: true }).boundingBox(),
+    page.locator('.tb[data-id="newsketch"]').boundingBox(),
+  ]);
+  assert.ok(logo && logo.x < 24, "The native header has no traffic-light spacer");
+  assert.ok(designTab && designTab.x < 24 && firstTool && firstTool.x < 28, "Tabs and tools start from the left");
+  assert.equal(await page.locator(".design-switch").count(), 0);
   console.log("ok   New design, empty timeline and Save");
 
   await page.getByRole("button", { name: "Search commands", exact: true }).click();

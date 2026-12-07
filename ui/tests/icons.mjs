@@ -78,9 +78,8 @@ try {
       }
       return set;
     };
-    const design = page.getByRole("button", { name: "Workspaces", exact: true });
-    await design.click();
-    await page.locator(".menu").getByRole("button", { name: "Assembly", exact: true }).click();
+    assert.equal(await page.locator(".design-switch").count(), 0, "Workspace tabs need no duplicate selector");
+    await page.getByRole("tab", { name: "Assemble", exact: true }).click();
     assert.equal(await page.getByRole("tab", { name: "Assemble", exact: true }).getAttribute("aria-selected"), "true");
     assert.equal(await page.locator(".ws button svg").count(), 0, "Workspace tabs are text-only");
     for (const name of [...expected, "Sketch"]) {

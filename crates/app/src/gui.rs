@@ -93,7 +93,8 @@ pub fn run(file: Option<String>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use tao::platform::macos::WindowBuilderExtMacOS;
-        b = b.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true).with_traffic_light_inset(tao::dpi::LogicalPosition::new(14.0, 19.0));
+        // Keep macOS traffic lights in the system title bar, not over the app toolbar.
+        b = b.with_title_hidden(true);
     }
     let win = b.build(&ev).map_err(|e| e.to_string())?;
     let px = ev.create_proxy();
