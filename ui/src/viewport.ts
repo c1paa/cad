@@ -134,7 +134,7 @@ export class Viewport {
   draw() {
     this.dirty = false;
     if (this.anim) {
-      const k = Math.min(1, (performance.now() - this.anim.t) / 260), e = 1 - Math.pow(1 - k, 3), a = this.anim;
+      const k = Math.min(1, (performance.now() - this.anim.t) / (this.anim.ms ?? 260)), e = 1 - Math.pow(1 - k, 3), a = this.anim;
       this.q.slerpQuaternions(a.q0, a.q1, e); this.target.lerpVectors(a.p0, a.p1, e); this.half = a.h0 * Math.pow(a.h1 / a.h0, e);
       if (k < 1) this.invalidate(); else this.anim = null;
     }
@@ -152,8 +152,8 @@ export class Viewport {
   }
 
   // --- camera
-  private to(q1: THREE.Quaternion, p1: THREE.Vector3, h1: number, smooth: boolean) {
-    if (smooth) this.anim = { t: performance.now(), q0: this.q.clone(), q1, p0: this.target.clone(), p1, h0: this.half, h1 };
+  private to(q1: THREE.Quaternion, p1: THREE.Vector3, h1: number, smooth: boolean, ms = 260) {
+    if (smooth) this.anim = { t: performance.now(), q0: this.q.clone(), q1, p0: this.target.clone(), p1, h0: this.half, h1, ms };
     else { this.q.copy(q1); this.target.copy(p1); this.half = h1; this.anim = null; }
     this.invalidate();
   }
@@ -177,12 +177,41 @@ export class Viewport {
     if (b.isEmpty()) b = new THREE.Box3(new THREE.Vector3(-40, -40, -10), new THREE.Vector3(40, 40, 30));
     this.to(this.q.clone(), b.getCenter(new THREE.Vector3()), this.halfFor(b, this.q), smooth);
   }
+  /** The point the view turns about while a turn lasts (decisions/0025); null turns about the target. */
+  pivot: THREE.Vector3 | null = null;
+  private pivotMark: THREE.Points | null = null;
+  /** Starts a turn at a screen point: about the model under it, or about the target when there is nothing there. */
+  startOrbit(x: number, y: number) {
+    this.endOrbit();
+    this.pivot = this.hitPoint(x, y);
+    if (this.pivot) {
+      const g = new THREE.BufferGeometry().setFromPoints([this.pivot]);
+      this.pivotMark = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x3d8bfd, size: 7 * Math.min(devicePixelRatio, 2), sizeAttenuation: false, depthTest: false, transparent: true }));
+      this.pivotMark.renderOrder = 10;
+      this.scene.add(this.pivotMark);
+      this.invalidate();
+    }
+  }
+  endOrbit() {
+    this.pivot = null;
+    if (this.pivotMark) { this.scene.remove(this.pivotMark); this.pivotMark.geometry.dispose(); (this.pivotMark.material as THREE.Material).dispose(); this.pivotMark = null; this.invalidate(); }
+  }
   orbit(dx: number, dy: number) {
     this.anim = null;
     const k = 0.0085, z = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -dx * k);
     const x = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0).applyQuaternion(this.q), -dy * k);
+    // the camera turns with the view about the pivot, so the pivot keeps its place on the screen
+    if (this.pivot) { const r = z.clone().multiply(x); this.target.sub(this.pivot).applyQuaternion(r).add(this.pivot); }
     this.q.premultiply(x).premultiply(z).normalize();
     this.invalidate();
+  }
+  /** Moves the view so that the model under a screen point comes to the middle, smoothly unless motion is reduced. */
+  centerAt(x: number, y: number): boolean {
+    const p = this.hitPoint(x, y);
+    if (!p) return false;
+    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.to(this.q.clone(), p, this.half, !still, 200);
+    return true;
   }
   pan(dx: number, dy: number) {
     this.anim = null;
@@ -478,11 +507,11 @@ export class Viewport {
   hitPoint(x: number, y: number): THREE.Vector3 | null {
     const rc = new THREE.Raycaster(), r = this.ray(x, y);
     rc.ray.copy(r);
-    const h = rc.intersectObjects(this.bodies.children, true).find(q => (q.object as THREE.Mesh).isMesh && q.object.visible);
+    const h = rc.intersectObjects(this.bodies.children, true).find(q => (q.object as THREE.Mesh).isMesh && q.object.visible && !(this.clip && this.clip.distanceToPoint(q.point) < 0));
     return h ? h.point.clone() : null;
   }
   /** Everything near the pointer, nearest first. */
-  pick(x: number, y: number, allow: (k: Sel["kind"]) => boolean): Sel | null {
+  pick(x: number, y: number, allow: (k: Sel["kind"], s?: Sel) => boolean): Sel | null {
     const c = this.camera() as THREE.OrthographicCamera, n = 17, m = 8;
     c.setViewOffset(this.w, this.h, Math.round(x) - m, Math.round(y) - m, n, n);
     const old = this.r.getRenderTarget(), cc = this.r.getClearColor(new THREE.Color()), ca = this.r.getClearAlpha();
@@ -503,7 +532,7 @@ export class Viewport {
       seen.add(id);
       const s = this.resolve(id, x, y);
       for (const q of s) {
-        if (!allow(q.kind)) continue;
+        if (!allow(q.kind, q)) continue;
         // edges and points win over the faces behind them, as long as the pointer is close
         const pr = q.kind === "vertex" || q.kind === "sketch_pt" ? d - 14 : q.kind === "edge" || q.kind === "sketch_ent" ? (d > 6 ? 1e9 : d - 7) : d > 0.5 ? 1e9 : q.kind === "region" ? -0.5 : q.kind === "plane" ? 3 : 2;
         if (pr < 1e8 && (!best || pr < best.d)) best = { d: pr, s: q };
@@ -514,9 +543,9 @@ export class Viewport {
 
   /** Everything under the pointer, nearest first: edges and points close to it, then every face the ray passes,
    *  also hidden ones, with their bodies. For choosing what lies behind what is in front (Alt+click). */
-  pickAll(x: number, y: number, allow: (k: Sel["kind"]) => boolean): Sel[] {
+  pickAll(x: number, y: number, allow: (k: Sel["kind"], s?: Sel) => boolean): Sel[] {
     const out: Sel[] = [], key = (q: Sel) => q.kind + "|" + q.path + "|" + q.ref;
-    const add = (q: Sel) => { if (allow(q.kind) && !out.some(o => key(o) === key(q))) out.push(q); };
+    const add = (q: Sel) => { if (allow(q.kind, q) && !out.some(o => key(o) === key(q))) out.push(q); };
     // what the picking buffer sees around the pointer: edges and points close to it
     const near = this.pick(x, y, k => k === "edge" || k === "vertex" || k === "sketch_ent" || k === "sketch_pt");
     if (near) add(near);
