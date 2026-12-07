@@ -57,3 +57,4 @@
 | [0016](0016-sketch-snaps-and-autoconstraints.md) | Привязки при рисовании эскиза (касание, середина, шаг 15°, H/V) сразу создают ограничения | proposed |
 | [0017](0017-conflict-groups-api.md) | Группы конфликтов: тексты `problem`, поля ответа, `sketch_edit {remove_redundant}` | proposed |
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
+| [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
