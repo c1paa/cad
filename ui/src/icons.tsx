@@ -90,8 +90,40 @@ const families: [string, string][] = [
   ["assembly", "joint coupling component instance cam reference"],
 ];
 const familyByName = new Map(families.flatMap(([family, ids]) => ids.split(" ").map(id => [id, family] as const)));
-const referenceIcons = new Set("axis brand chamfer extent_one extent_sym extent_two extrude fillet hole import library loft mirror offset_face op_cut op_intersect op_join op_new pattern_circular pattern_linear plane point rail_appearance rail_library rail_material rail_model rail_settings revolve shell sketch sweep time_first time_last time_next time_prev ws_assembly ws_drawings ws_inspect ws_manufacture ws_motion ws_render ws_sheet ws_simulation ws_solid ws_surface".split(" "));
+const referenceIcons = new Set("axis chamfer extent_one extent_sym extent_two fillet import library loft mirror offset_face op_cut op_intersect op_join op_new pattern_circular pattern_linear plane point rail_appearance rail_library rail_material rail_model rail_settings revolve shell sweep time_first time_last time_next time_prev ws_assembly ws_drawings ws_inspect ws_manufacture ws_motion ws_render ws_sheet ws_simulation ws_solid ws_surface".split(" "));
 export function Icon({ n, size = 20 }: { n: string; size?: number }) {
+  if (n === "brand" || n === "tenon_mark") return (
+    <svg class="tn-icon" data-icon={n} data-depth="layered" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="30" rx="7" fill="#263346" />
+      <path d="M5 18l11-6 11 6-11 6z" fill="#dbe5f1" />
+      <path d="M5 18l11 6v5L5 23z" fill="#a4b4c8" />
+      <path d="M16 24l11-6v5l-11 6z" fill="#74849a" />
+      <path d="M8 9l8-5 8 5-8 5z" fill="#ff9e59" />
+      <path d="M8 9l8 5v6l-8-5z" fill="#f57b34" />
+      <path d="M16 14l8-5v6l-8 5z" fill="#c6511a" />
+    </svg>
+  );
+  if (n === "sketch" || n === "extrude" || n === "hole") return (
+    <svg class="tn-icon cad-ribbon-icon" data-icon={n} data-depth="layered" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      {n === "sketch" ? <>
+        <path d="M4.5 5.5h20v20h-20z" fill="none" stroke="var(--cad-edge)" stroke-width="1.35" />
+        <path d="M8 21c7 0 12-5 12-12H8z" fill="none" stroke="var(--cad-blueTop)" stroke-width="1.6" />
+        <path d="M3 4h3v3H3zm20 0h3v3h-3zM3 24h3v3H3z" fill="var(--cad-edge)" />
+        <path d="M24 19h3v4h4v3h-4v4h-3v-4h-4v-3h4z" fill="var(--cad-plus)" />
+      </> : n === "extrude" ? <>
+        <path d="M4 8l5-4h15l-5 4z" fill="var(--cad-blueTop)" />
+        <path d="M19 8l5-4v20l-5 4z" fill="var(--cad-blueSide)" />
+        <path d="M4 8h15v20H4z" fill="var(--cad-blue)" />
+        <path d="M27.5 24V9m-2.6 3.2 2.6-3.5 2.6 3.5" fill="none" stroke="var(--cad-edge)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </> : <>
+        <path d="M4 11l7-6h17l-7 6z" fill="var(--cad-steelTop)" />
+        <path d="M21 11l7-6v17l-7 6z" fill="var(--cad-steelSide)" />
+        <path d="M4 11h17v17H4z" fill="var(--cad-steel)" />
+        <circle cx="12.5" cy="19.5" r="5.6" fill="var(--cad-void)" stroke="var(--cad-edge)" stroke-width="1.1" />
+        <path d="M12.5 14.8a4.7 4.7 0 0 1 4.7 4.7v1.4a4.7 4.7 0 0 1-4.7-6.1z" fill="var(--cad-blueTop)" />
+      </>}
+    </svg>
+  );
   if (referenceIcons.has(n)) return (
     <svg class="tn-icon reference-icon" data-icon={n} data-depth="reference" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
       <image href={"/assets/reference/" + n + ".png"} width="24" height="24" />

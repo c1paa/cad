@@ -35,7 +35,7 @@ const RU: Record<string, string> = {
   "Round an edge with a radius.": "Скруглите ребро заданным радиусом.",
   "Cut a straight bevel along an edge.": "Срежьте ребро прямой фаской.",
 
-  Recognize: "Распознать", Workspaces: "Рабочие пространства", "More commands": "Другие команды", "Model tree": "Дерево модели", "Expand model tree": "Развернуть дерево модели", "Collapse model tree": "Свернуть дерево модели",
+  Recognize: "Распознать", Design: "Проект", Workspaces: "Рабочие пространства", "More commands": "Другие команды", "Model tree": "Дерево модели", "Expand model tree": "Развернуть дерево модели", "Collapse model tree": "Свернуть дерево модели",
   Timeline: "Лента операций", "New operations appear here": "Здесь появятся операции",
   "Sketch, build and assemble in 3D.": "Рисуйте эскизы, создавайте детали и собирайте их в 3D.", "New design": "Новая модель", "Start with an empty model": "Начать с пустой модели", "Learn the basics": "Освоить основы", "Start from an example": "Начать с примера",
 

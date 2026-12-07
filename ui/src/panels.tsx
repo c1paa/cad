@@ -233,9 +233,16 @@ export function Toolbar() {
         if (!sk) S.tab.value = tabs[j];
         e.currentTarget.querySelectorAll<HTMLButtonElement>("button")[j]?.focus();
       }}>{tabs.map(k => <button key={k} id={"ws-" + k.replaceAll(" ", "-")} role="tab" tabIndex={cur === k ? 0 : -1} aria-controls="workspace-ribbon" aria-selected={cur === k} aria-label={t(k)} class={cur === k ? "on" : ""} onClick={() => { if (!sk) S.tab.value = k; }}>
-        <Icon n={workspaceIcons[k] ? "ws_" + workspaceIcons[k] : "sketch"} size={22} />{t(workspaceLabels[k] ?? k)}
+        {t(workspaceLabels[k] ?? k)}
       </button>)}</div>
       <div class="ribbon-body" id="workspace-ribbon" role="tabpanel" aria-labelledby={"ws-" + cur.replaceAll(" ", "-")}>
+        {!sk && <button class="design-switch" title={t("Workspaces")} aria-label={t("Workspaces")} aria-haspopup="true" onClick={e => {
+          const r = e.currentTarget.getBoundingClientRect();
+          S.menu.value = { x: r.left, y: r.bottom + 3, items: TABS.map(k => ({
+            label: t(workspaceLabels[k] ?? k), icon: k === cur ? "check" : "ws_" + workspaceIcons[k],
+            run: () => { S.tab.value = k; },
+          })) };
+        }}>{t("Design")}<Icon n="chev" size={11} /></button>}
         <div class="ribbon-scroll" ref={ribbon}>
         <div class="grps" id="ribbon-tools" ref={track} key={cur} onScroll={updateScroll}>
           {(tb[cur] ?? []).map(([name, acts, n]) => (
@@ -244,7 +251,7 @@ export function Toolbar() {
                 {acts.slice(0, n).map(a => {
                   const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
                   const btn = <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run} onContextMenu={e => actMenu(e, a)}>
-                    <Icon n={a.icon} size={33} /><span class="tb-label" aria-hidden="true">{t(a.label)}</span>
+                    <Icon n={a.icon} size={33} />
                   </button>;
                   return a.variants
                     ? <div class="tbw" key={a.id}>{btn}<button class="vch" aria-haspopup="true" aria-label={t("Other forms") + ": " + t(a.label)} title={t("Other forms")} onClick={e => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: a.variants!.map(v => ({ ...v, label: t(v.label) })) }; }}><Icon n="chev" size={10} /></button></div>
