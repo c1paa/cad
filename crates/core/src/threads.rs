@@ -1,4 +1,4 @@
-//! Thread tables for holes: ISO metric coarse and fine, UNC and UNF, pipe G (BSPP). See decisions/0010, 0013 and 0016.
+//! Thread tables for holes: ISO metric coarse and fine, UNC and UNF, pipe G (BSPP). See decisions/0010, 0013 and 0020.
 //!
 //! Every number comes from the standard named above its table (or from an open reference that repeats it). FreeCAD's
 //! `src/Mod/PartDesign/App/FeatureHole.cpp` was used only to cross-check values, nothing is copied from it (decisions/0002).
@@ -260,7 +260,12 @@ fn norm(s: &str) -> String {
         }
         o.push(*ch);
     }
-    o.replace("UNC-2B", "UNC").replace("UNF-2B", "UNF")
+    // tolerance classes are not part of the size: M8-6H, M8x1-6g, 1/4-20 UNC-2B
+    let o = o.replace("UNC-2B", "UNC").replace("UNF-2B", "UNF").replace("UNC-2A", "UNC").replace("UNF-2A", "UNF");
+    match o.split_once('-') {
+        Some((m, _)) if o.starts_with('M') => m.to_string(),
+        _ => o,
+    }
 }
 
 fn lev(a: &str, b: &str) -> usize {
@@ -433,6 +438,8 @@ mod tests {
         assert_eq!(name("M8x1.25"), Some("M8"));
         assert_eq!(name("M8x1"), Some("M8x1"));
         assert_eq!(name("M8×1"), Some("M8x1"));
+        assert_eq!(name("M8-6H"), Some("M8"));
+        assert_eq!(name("M5x0.8"), Some("M5"));
         assert_eq!(name("M8 x 1"), Some("M8x1"));
         assert_eq!(name("1/4-20 UNC"), Some("1/4-20 UNC"));
         assert_eq!(name("1/4-20UNC"), Some("1/4-20 UNC"));

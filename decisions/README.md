@@ -54,4 +54,4 @@
 | [0013](0013-thread-scope-conical-modeled.md) | Объём резьб расширен: NPT/BSPT и моделируемая винтовая резьба | accepted |
 | [0014](0014-faer-binary-size-accepted.md) | +2 МБ от `faer` допустимо, разреженный путь без cargo-фичи | accepted |
 | [0015](0015-managed-mac-cargo-wrapper.md) | На управляемом Mac cargo через `OBJC2_PATCHED=1 scripts/cargo.sh` | accepted |
-| [0016](0016-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |
+| [0020](0020-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |

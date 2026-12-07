@@ -174,18 +174,19 @@ pub static SPECS: &[Spec] = &[
     },
     Spec {
         ty: "hole", label: "Hole", group: "modify",
-        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw size such as M5 fills in the right diameters.",
+        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw or thread size fills in the right diameters from the standard tables: ISO metric coarse (M1.6..M64) and fine (M8x1..M64x4), UNC and UNF (#2..1\"), pipe G (G1/8..G2).",
         params: &[
             req("on", Ty::Plane, "Face", "flat face or plane where the holes start; they go into the material"),
             req("at", Ty::Any, "Positions", "list of [x,y] in plane coordinates, or a sketch whose points and circle centres mark the holes"),
             en("kind", "Type", "simple,counterbore,countersink", "\"simple\"", "head shape"),
-            p("screw", Ty::Text, "Screw", "", "M2..M20: sets diameters; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw, or tap for a thread-cutting hole"),
+            en("series", "Thread series", "iso,iso_fine,unc,unf,g", "", "thread family; only needed for a bare size such as \"1/4\" with unc, since a full designation says its series"),
+            p("screw", Ty::Text, "Screw", "", "thread designation that sets the diameters: M8, M8x1, 1/4-20 UNC, #10-32 UNF, G1/2; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw (ISO 273, ASME B18.2.8), or tap for a hole drilled to cut the thread; default tap for pipe threads"),
             p("d", Ty::Length, "Diameter", "", "hole diameter"), p("depth", Ty::Length, "Depth", "", "depth of the cylindrical part; empty means through"),
             p("tip", Ty::Angle, "Drill tip", "118", "tip angle of a blind hole; 180 is flat"),
             when(p("head_d", Ty::Length, "Head diameter", "", "counterbore or countersink diameter"), "kind=counterbore,countersink"),
             when(p("head_depth", Ty::Length, "Head depth", "", "counterbore depth"), "kind=counterbore"),
             when(p("head_angle", Ty::Angle, "Head angle", "90", "countersink angle"), "kind=countersink"),
-            p("thread", Ty::Text, "Thread note", "", "for example M5x0.8; kept for drawings, not modelled"), TARGETS,
+            p("thread", Ty::Text, "Thread note", "", "thread cut in the hole, for example M5 or 1/4-20 UNC: shown on drawings, not modelled. Without 'screw' and 'd' it also sizes the hole for tapping"), TARGETS,
         ],
         example: r#"{"on":"f2.end","at":[[10,10],[-10,10]],"kind":"counterbore","screw":"M4"}"#,
     },
@@ -419,6 +420,10 @@ pub fn describe(s: &Spec) -> Value {
                 m.insert("when".into(), json!(q.when));
             }
             m.insert("doc".into(), json!(q.doc));
+            if s.ty == "hole" && q.name == "screw" {
+                // the sizes of each series, for the dialog
+                m.insert("sizes".into(), crate::threads::sizes());
+            }
             Value::Object(m)
         })
         .collect();

@@ -178,6 +178,41 @@ fn holes_patterns_mirror() {
 }
 
 #[test]
+fn holes_take_sizes_from_thread_tables() {
+    let through = |d: f64| PI * (d / 2.0).powi(2) * 20.0;
+    let cbore = |d: f64, hd: f64, hh: f64| PI * (d / 2.0).powi(2) * (20.0 - hh) + PI * (hd / 2.0).powi(2) * hh;
+    let one = |p: Value| {
+        let mut t = T::new(&[]);
+        t.add("box", json!({"size": [60, 30, 20]}));
+        t.add("hole", p);
+        36000.0 - t.vol()
+    };
+    // the sizes of the old M2..M20 table: an M8 document builds as before
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "screw": "M8"})), through(9.0));
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "screw": "M8", "kind": "counterbore"})), cbore(9.0, 15.0, 8.6));
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "screw": "M8", "fit": "tap", "thread": "M8"})), through(6.8));
+    // a thread alone sizes a tapped hole; fine and pipe threads have their own drills
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "thread": "M8"})), through(6.8));
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "thread": "M8x1"})), through(7.0));
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "screw": "G1/2"})), through(19.0));
+    // inch: ASME B18.2.8 normal clearance 7.1, counterbore 7/16" deep 1/4" + 0.4
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "screw": "1/4-20 UNC", "kind": "counterbore"})), cbore(7.1, 7.0 / 16.0 * 25.4, 6.35 + 0.4));
+    near(one(json!({"on": "f1.top", "at": [[0, 0]], "screw": "1/4", "series": "unc", "fit": "tap"})), through(0.201 * 25.4));
+    // unknown sizes name the nearest ones
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 30, 20]}));
+    t.add("hole", json!({"on": "f1.top", "at": [[0, 0]], "screw": "M7"}));
+    let r = t.raw();
+    let m = r.status.iter().find(|s| s.state == "error").map(|s| s.messages.join(" ")).unwrap_or_default();
+    assert!(m.contains("unknown thread 'M7'") && m.contains("M6") && m.contains("M8"), "{m}");
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 30, 20]}));
+    t.add("hole", json!({"on": "f1.top", "at": [[0, 0]], "screw": "G1/2", "fit": "normal"}));
+    let r = t.raw();
+    assert!(r.status.iter().any(|s| s.messages.iter().any(|m| m.contains("pipe thread"))), "{:?}", r.status.iter().map(|s| &s.messages).collect::<Vec<_>>());
+}
+
+#[test]
 fn shell_draft_split_offset_delete() {
     let mut t = T::new(&[]);
     t.add("box", json!({"size": [40, 30, 20]}));
