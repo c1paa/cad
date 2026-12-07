@@ -39,7 +39,7 @@ try {
   await page.keyboard.press("Home");
   assert.equal(await solid.getAttribute("aria-selected"), "true");
   assert.equal(await page.locator('.tb[data-id="extrude"]').getAttribute("aria-label"), "Extrude");
-  assert.equal(await page.locator('.tb[data-id="extrude"]').textContent(), "");
+  assert.equal(await page.locator('.tb[data-id="extrude"]').textContent(), "Extrude");
   await page.getByRole("button", { name: "More commands: Create", exact: true }).click();
   await page.locator(".menu").getByRole("button", { name: /Thicken/ }).waitFor();
   await page.keyboard.press("Escape");
@@ -70,16 +70,17 @@ try {
     const button = ops.getByRole("button", { name, exact: true });
     await button.click();
     assert.equal(await button.getAttribute("aria-pressed"), "true");
-    assert.equal(await button.textContent(), "");
+    assert.ok((await button.textContent()).trim());
   }
   assert.equal(await ops.locator("svg").count(), 4);
-  const outline = await ops.locator("svg").evaluateAll(icons => icons.map(svg => [...svg.querySelectorAll("path[stroke]")].map(p => p.getAttribute("d")).join(" ")));
+  const outline = await ops.locator("svg").evaluateAll(icons => icons.map(svg => svg.querySelector("image")?.getAttribute("href")));
   assert.equal(new Set(outline).size, 4);
-  const extent = extrude.getByRole("combobox", { name: "Extent" });
-  await extent.selectOption("two_sides");
+  const direction = extrude.getByRole("group", { name: "Direction", exact: true });
+  await direction.getByRole("button", { name: "Two Sides" }).click();
   await extrude.locator('svg[data-icon="extent_two"]').waitFor();
-  await extent.selectOption("symmetric");
+  await direction.getByRole("button", { name: "Symmetric" }).click();
   await extrude.locator('svg[data-icon="extent_sym"]').waitFor();
+  await shot(page, "02-extrude-reference");
   await extrude.locator(".foot").getByRole("button", { name: "Cancel", exact: true }).click();
   await extrude.waitFor({ state: "hidden" });
   console.log("ok   Four visually distinct operations and distinct symmetric / two-side extent glyphs");

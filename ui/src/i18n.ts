@@ -4,6 +4,10 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "First operation": "Первая операция", "Previous operation": "Предыдущая операция", "Next operation": "Следующая операция", "Latest operation": "Последняя операция",
+
+  "Model Browser": "Дерево модели", Appearance: "Внешний вид", Advanced: "Дополнительно", "One Side": "В одну сторону", "Two Sides": "В две стороны", "Through All": "Насквозь", Join: "Объединить", Cut: "Вырезать", Intersect: "Пересечение",
+
   "Join bodies": "Объединить тела", "Cut material": "Вырезать материал", "Keep intersection": "Оставить пересечение", "New Body": "Новое тело",
 
   "Workspace sidebar": "Боковая панель", Model: "Модель", Params: "Парам.", Materials: "Материалы", Display: "Вид", Shortcuts: "Клавиши",
