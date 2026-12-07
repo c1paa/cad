@@ -340,13 +340,16 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
   tick.value;
   return (
     <>
-      <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} style={{ paddingLeft: 4 + (pad ?? d) * 13 + "px" }} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
-        <span class={"tw" + (isOpen ? " open" : "")} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}>{sub ? <Icon n="chev" size={11} /> : null}</span>
-        <span class="ic"><Icon n={icon} size={16} /></span>
-        {color && <span class="sw" style={{ background: color }} />}
-        {ed.value ? <input autofocus defaultValue={name} ref={x => { x?.focus(); }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLElement).blur(); if (e.key === "Escape") ed.value = false; }} onBlur={e => { const v = e.currentTarget.value.trim(); if (ed.value && v && v !== name) rename(v); ed.value = false; }} /> : <span class="nm" title={name}>{name}</span>}
-        {badge}
-        {onEye && <button class={"ey" + (eye ? "" : " off")} aria-label={eye ? t("Hide") : t("Show")} onClick={e => { e.stopPropagation(); onEye(); }}><Icon n={eye ? "eye" : "eyeoff"} size={14} /></button>}
+      <div class="tree-indent" style={{ "--tree-depth": pad ?? d }}>
+        <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} data-row={icon} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
+          {sub ? <button type="button" class={"tw" + (isOpen ? " open" : "")} aria-expanded={isOpen} aria-label={name} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}><Icon n="chev" size={11} /></button> : <span class="tw" aria-hidden="true" />}
+          {onEye && <button class={"ey" + (eye ? "" : " off")} title={t(eye ? "Hide" : "Show")} aria-label={eye ? t("Hide") : t("Show")} onDblClick={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onEye(); }}><Icon n={eye ? "eye" : "eyeoff"} size={14} /></button>}
+          <span class="ic"><Icon n={icon} size={16} /></span>
+          {color && <span class="sw" style={{ background: color }} />}
+          {ed.value ? <input autofocus defaultValue={name} ref={x => { x?.focus(); }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLElement).blur(); if (e.key === "Escape") ed.value = false; }} onBlur={e => { const v = e.currentTarget.value.trim(); if (ed.value && v && v !== name) rename(v); ed.value = false; }} /> : <span class="nm" title={name}>{name}</span>}
+          {badge}
+          {act && <span class="tree-active" title={t("Active component")} aria-label={t("Active component")} />}
+        </div>
       </div>
       {sub && isOpen && sub()}
     </>
@@ -359,6 +362,7 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
   const a = S.active.value, act = a.path === path && a.comp === c.id, h = S.hiddenItems.value, doc = S.doc.value!;
   const kids = () => (
     <>
+      {!inst && <DocumentRows />}
       {c.bodies.length > 0 && <Row d={d + 1} k={path + c.id + "b"} icon="folder" name={t("Bodies")} sub={() => c.bodies.map(b => (
         <Row d={d + 2} k={b.id} icon="bodies" name={b.name} color={b.color} on={isSel("body", b.id, path)} eye={!b.hidden && !h[`b:${path}:${b.id}`]} onEye={() => S.run("component_edit", { component: c.id, bodies: { [b.id]: { hidden: !b.hidden } } })}
           onClick={pickRow({ kind: "body", ref: b.id, comp: c.id, path, body: b.id })} rename={(v: string) => S.run("component_edit", { component: c.id, bodies: { [b.id]: { name: v } } })}
@@ -425,21 +429,8 @@ type RailPanel = "model" | "materials" | "view";
 export function WorkspaceSidebar() {
   const panel = useSignal<RailPanel | null>("model");
   const mode = panel.value;
-  const toggle = (id: RailPanel) => { panel.value = panel.value === id ? null : id; };
-  const entry = (id: string, label: string, icon: string, action: () => void, controls?: string) =>
-    <button class="rail-action" data-rail={id} type="button" aria-expanded={controls ? mode === id : undefined} aria-controls={controls} aria-label={t(label)} title={t(label)} onClick={action}>
-      <Icon n={icon} size={30} /><span>{t(label === "Display" ? "Appearance" : label)}</span>
-    </button>;
   return <>
-    <nav class="pane workspace-rail" aria-label={t("Workspace sidebar")}>
-      {entry("model", "Model", "rail_model", () => toggle("model"), "sidebar-model")}
-      {entry("library", "Library", "rail_library", () => (S.dialog.value = { kind: "library" }))}
-      {entry("materials", "Materials", "rail_material", () => toggle("materials"), "sidebar-materials")}
-      {entry("view", "Display", "rail_appearance", () => toggle("view"), "sidebar-view")}
-      <div class="rail-spacer" />
-      {entry("settings", "Settings", "rail_settings", () => (S.dialog.value = { kind: "settings" }))}
-    </nav>
-    <div hidden={mode !== "model"}><Browser /></div>
+    <div hidden={mode !== "model"}><Browser choose={panelName => (panel.value = panelName)} /></div>
     {mode === "materials" && <PaneRail id="sidebar-materials" label="Materials" icon="material_rail" close={() => (panel.value = "model")}><MaterialShelf /></PaneRail>}
     {mode === "view" && <PaneRail id="sidebar-view" label="Display" icon="shade" close={() => (panel.value = "model")}><DisplayShelf /></PaneRail>}
   </>;
@@ -479,16 +470,34 @@ function MaterialShelf() {
   </div>;
 }
 
+const namedViews: [string, S.V3, S.V3][] = [
+  ["View from top", [0, 0, 1], [0, 1, 0]],
+  ["View from front", [0, -1, 0], [0, 0, 1]],
+  ["View from right", [1, 0, 0], [0, 0, 1]],
+  ["Isometric", [1, -1, .8], [0, 0, 1]],
+];
+const showNamedView = (direction: S.V3, up: S.V3) => C.vp.value?.look(direction, up, false);
+
+function DocumentRows() {
+  const id = S.doc.value!.id;
+  return <>
+    <Row d={1} k={id + ":doc-settings"} icon="gear" name={t("Document Settings")} sub={() => <>
+      <Row d={2} k={id + ":units"} icon="dimension" name={t("Units: mm")} />
+      <Row d={2} k={id + ":params"} icon="params" name={t("Parameters")} onClick={() => (S.dialog.value = { kind: "params" })} />
+    </>} />
+    <Row d={1} k={id + ":named-views"} icon="folder" name={t("Named Views")} shut sub={() => namedViews.map(([name, direction, up]) =>
+      <div class="tree-indent" style={{ "--tree-depth": 2 }} key={name}><button type="button" class="ti tree-view" onClick={() => showNamedView(direction, up)}><Icon n="box" size={15} />{t(name)}</button></div>
+    )} />
+    <Row d={1} k={id + ":origin"} icon="folder" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} />
+  </>;
+}
+
 function DisplayShelf() {
   const o = S.opts.value;
   const change = (patch: Partial<typeof o>) => { S.opts.value = { ...S.opts.value, ...patch }; };
-  const camera = (direction: S.V3, up: S.V3) => C.vp.value?.look(direction, up, false);
   return <>
     <div class="rail-presets" aria-label={t("Standard views")}>
-      <button class="btn" type="button" onClick={() => camera([0, 0, 1], [0, 1, 0])}>{t("View from top")}</button>
-      <button class="btn" type="button" onClick={() => camera([0, -1, 0], [0, 0, 1])}>{t("View from front")}</button>
-      <button class="btn" type="button" onClick={() => camera([1, 0, 0], [0, 0, 1])}>{t("View from right")}</button>
-      <button class="btn" type="button" onClick={() => camera([1, -1, .8], [0, 0, 1])}>{t("Isometric")}</button>
+      {namedViews.map(([name, direction, up]) => <button class="btn" type="button" key={name} onClick={() => showNamedView(direction, up)}>{t(name)}</button>)}
     </div>
     <label class="rail-field"><span>{t("Display style")}</span><select value={o.wire ? "wire" : o.edges ? "edges" : "shade"}
       onChange={e => change({ wire: e.currentTarget.value === "wire", edges: e.currentTarget.value === "edges" })}>
@@ -526,7 +535,7 @@ function browserMatches(doc: S.Doc, query: string) {
   return matches;
 }
 
-export function Browser() {
+export function Browser({ choose }: { choose: (panel: RailPanel) => void }) {
   const d = S.doc.value, collapsed = useSignal(false), search = useSignal(false), query = useSignal("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (search.value && !collapsed.value) input.current?.focus(); }, [search.value, collapsed.value]);
@@ -535,9 +544,19 @@ export function Browser() {
   const closeSearch = () => { query.value = ""; search.value = false; };
   return (
     <aside id="sidebar-model" class={"pane browser" + (collapsed.value ? " collapsed" : "")} aria-label={t("Model tree")}>
-      <div class="hd browser-hd"><Icon n="component" size={16} /><span class="sp">{t("Model Browser")}</span>
-        <button class={"ib" + (search.value ? " on" : "")} aria-pressed={search.value} aria-label={t("Find in model")} title={t("Find in model")} onClick={() => { if (search.value) closeSearch(); else { collapsed.value = false; search.value = true; } }}><Icon n="search" size={15} /></button>
-        <button class="ib" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n="chev" size={13} /></button>
+      <div class="hd browser-hd"><Icon n="tree" size={15} /><span class="sp">{t("Browser")}</span>
+        <button class="ib" aria-haspopup="true" aria-label={t("Browser options")} title={t("Browser options")} onClick={e => {
+          const r = e.currentTarget.getBoundingClientRect();
+          S.menu.value = { x: r.right - 162, y: r.bottom + 3, items: [
+            { label: t("Find in model"), icon: "search", run: () => { collapsed.value = false; search.value = true; input.current?.focus(); } },
+            { hr: true },
+            { label: t("Library"), icon: "rail_library", run: () => (S.dialog.value = { kind: "library" }) },
+            { label: t("Materials"), icon: "rail_material", run: () => choose("materials") },
+            { label: t("Display"), icon: "rail_appearance", run: () => choose("view") },
+            { label: t("Settings"), icon: "gear", run: () => (S.dialog.value = { kind: "settings" }) },
+          ] };
+        }}><Icon n="ellipsis" size={15} /></button>
+        <button class="ib browser-minimize" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n={collapsed.value ? "plus" : "minus"} size={14} /></button>
       </div>
       {search.value && !collapsed.value && <div class="tree-search"><input type="search" ref={input} placeholder={t("Find in model")} aria-label={t("Find in model")}
         value={query.value} onInput={e => (query.value = e.currentTarget.value)}
@@ -548,8 +567,7 @@ export function Browser() {
             aria-pressed={isSel(sel.kind, sel.ref, sel.path)} title={parent + " / " + name} onClick={pickRow(sel)}>
             <Icon n={icon} size={16} /><span><b>{name}</b><small>{parent}</small></span>
           </button>) : <p>{t("No matching model items")}</p>}
-        </div> : <><CompRows c={d.components.root} path="" d={0} />
-          <Row d={0} k="origin" icon="point" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} /></>}
+        </div> : <CompRows c={d.components.root} path="" d={0} />}
       </div>
     </aside>
   );

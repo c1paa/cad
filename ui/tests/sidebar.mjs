@@ -14,17 +14,29 @@ try {
   page.on("pageerror", e => errors.push(e.message));
   await page.goto(url);
   await page.getByRole("button", { name: /New design/ }).click();
-  const rail = page.getByRole("navigation", { name: "Workspace sidebar" });
-  await rail.waitFor();
   const tree = page.getByRole("complementary", { name: "Model tree" });
   await tree.waitFor();
-  const act = name => rail.getByRole("button", { name, exact: true });
+  assert.equal(await page.locator(".workspace-rail").count(), 0, "No vertical launcher");
+  const act = async name => {
+    await tree.getByRole("button", { name: "Browser options", exact: true }).click();
+    await page.locator(".menu").getByRole("button", { name, exact: true }).click();
+  };
+  await tree.getByText("Units: mm", { exact: true }).waitFor();
+  await tree.getByRole("button", { name: "Named Views", exact: true }).click();
+  await tree.getByRole("button", { name: "View from top", exact: true }).click();
+  await tree.getByRole("button", { name: "Named Views", exact: true }).click();
+  const origin = tree.locator(".ti").filter({hasText: /^Origin$/});
+  await origin.getByRole("button", { name: "Show", exact: true }).click();
+  await origin.getByRole("button", { name: "Hide", exact: true }).waitFor();
+  await origin.getByRole("button", { name: "Hide", exact: true }).click();
+  const shortTree = await tree.boundingBox();
+  assert.ok(shortTree.height < 210 && shortTree.x < 10, "The empty tree hugs its rows and the left edge");
   const run = (tool, args) => page.evaluate(([tool, args]) => window.__tenon.S.run(tool, args), [tool, args]);
   await run("feature_add", { type: "box", name: "Base", params: { size: [45, 28, 8], op: "new" } });
   await run("sketch", { plane: "XY", name: "Mount profile", shapes: [{ type: "rect", center: [4, 3], w: 17, h: 12 }] });
   const comp = await run("component_add", { name: "Drive housing", at: [22, 7, 0] });
   await run("feature_add", { component: comp.component, type: "box", name: "Drive detail", params: { size: [14, 12, 12], op: "new" } });
-  await tree.getByRole("button", { name: "Find in model", exact: true }).click();
+  await act("Find in model");
   const search = tree.getByRole("searchbox", { name: "Find in model", exact: true });
   await search.fill("unknown");
   await tree.getByText("No matching model items").waitFor();
@@ -38,14 +50,14 @@ try {
   console.log("ok   Model search finds nested components and sketches, with clear empty state and selection");
 
   const materials = page.getByRole("complementary", { name: "Materials", exact: true });
-  await act("Materials").click();
+  await act("Materials");
   await materials.getByText("Drive housing", { exact: true }).waitFor();
   await materials.getByRole("combobox", { name: "Material", exact: true }).selectOption("aluminium");
   await page.waitForFunction(id => window.__tenon.S.doc.value.components[id].material === "aluminium", comp.component);
   assert.notEqual(await page.evaluate(() => window.__tenon.S.doc.value.components.root.material), "aluminium");
   console.log("ok   Material applies only to the shown selected component");
 
-  await act("Display").click();
+  await act("Display");
   const view = page.getByRole("complementary", { name: "Display", exact: true });
   await view.getByRole("checkbox", { name: "Grid", exact: true }).uncheck();
   await view.getByRole("combobox", { name: "Display style", exact: true }).selectOption("wire");
@@ -60,7 +72,7 @@ try {
   console.log("ok   Display presets and toggles work; the model tree remembers the filter");
 
   for (const [label, dialog] of [["Library", "Library"], ["Settings", "Settings"]]) {
-    await act(label).click();
+    await act(label);
     const modal = page.getByRole("dialog", { name: dialog, exact: true });
     await modal.waitFor();
     await modal.getByRole("button", { name: "Close", exact: true }).click();
@@ -72,14 +84,15 @@ try {
   if (evidence) await page.screenshot({ path: join(evidence, "sidebar-dark.png") });
 
   await page.setViewportSize({ width: 660, height: 620 });
-  const [dock, browserBox] = await Promise.all([rail.boundingBox(), tree.boundingBox()]);
-  assert.ok(dock && browserBox && dock.x + dock.width < browserBox.x && browserBox.x + browserBox.width < 660, "Compact rail must not overlap the tree");
-  await act("Model").click();
-  await tree.waitFor({ state: "hidden" });
-  await act("Model").click();
-  await tree.waitFor();
+  const narrow = await tree.boundingBox();
+  assert.ok(narrow && narrow.x < 10 && narrow.x + narrow.width < 330, "Browser stays compact at 660 px");
+  await tree.getByRole("button", { name: "Collapse model tree", exact: true }).click();
+  await page.locator("#model-tree").waitFor({ state: "hidden" });
+  assert.ok((await tree.boundingBox()).height < 35);
+  await tree.getByRole("button", { name: "Expand model tree", exact: true }).click();
+  await page.locator("#model-tree").waitFor();
   assert.deepEqual(errors, []);
-  console.log("ok   Rail actions and compact layout work without errors");
+  console.log("ok   Browser menu actions and compact layout work without errors");
 } finally {
   await browser.close();
 }

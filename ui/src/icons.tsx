@@ -2,6 +2,10 @@ import { solidGlyphs } from "./model-glyphs";
 
 // Tenon glyphs on a 24-unit grid: body fill, primary contour, affected feature.
 const I: Record<string, [string?, string?, string?]> = {
+  minus: [, "M5 12h14"],
+  ellipsis: [, "M12 5h.1m-.1 7h.1m-.1 7h.1"],
+  tree: [, "M4 6h6v5H4zm10 7h6v5h-6zM7 11v4.5h7"],
+
   extent_one: [undefined, "M5 4v16", "M8 12h13m-4-4 4 4-4 4"],
   extent_two: [undefined, "M9 4v16", "M6 12H2m2-2-2 2 2 2m8-2h10m-3-3 3 3-3 3"],
   extent_sym: [undefined, "M12 3v3m0 3v6m0 3v3", "M9 12H2m3-3-3 3 3 3m10-3h7m-3-3 3 3-3 3"],
