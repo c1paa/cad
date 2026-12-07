@@ -1,0 +1,7 @@
+# Only for Macs that kill processes with a forbidden word in their command line (school, company):
+#   OBJC2_PATCHED=1 scripts/package-mac.sh   or   cargo build --config scripts/objc2-patched.toml
+# objc2 crates whose feature names lack that word; why and how they are made: the README of the repository below.
+[patch.crates-io]
+objc2-foundation = { git = "https://github.com/c1paa/objc2-patched", rev = "ab4eb4f173e0c04caa844b846ca5f4a924354d0a" }
+objc2-app-kit = { git = "https://github.com/c1paa/objc2-patched", rev = "ab4eb4f173e0c04caa844b846ca5f4a924354d0a" }
+objc2-web-kit = { git = "https://github.com/c1paa/objc2-patched", rev = "ab4eb4f173e0c04caa844b846ca5f4a924354d0a" }
