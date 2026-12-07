@@ -13,7 +13,7 @@
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
-| 03 | sketch-analysis | tenon/sketch-analysis | 01 | running | 1 |  |  | отчёт DONE (7af36b7), decisions 0023; ждёт проверки |
+| 03 | sketch-analysis | tenon/sketch-analysis | 01 | verifying | 1 |  |  | отчёт DONE (7af36b7), decisions 0023; ждёт проверки |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
@@ -24,7 +24,7 @@
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | verifying | 1 |  |  | отчёт DONE (d6550cf), decisions 0021; ждёт проверки после 13 (draw.rs) |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | fixing | 2 |  |  | конфликты в коде с 13 (draw.rs, tests/tools.rs) — вернётся к t14, когда освободится место |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
@@ -76,3 +76,5 @@
 - 2026-12-07 23:38 — 16: запущен субагент t16
 - 2026-12-07 23:38 — 13: проверки зелёные, влит в main (41fd59f)
 - 2026-12-07 23:38 — 14: начата проверка
+- 2026-12-07 23:38 — 14: при вливании main конфликты в draw.rs и tests/tools.rs; слияние отменено, задача уйдёт t14 на разрешение
+- 2026-12-07 23:38 — 03: начата проверка
