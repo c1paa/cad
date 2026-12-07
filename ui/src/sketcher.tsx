@@ -19,6 +19,14 @@ const editing = signal<{ id: string | null; x: number; y: number; make?: any; va
 /** Numbers typed while a shape is drawn: field -> text, and which field the next digit goes to. */
 const typed = signal<{ v: Record<string, string>; i: number }>({ v: {}, i: 0 });
 const polySides = signal(6), patCount = signal(3), ringCount = signal(6);
+/** the constraint with a problem under the pointer: its whole group lights up, the one to remove stands out */
+const conHover = signal<string | null>(null);
+/** constraints that depend on the given one (the solver's groups) and which of them it suggests removing */
+function linked(v: any, id: string) {
+  const ids = new Set<string>([id]);
+  for (const g of (v.groups ?? []) as string[][]) if (g.includes(id)) g.forEach(x => ids.add(x));
+  return { ids, pick: new Set<string>(((v.suggest ?? []) as string[]).filter(x => ids.has(x))) };
+}
 /** A dimension that is being dragged to a new place. */
 const dimDrag = signal<{ id: string; at: P } | null>(null);
 
@@ -579,7 +587,9 @@ async function dimUp(ev: PointerEvent) {
 
 function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean; places?: Map<string, P> }) {
   const e = (id: string) => v.entities.find((x: any) => x.id === id), bad = c.problem && !c.problem.startsWith("redundant");
-  const col = bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
+  const hg = conHover.value ? linked(v, conHover.value) : null, inG = !ghost && !!hg?.ids.has(c.id), pick = inG && hg!.pick.has(c.id);
+  const col = pick ? "var(--err)" : inG ? "#5aa9ff" : bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
+  const hover = c.problem && !ghost ? { onPointerEnter: () => (conHover.value = c.id), onPointerLeave: () => { if (conHover.value === c.id) conHover.value = null; } } : {};
   const of: string[] = c.of, en = of.map(x => e(x.split(".")[0]));
   if (c.hidden || of.some((x, i) => x !== "o" && x !== "x" && x !== "y" && !en[i])) return null;
   const mid = (r: string): P => { const x = e(r); if (!x || r.includes(".") || r === "o") return ptOf(v, r); if (x.type === "line") return [(x.points.a[0] + x.points.b[0]) / 2, (x.points.a[1] + x.points.b[1]) / 2]; return x.lines[0]?.[Math.floor(x.lines[0].length / 5)] ?? x.points.c ?? ptOf(v, r); };
@@ -587,7 +597,7 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
   if (!isDim) {
     const g = GLYPH[c.type];
     if (!g) return null;
-    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity=".75" style={{ fontSize: "11px", cursor: "pointer", pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
+    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : 0.75} font-weight={inG ? 700 : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{c.problem && <title>{c.problem}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
   const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
   const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
@@ -641,11 +651,12 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     return <path d={`M${T[0]} ${T[1]}L${T[0] - ux * L - uy * Wd} ${T[1] - uy * L + ux * Wd}L${T[0] - ux * L + uy * Wd} ${T[1] - uy * L - ux * Wd}Z`} fill={kc} fill-opacity=".9" />;
   };
   return (
-    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
+    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
       {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" />)}
       {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" fill="none" /></>)}
       {arrows.map(arrow)}
-      <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost ? 1 : 0.25} />
+      {c.problem && !ghost && <title>{c.problem}</title>}
+      <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost || inG ? 1 : 0.25} stroke-width={pick ? 2.5 : inG ? 1.6 : 1} />
       <text x={Q[0]} y={Q[1] + 4.2} text-anchor="middle" fill={kc}>{txt}</text>
     </g>
   );
@@ -702,6 +713,9 @@ export function offsetSel() {
 
 /** Adds what is missing so that the sketch is fully defined, without moving anything. */
 export async function defineSketch() { await edit({ define: true }, t("Define fully")); }
+
+/** Removes the constraints the solver found redundant (one per group); conflicting ones are left to the user. */
+export async function removeRedundant() { conHover.value = null; await edit({ remove_redundant: true }, t("Remove redundant")); }
 
 export function toggleConstruction() {
   const k = S.sketching.value!, v = view(), s = skSel.value.filter(x => v?.entities.some((e: any) => e.id === x));
