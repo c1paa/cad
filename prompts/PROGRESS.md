@@ -13,7 +13,7 @@
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
-| 03 | sketch-analysis | tenon/sketch-analysis | 01 | running | 1 |  |  |  |
+| 03 | sketch-analysis | tenon/sketch-analysis | 01 | running | 1 |  |  | отчёт DONE (7af36b7), decisions 0023; ждёт проверки |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
@@ -23,12 +23,12 @@
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
-| 13 | hole-threads | tenon/hole-threads | — | running | 1 |  |  | оборван лимитом API, продолжение отправлено |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  |  |
+| 13 | hole-threads | tenon/hole-threads | — | verifying | 1 |  |  | отчёт DONE (ca274b0), decisions 0020 |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  | отчёт DONE (d6550cf), decisions 0021; ждёт проверки после 13 (draw.rs) |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
-| 16 | live-measurements | | 11 | pending | 0 | | | |
-| 17 | expressions-rename-sketch-dims | | — | pending | 0 | | | |
-| 18 | viewport-pivot-selection-filter | | — | pending | 0 | | | |
+| 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
+| 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
+| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | running | 1 |  |  |  |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | | 13 | pending | 0 | | | |
 
@@ -68,3 +68,9 @@
 - 2026-12-07 23:14 — Пуш main в origin: 618fa87
 - 2026-12-07 23:24 — 07: проверки зелёные, влит в main (2d3e6d2)
 - 2026-12-07 23:25 — Диск 12 ГБ (<15): target-verify очищен; t13 собирает в свой target-t13 (2.8 ГБ), удалю после него
+- 2026-12-07 23:26 — 13: отчёт DONE (ca274b0); влит main, начата проверка
+- 2026-12-07 23:26 — 17: запущен субагент t17
+- 2026-12-07 23:27 — 14: отчёт DONE (d6550cf), ждёт проверки
+- 2026-12-07 23:27 — 18: запущен субагент t18
+- 2026-12-07 23:37 — 03: отчёт DONE (7af36b7), ждёт проверки
+- 2026-12-07 23:38 — 16: запущен субагент t16
