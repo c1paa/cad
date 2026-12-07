@@ -130,7 +130,7 @@ export function fieldsOf(tool: string, n: number): [string, string][] {
   return [];
 }
 /** How many points finish the shape. */
-export const NEED: Record<string, number> = { line: 2, rect: 2, crect: 2, rect3: 3, circle: 2, circle2: 2, circle3: 3, arc: 3, arcc: 3, polygon: 2, polygonf: 2, slot: 3, cslot: 3, spoint: 1, text: 1, patl: 2, patc: 2 };
+export const NEED: Record<string, number> = { line: 2, rect: 2, crect: 2, rect3: 3, circle: 2, circle2: 2, circle3: 3, arc: 3, tarc: 2, arcc: 3, polygon: 2, polygonf: 2, slot: 3, cslot: 3, spoint: 1, text: 1, patl: 2, patc: 2 };
 export const DRAW = [...Object.keys(NEED), "spline"];
 
 export type Typed = Record<string, number | undefined>;
@@ -202,6 +202,16 @@ const tie = (ref: string, s: any) => (s?.ref ? [{ type: "coincident", of: [ref, 
 const onCircle = (id: string, ss: any[]) => ss.filter(s => s?.ref && s.pt && s.ref !== "o").map(s => ({ type: "coincident", of: [s.ref, id] }));
 const rectPath = (c: P[]): P[] => [...c, c[0]];
 
+/** The direction a curve has when it leaves through its end `ref` (e3.b: on from the end of a line). */
+export function leaving(ents: any[], ref: string): P | null {
+  const [id, k] = ref.split("."), e = ents.find(x => x.id === id);
+  if (!e || (k !== "a" && k !== "b")) return null;
+  const p = e.points;
+  if (e.type === "line") { const d = k === "b" ? sub(p.b, p.a) : sub(p.a, p.b); return Math.hypot(d[0], d[1]) < 1e-9 ? null : unit(d); }
+  if (e.type === "arc") { const r = sub(p[k], p.c), t: P = [-r[1], r[0]]; return unit(k === "b" ? t : mulp(t, -1)); }
+  return null;
+}
+
 /** A shape from the points clicked so far (the last one is the pointer) and the snaps that went with them. */
 export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | null {
   const n = q.length, a = q[0], c = q[n - 1], T = o.ty;
@@ -265,6 +275,19 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       if (!A) return { paths: [[a, b], [b, c]] };
       const cr = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]), [p, e] = cr > 0 ? [".a", ".b"] : [".b", ".a"];
       return { paths: [A.pts], label: `R${r3(A.r)}`, shape: { type: "arc", a, b, mid: c }, link: ids => [...tie(ids[0] + p, sn[0]), ...tie(ids[0] + e, sn[1])] };
+    }
+    case "tarc": {
+      // goes on from the end of a line or an arc in the direction it had there, as in Onshape
+      const d = sn[0]?.ref ? leaving(o.ents, sn[0].ref) : null;
+      if (!d) return { paths: [[a, c]] };
+      const nrm: P = [-d[1], d[0]], ch = sub(c, a), k = ch[0] * nrm[0] + ch[1] * nrm[1], L2 = ch[0] * ch[0] + ch[1] * ch[1];
+      if (L2 < 1e-12 || Math.abs(k) < 1e-9 * Math.sqrt(L2)) return { paths: [[a, c]] };
+      const ctr = addp(a, mulp(nrm, L2 / (2 * k))), r = L2 / (2 * Math.abs(k)), ccw = k > 0;
+      const t0 = Math.atan2(a[1] - ctr[1], a[0] - ctr[0]);
+      let t1 = Math.atan2(c[1] - ctr[1], c[0] - ctr[0]);
+      if (ccw) while (t1 <= t0) t1 += 2 * Math.PI; else while (t1 >= t0) t1 -= 2 * Math.PI;
+      const [s0, e0] = ccw ? [".a", ".b"] : [".b", ".a"], owner = sn[0].ref.split(".")[0];
+      return { paths: [arcPts(ctr, r, t0, t1)], label: `R${r3(r)}  ${r3(deg(Math.abs(t1 - t0)))}°`, shape: { type: "arc", c: ctr, a: ccw ? a : c, b: ccw ? c : a }, link: ids => [...tie(ids[0] + s0, sn[0]), { type: "tangent", of: [ids[0], owner] }, ...tie(ids[0] + e0, sn[1])] };
     }
     case "arcc": {
       if (n === 2) { const r = dist(a, c); return { paths: [[a, c]], guides: [ring(a, r)], label: `R${r3(r)}` }; }

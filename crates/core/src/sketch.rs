@@ -22,6 +22,9 @@ pub struct SolvedEnt {
     pub points: BTreeMap<String, [f64; 2]>,
     /// nothing is left that could move it
     pub fixed: bool,
+    /// the shape it is part of (a slot, a polygon, a rectangle): {id, shape, n, flats, role}
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -219,7 +222,7 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             }
         }
     }
-    let mut on_circle: Vec<(Pt, Pt)> = vec![]; // point, circle centre
+    let mut on_circle: Vec<(Pt, Pt, String)> = vec![]; // point, circle centre, the circle
     for (i, (_, v)) in cons.iter().enumerate() {
         let o = of(v);
         let ty = v["type"].as_str().unwrap_or("");
@@ -240,8 +243,8 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         if ty == "coincident" && o.len() == 2 {
             for (p, c) in [(&o[0], &o[1]), (&o[1], &o[0])] {
                 if b.is_pt(p) && !b.is_pt(c) {
-                    if let (Ok(p), Ok((c, _))) = (b.pt(p), b.circle(c)) {
-                        on_circle.push((p, c));
+                    if let (Ok(p), Ok((q, _))) = (b.pt(p), b.circle(c)) {
+                        on_circle.push((p, q, c.clone()));
                     }
                 }
             }
@@ -273,7 +276,18 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         // a point follows the pointer; the outline of a circle or an arc grows or shrinks to it; a line slides to it
         // what is dragged keeps its size if it can: the centre of a circle moves the circle, its edge resizes it
         let mut soft = vec![];
-        if b.is_pt(r) {
+        if let Some(g) = r.strip_prefix("g:") {
+            // a whole shape: every point moves by `t` from where it is now, and circles keep their size
+            for e in b.list.iter().filter(|e| e.val.get("group").and_then(|v| v["id"].as_str()) == Some(g)) {
+                for p in e.pts.values() {
+                    let at = b.s.pt(*p);
+                    soft.push(Res::Pull(*p, at[0] + t[0], at[1] + t[1], 0.02));
+                }
+                if let Some(q) = e.rad {
+                    soft.push(Res::KeepRad(q, b.s.rad(q), 0.02));
+                }
+            }
+        } else if b.is_pt(r) {
             if let Ok(p) = b.pt(r) {
                 soft.push(Res::Pull(p, t[0], t[1], 0.02));
                 if let Some(q) = r.strip_suffix(".c").and_then(|e| b.circle(e).ok()).filter(|q| q.0 == p) {
@@ -378,6 +392,7 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             curves,
             points,
             fixed: vars.iter().all(|v| rep.determined[*v]),
+            group: e.val.get("group").filter(|g| g.is_object()).cloned(),
         });
     }
     for (i, (id, v)) in cons.iter().enumerate() {
@@ -652,7 +667,7 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
 }
 
 /// Adds the equations of one constraint. Returns the angle branch when it had to be chosen.
-fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)], val: &mut Option<f64>) -> Result<Option<i64>, String> {
+fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt, String)], val: &mut Option<f64>) -> Result<Option<i64>, String> {
     let ty = v["type"].as_str().ok_or("the constraint has no type")?;
     let need = |n: usize| if o.len() >= n { Ok(()) } else { Err(format!("'{ty}' needs {n} element(s) in 'of'")) };
     if o.is_empty() {
@@ -784,7 +799,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt)
                 let (lr, cr) = if b.is_line(&o[0]) { (&o[0], &o[1]) } else { (&o[1], &o[0]) };
                 let l = b.line(lr)?;
                 let (c, r) = b.circle(cr)?;
-                let touch = shared(b).or_else(|| on_circle.iter().find(|(p, q)| b.s.same_point(*q, c) && (b.s.same_point(*p, l.0) || b.s.same_point(*p, l.1))).map(|x| x.0));
+                let touch = shared(b).or_else(|| on_circle.iter().find(|(p, q, k)| k == cr && b.s.same_point(*q, c) && (b.s.same_point(*p, l.0) || b.s.same_point(*p, l.1))).map(|x| x.0));
                 match touch {
                     Some(p) => b.s.add(Res::Perp(c, p, l.0, l.1), i),
                     None => {
@@ -872,6 +887,8 @@ pub struct Maker<'a> {
     tag: String,
     /// what every input shape became
     pub made: Vec<Vec<String>>,
+    /// the shape the entities made now belong to
+    group: Option<Value>,
 }
 
 fn ex(v: &Value) -> String {
@@ -890,11 +907,15 @@ fn half(v: &Value) -> Value {
 impl<'a> Maker<'a> {
     pub fn new(ents: Items, cons: Items, scope: &'a Scope, tag: &str) -> Maker<'a> {
         let max = |l: &Items| l.iter().filter_map(|(k, _)| k[1..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<usize>().ok()).max().unwrap_or(0) + 1;
-        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![] }
+        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![], group: None }
     }
     pub fn ent(&mut self, v: Value) -> String {
         let id = format!("e{}{}", self.next_e, self.tag);
         self.next_e += 1;
+        let mut v = v;
+        if let Some(g) = &self.group {
+            v["group"] = g.clone();
+        }
         self.ents.push((id.clone(), v));
         id
     }
@@ -941,12 +962,99 @@ impl<'a> Maker<'a> {
         Ok(())
     }
 
+    fn role(&mut self, id: &str, role: &str) {
+        if let Some(e) = self.ents.iter_mut().find(|e| e.0 == id).filter(|e| e.1["group"].is_object()) {
+            e.1["group"]["role"] = json!(role);
+        }
+    }
+    /// What makes sides a regular polygon: joined ends, corners on one circle, equal lengths.
+    fn polygon_ties(&mut self, l: &[String], k: &str) {
+        let n = l.len();
+        for i in 0..n {
+            self.con("coincident", &[&format!("{}.b", l[i]), &format!("{}.a", l[(i + 1) % n])], None);
+            self.con("coincident", &[&format!("{}.a", l[i]), k], None);
+        }
+        self.con("equal", &l.iter().map(|x| x.as_str()).collect::<Vec<_>>(), None);
+    }
+
+    /// Gives a polygon another number of sides. It keeps its centre, its size (the circle through the corners,
+    /// or the one inside for a polygon about a circle) and the direction of its first side, with what holds them.
+    pub fn polygon_sides(&mut self, group: &str, n: usize) -> Result<Vec<String>, String> {
+        if !(3..=64).contains(&n) {
+            return Err("a polygon has 3 to 64 sides".into());
+        }
+        let of = |e: &(String, Value)| e.1["group"]["id"] == group;
+        let g = self.ents.iter().find(|e| of(e)).map(|e| e.1["group"].clone()).ok_or_else(|| format!("no shape '{group}'"))?;
+        if g["shape"] != "polygon" {
+            return Err(format!("'{group}' is a {}, not a polygon", g["shape"].as_str().unwrap_or("?")));
+        }
+        let role = |r: &str| self.ents.iter().find(|e| of(e) && e.1["group"]["role"] == r).cloned();
+        let (k, q) = (role("vertices").ok_or("the polygon lost its circle")?, role("inscribed"));
+        let lines: Vec<(String, Value)> = self.ents.iter().filter(|e| of(e) && e.1["type"] == "line").cloned().collect();
+        let l0 = lines.first().ok_or("the polygon has no sides")?;
+        let xy = |v: &Value| -> Result<[f64; 2], String> { self.xy(v, "point") };
+        let (c, a, b) = (xy(&k.1["c"])?, xy(&l0.1["a"])?, xy(&l0.1["b"])?);
+        let pi = std::f64::consts::PI;
+        let rv = match &q {
+            Some(q) => self.num(&q.1["r"], "r")? / (pi / n as f64).cos(),
+            None => self.num(&k.1["r"], "r")?,
+        };
+        // the first side keeps its direction: a polygon held level stays level
+        let phi = (b[1] - a[1]).atan2(b[0] - a[0]);
+        let a0 = phi - pi / 2.0 - pi / n as f64;
+        let old: Vec<String> = lines.iter().map(|e| e.0.clone()).collect();
+        let held: Vec<Value> = self.cons.iter().filter(|x| x.1["of"].as_array().is_some_and(|o| o.iter().any(|r| r == &l0.0) && o.iter().all(|r| !old.iter().any(|l| r.as_str().is_some_and(|r| r != l0.0 && r.split('.').next() == Some(l.as_str())))) && o.len() <= 2) && matches!(x.1["type"].as_str(), Some("horizontal" | "vertical" | "angle" | "parallel" | "perpendicular"))).map(|x| x.1.clone()).collect();
+        let gone = |r: &str| old.iter().any(|l| r.split('.').next() == Some(l.as_str()));
+        self.ents.retain(|e| !old.contains(&e.0));
+        self.cons.retain(|x| x.1["of"].as_array().is_none_or(|o| !o.iter().any(|r| r.as_str().is_some_and(gone))));
+        let mut g = g;
+        g["n"] = json!(n);
+        g.as_object_mut().unwrap().remove("role");
+        for e in self.ents.iter_mut().filter(|e| e.1["group"]["id"] == group) {
+            e.1["group"]["n"] = json!(n);
+        }
+        if let Some(e) = self.ents.iter_mut().find(|e| e.0 == k.0) {
+            if e.1["r"].is_number() {
+                e.1["r"] = json!(rv);
+            }
+        }
+        self.group = Some(g);
+        let p: Vec<Value> = (0..n).map(|i| { let t = a0 + 2.0 * pi * i as f64 / n as f64; json!([c[0] + rv * t.cos(), c[1] + rv * t.sin()]) }).collect();
+        let base = |v: Value| { let mut v = v; for f in ["construction", "fixed"] { if l0.1[f].as_bool() == Some(true) { v[f] = json!(true); } } v };
+        let l: Vec<String> = (0..n).map(|i| self.ent(base(json!({"type": "line", "a": p[i], "b": p[(i + 1) % n]})))).collect();
+        self.group = None;
+        self.polygon_ties(&l, &k.0);
+        if let Some(q) = &q {
+            self.con("tangent", &[&l[0], &q.0], None);
+        }
+        for mut h in held {
+            let of: Vec<Value> = h["of"].as_array().unwrap().iter().map(|r| if r == &l0.0 { json!(l[0]) } else { r.clone() }).collect();
+            h["of"] = json!(of);
+            let id = format!("c{}{}", self.next_c, self.tag);
+            self.next_c += 1;
+            self.cons.push((id, h));
+        }
+        Ok(l)
+    }
+
     /// Adds one shape. Returns the ids of its entities.
     pub fn add(&mut self, s: &Value) -> Result<Vec<String>, String> {
         let ty = s["type"].as_str().ok_or("every shape needs a 'type'")?;
+        let first = self.ents.len();
+        // a rectangle, a polygon or a slot is one shape: its entities carry the id of the shape, so that it is
+        // picked, moved and changed as a whole (its own constraints keep it what it is)
+        if matches!(ty, "rect" | "rectangle" | "polygon" | "slot") {
+            let shape = if ty == "rectangle" { "rect" } else { ty };
+            self.group = Some(json!({"id": format!("g{}{}", self.next_e, self.tag), "shape": shape}));
+        }
+        let r = self.add_shape(s, ty, first);
+        self.group = None;
+        r
+    }
+
+    fn add_shape(&mut self, s: &Value, ty: &str, first: usize) -> Result<Vec<String>, String> {
         let dims = s["dims"].as_bool().unwrap_or(true);
         let cst = s["construction"].as_bool().unwrap_or(false);
-        let first = self.ents.len();
         let get = |k: &[&str]| k.iter().map(|k| &s[*k]).find(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
         let base = |v: Value| {
             let mut v = v;
@@ -1077,21 +1185,29 @@ impl<'a> Maker<'a> {
                 let ang = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")? };
                 // the first side is at the bottom, horizontal at angle 0
                 let a0 = ang.to_radians() - pi / 2.0 - pi / n as f64;
+                if let Some(g) = &mut self.group {
+                    g["n"] = json!(n);
+                    g["flats"] = json!(flats);
+                }
                 let p: Vec<Value> = (0..n).map(|i| { let t = a0 + 2.0 * pi * i as f64 / n as f64; json!([o[0] + rv * t.cos(), o[1] + rv * t.sin()]) }).collect();
                 let l: Vec<String> = (0..n).map(|i| self.ent(base(json!({"type": "line", "a": p[i], "b": p[(i + 1) % n]})))).collect();
                 // vertices on one circle with equal sides: that is what makes a polygon regular
                 let k = self.ent(json!({"type": "circle", "c": o, "r": rv, "construction": true}));
-                for i in 0..n {
-                    self.con("coincident", &[&format!("{}.b", l[i]), &format!("{}.a", l[(i + 1) % n])], None);
-                    self.con("coincident", &[&format!("{}.a", l[i]), &k], None);
-                }
-                self.con("equal", &l.iter().map(|x| x.as_str()).collect::<Vec<_>>(), None);
+                self.role(&k, "vertices");
+                self.polygon_ties(&l, &k);
+                // circumscribed about a circle: that circle is part of the shape, its size is what is given
+                let q = if flats {
+                    let q = self.ent(json!({"type": "circle", "c": o, "r": size / 2.0, "construction": true}));
+                    self.role(&q, "inscribed");
+                    self.con("concentric", &[&format!("{q}.c"), &format!("{k}.c")], None);
+                    self.con("tangent", &[&l[0], &q], None);
+                    Some(q)
+                } else {
+                    None
+                };
                 if dims {
                     self.pin(&format!("{k}.c"), &c)?;
-                    if flats {
-                        let q = self.ent(json!({"type": "circle", "c": o, "r": size / 2.0, "construction": true}));
-                        self.con("concentric", &[&format!("{q}.c"), &format!("{k}.c")], None);
-                        self.con("tangent", &[&l[0], &q], None);
+                    if let Some(q) = q {
                         self.con("diameter", &[&q], Some(&af));
                     } else {
                         self.con("diameter", &[&k], Some(&d));
@@ -1134,6 +1250,11 @@ impl<'a> Maker<'a> {
                     self.con("tangent", &[ring[i], ring[(i + 1) % 4]], None);
                 }
                 self.con("equal", &[&a1, &a2], None);
+                // the line between the centres: the slot is this segment and a radius
+                let ax = self.ent(json!({"type": "line", "a": a, "b": b, "construction": true}));
+                self.role(&ax, "axis");
+                self.con("coincident", &[&format!("{ax}.a"), &format!("{a1}.c")], None);
+                self.con("coincident", &[&format!("{ax}.b"), &format!("{a2}.c")], None);
                 if dims {
                     self.pin(&format!("{a1}.c"), &av)?;
                     self.pin(&format!("{a2}.c"), &bv)?;
@@ -2127,4 +2248,95 @@ fn arc_mid(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     }
     let t = (t0 + t1) / 2.0;
     [c[0] + r * t.cos(), c[1] + r * t.sin()]
+}
+
+#[cfg(test)]
+mod shapes {
+    use super::*;
+
+    fn solved(m: &Maker) -> Solved {
+        solve(&m.ents, &m.cons, m.scope, &|_| Err("".into()), None)
+    }
+    fn group_of(r: &Solved, id: &str) -> String {
+        r.ent(id).and_then(|e| e.group.as_ref()).and_then(|g| g["id"].as_str()).unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn a_slot_is_a_segment_and_a_radius() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6, "dims": false})).unwrap();
+        assert_eq!(ids.len(), 5, "4 outline pieces and the line between the centres");
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 5, "dof {}", r.dof);
+        let g = group_of(&r, &ids[0]);
+        assert!(!g.is_empty() && ids.iter().all(|i| group_of(&r, i) == g));
+        // the segment and the radius define it fully
+        m.con("distance_x", &["o", &format!("{}.a", ids[4])], Some(&json!(0)));
+        m.con("distance_y", &["o", &format!("{}.a", ids[4])], Some(&json!(0)));
+        m.con("distance", &[&ids[4]], Some(&json!(20)));
+        m.con("horizontal", &[&ids[4]], None);
+        m.con("radius", &[&ids[1]], Some(&json!(3)));
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 0 && r.cons.iter().all(|c| c.problem.is_none()), "dof {} {:?}", r.dof, r.errors);
+    }
+
+    #[test]
+    fn a_polygon_is_a_centre_a_radius_and_a_turn() {
+        for flats in [false, true] {
+            let sc = Scope::default();
+            let mut m = Maker::new(vec![], vec![], &sc, "");
+            let s = if flats { json!({"type": "polygon", "center": [5, 5], "n": 6, "af": 20, "dims": false}) } else { json!({"type": "polygon", "center": [5, 5], "n": 6, "d": 20, "dims": false}) };
+            let ids = m.add(&s).unwrap();
+            let r = solved(&m);
+            assert!(r.solved && r.dof == 4, "flats {flats}: dof {}", r.dof);
+            let g = group_of(&r, &ids[0]);
+            assert_eq!(r.ent(&ids[0]).unwrap().group.as_ref().unwrap()["n"], 6);
+            // more sides: the same centre and size, still free in the same four ways
+            let l = m.polygon_sides(&g, 8).unwrap();
+            assert_eq!(l.len(), 8);
+            let r = solved(&m);
+            assert!(r.solved && r.dof == 4, "flats {flats}: dof {} {:?}", r.dof, r.errors);
+            let lines: Vec<&SolvedEnt> = r.ents.iter().filter(|e| e.ty == "line").collect();
+            assert_eq!(lines.len(), 8);
+            let want = if flats { 10.0 } else { 10.0 };
+            for e in &lines {
+                let (a, b) = (e.points["a"], e.points["b"]);
+                let m2 = [(a[0] + b[0]) / 2.0 - 5.0, (a[1] + b[1]) / 2.0 - 5.0];
+                let d = if flats { m2[0].hypot(m2[1]) } else { (a[0] - 5.0).hypot(a[1] - 5.0) };
+                assert!((d - want).abs() < 1e-6, "flats {flats}: {d} {:?} all {:?}", e.points, r.ents.iter().map(|e| (&e.id, &e.ty, &e.points)).collect::<Vec<_>>());
+                assert_eq!(e.group.as_ref().unwrap()["n"], 8);
+            }
+        }
+    }
+
+    #[test]
+    fn side_count_keeps_dimensions_and_level() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "polygon", "center": [0, 0], "n": 6, "d": 40})).unwrap();
+        let g = solved(&m).ent(&ids[0]).unwrap().group.as_ref().unwrap()["id"].as_str().unwrap().to_string();
+        m.polygon_sides(&g, 5).unwrap();
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 0, "dof {} {:?} {:?}", r.dof, r.errors, r.cons.iter().filter(|c| c.problem.is_some()).collect::<Vec<_>>());
+        let l0 = r.ents.iter().find(|e| e.ty == "line").unwrap();
+        assert!((l0.points["a"][1] - l0.points["b"][1]).abs() < 1e-6, "the first side stays level");
+        m.polygon_sides(&g, 3).unwrap();
+        assert!(solved(&m).dof == 0);
+    }
+
+    #[test]
+    fn a_whole_shape_moves_as_one() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6, "dims": false})).unwrap();
+        let g = solved(&m).ent(&ids[0]).unwrap().group.as_ref().unwrap()["id"].as_str().unwrap().to_string();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("g:{g}"), [5.0, 7.0])));
+        assert!(r.solved, "{:?}", r.errors);
+        let ax = r.ent(&ids[4]).unwrap();
+        assert!((ax.points["a"][0] - 5.0).abs() < 1e-3 && (ax.points["a"][1] - 7.0).abs() < 1e-3, "{:?}", ax.points);
+        assert!((ax.points["b"][0] - 25.0).abs() < 1e-3 && (ax.points["b"][1] - 7.0).abs() < 1e-3, "{:?}", ax.points);
+        let a1 = r.ent(&ids[3]).unwrap();
+        assert!(((a1.points["a"][0] - a1.points["c"][0]).hypot(a1.points["a"][1] - a1.points["c"][1]) - 3.0).abs() < 1e-3);
+    }
 }

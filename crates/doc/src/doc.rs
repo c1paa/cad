@@ -162,7 +162,9 @@ impl Store {
         let mut sets = vec![];
         for (op, p) in tx.ops.iter().zip(&tx.prev).rev() {
             let cur = self.objs.get(&op.o).and_then(|f| f.get(&op.k));
-            if cur.is_some_and(|c| c.1 == op.t) {
+            // the value still stands when nothing wrote it since, or when what was written since was taken back
+            // (undoing a later change gives the field this transaction's value again, with a newer stamp)
+            if cur.is_some_and(|c| c.1 == op.t || c.0 == op.v) {
                 // an object that did not exist before is deleted rather than emptied
                 if op.k == "kind" && p.is_null() {
                     sets.push((op.o.clone(), "_del".into(), json!(true)));

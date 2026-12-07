@@ -26,9 +26,9 @@ export const flat = (l: Act[]): Act[] => l.flatMap(a => a.variants ?? [a]);
 const VARIANTS: Record<string, [string, string][]> = {
   rect: [["rect", "Rectangle"], ["crect", "Center Rectangle"], ["rect3", "3-Point Rectangle"]],
   circle: [["circle", "Circle"], ["circle2", "2-Point Circle"], ["circle3", "3-Point Circle"]],
-  arc: [["arc", "3-Point Arc"], ["arcc", "Center Arc"]],
+  arc: [["arc", "3-Point Arc"], ["tarc", "Tangent Arc"], ["arcc", "Center Arc"]],
   slot: [["slot", "Slot"], ["cslot", "Center Slot"]],
-  polygon: [["polygon", "Polygon"], ["polygonf", "Circumscribed Polygon"]],
+  polygon: [["polygon", "Inscribed Polygon"], ["polygonf", "Circumscribed Polygon"]],
   pattern: [["patl", "Linear Pattern"], ["patc", "Circular Pattern"]],
 };
 const VKEY: Record<string, string> = { rect: "r", circle: "c", arc: "a" };
