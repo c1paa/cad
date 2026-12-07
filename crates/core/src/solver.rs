@@ -140,6 +140,12 @@ pub enum Res {
     Diameter(Rad, f64),
     /// pulls a point towards a target with a small weight (dragging)
     Pull(Pt, f64, f64, f64),
+    /// pulls the outline of a circle (centre, radius) through a target: dragging an edge changes the size
+    PullOn(Pt, Rad, f64, f64, f64),
+    /// pulls a line a b through a target: dragging a line moves it sideways
+    PullLine(Pt, Pt, f64, f64, f64),
+    /// holds a radius near its value while something else is dragged
+    KeepRad(Rad, f64, f64),
 }
 
 #[derive(Default, Clone)]
@@ -326,6 +332,16 @@ impl System {
                 out[1] = (self.d(p + 1, l) - D::c(y)) * D::c(w);
                 return 2;
             }
+            Res::PullOn(c, r, x, y, w) => {
+                let c = self.v2(c, l);
+                out[0] = (V2(D::c(x) - c.0, D::c(y) - c.1).len() - self.r(r, l)) * D::c(w);
+            }
+            Res::KeepRad(r, v, w) => out[0] = (self.r(r, l) - D::c(v)) * D::c(w),
+            Res::PullLine(a, b, x, y, w) => {
+                let (a, b) = (self.v2(a, l), self.v2(b, l));
+                let u = b.sub(a);
+                out[0] = u.cross(V2(D::c(x) - a.0, D::c(y) - a.1)) / u.len() * D::c(w);
+            }
         }
         1
     }
@@ -460,7 +476,7 @@ impl System {
                 break;
             }
         }
-        if eqs.iter().any(|i| matches!(self.res[*i].0, Res::Pull(..))) {
+        if eqs.iter().any(|i| matches!(self.res[*i].0, Res::Pull(..) | Res::PullOn(..) | Res::PullLine(..) | Res::KeepRad(..))) {
             return; // dragging: the pull is never satisfied exactly, the caller solves again without it
         }
         let err = hard(&r);

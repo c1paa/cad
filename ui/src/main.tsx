@@ -16,6 +16,8 @@ import * as Studio from "./studio";
 import * as S from "./store";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
+/** selected things in the view: a warm, strong colour that reads on grey parts and on blue sketches; hovering is a lighter blue */
+const SELECTED = "#ff8a1f", HOVER = "#5aa9ff";
 const selBox = signal<[number, number, number, number] | null>(null);
 import type { Sel, V3 } from "./store";
 import { camTick, THREE, vec, Viewport } from "./viewport";
@@ -46,7 +48,7 @@ function Canvas() {
         v.update(d, { active: S.active.value, override: S.override.value, hidden: S.hiddenItems.value, opts: o, sketch: S.sketching.value?.id ?? null, wantRegions: C.wantRegions(), wantOrigin: C.wantOrigin() }).then(marks);
       }),
       effect(marks),
-      effect(() => { const h = S.hover.value; v.mark(v.hov, h ? [h] : [], "#57a0f0", 0.22, 3); }),
+      effect(() => { const h = S.hover.value; v.mark(v.hov, h ? [h] : [], HOVER, 0.3, 3.4); }),
       // a command or a sketch works on the whole history: the marker goes back to the end
       effect(() => { if ((S.cmd.value || S.sketching.value) && S.rollAt.peek()) S.rollAt.value = null; }),
       effect(() => { S.docId.value; S.active.value; if (S.rollAt.peek()) { S.rollAt.value = null; S.override.value = null; } }),
@@ -57,7 +59,7 @@ function Canvas() {
       if (c?.kind === "feature") l = c.spec.params.filter(C.isPick).flatMap((p: any) => (p.type === "profile" && c.values.regions?.length ? regionSel(c) : C.toSel(c.values[p.name], p, c.comp, c.path)));
       else if (c?.kind === "measure") l = c.picks;
       else if (c?.kind === "joint") l = ["a", "b"].flatMap(k => { const x = c.values[k]; if (!x) return []; const base = c.path ?? S.active.value.path, path = x.on ? (base ? base + "/" : "") + x.on : base; const id = x.on?.split("/").pop(), comp = id ? Object.values(S.doc.value!.components).flatMap(q => q.instances).find(i => i.id === id)?.component ?? c.comp : c.comp; return C.toSel(x.ref, { type: "any" }, comp, path); });
-      v.mark(v.marks, l, "#1f6fd6", 0.34, 3.6);
+      v.mark(v.marks, l, SELECTED, 0.55, 5);
       for (const p of Object.values(S.people.value) as any[]) if (p.remote && p.sel?.length) { const g = new THREE.Group(); v.mark(g, p.sel, p.color ?? "#e8590c", 0.25, 3); v.marks.add(g); }
     }
     const regionSel = (c: any): Sel[] => { const r = S.doc.value?.components[c.comp]?.sketches[c.values.profile]?.regions ?? []; return c.values.regions.flatMap((q: any) => { const i = r.findIndex((x: any) => JSON.stringify(x.loops[0]) === JSON.stringify(q.bounded_by) && Math.hypot(x.point[0] - (q.at?.[0] ?? x.point[0]), x.point[1] - (q.at?.[1] ?? x.point[1])) < 1 + Math.sqrt(x.area)); return i < 0 ? [] : [{ kind: "region", ref: c.values.profile, comp: c.comp, path: c.path, idx: i } as Sel]; }); };
@@ -119,8 +121,11 @@ function Canvas() {
         if (b && S.doc.value) {
           // what shows inside the box: picks on a grid of at most 30 x 30 points
           const [x0, x1, y0, y1] = [Math.min(b[0], b[2]), Math.max(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[1], b[3])];
-          const step = Math.max(6, (x1 - x0) / 30, (y1 - y0) / 30), got: Sel[] = [];
+          const step = Math.max(6, (x1 - x0) / 30, (y1 - y0) / 30);
+          let got: Sel[] = [];
           for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) { const q = v.pick(x, y, C.allowed()); if (q && !got.some(o => S.same(o, q))) got.push(q); }
+          // as in Onshape: dragged to the right selects what lies wholly inside, to the left whatever the box touches
+          if (b[2] >= b[0]) got = got.filter(q => v.insideBox(q, x0, y0, x1, y1));
           const keep = e.shiftKey || e.ctrlKey || e.metaKey ? S.sel.value : [];
           S.sel.value = [...keep, ...got.filter(q => !keep.some(o => S.same(o, q)))];
         }
@@ -194,7 +199,7 @@ function Canvas() {
         <Handle /><MoveTool />
         <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><Studio.PhotoPanel /><Studio.AnimPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
         {h && <div class="pane hint">{h}</div>}
-        {selBox.value && <div class="selbox" style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
+        {selBox.value && <div class={"selbox" + (selBox.value[2] < selBox.value[0] ? " cross" : "")} style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
       <P.Toasts /><P.Knocks /><LessonPane />
     </div>
@@ -310,6 +315,7 @@ function App() {
       const m = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
       const run = (f: () => void) => { e.preventDefault(); f(); };
       if (m && k === "z") return run(() => S.undo(e.shiftKey));
+      if (m && k === "y") return run(() => S.undo(true));
       if (m && k === "s") return run(() => (S.doc.value?.file && !e.shiftKey ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()));
       if (m && k === "o") return run(S.openDoc);
       if (m && k === "n") return run(S.newDoc);

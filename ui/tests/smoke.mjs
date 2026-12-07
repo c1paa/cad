@@ -76,11 +76,12 @@ await step("with the Onshape mouse a left drag selects in a box", async () => {
   await page.keyboard.press("Escape");
   await page.evaluate(() => window.__tenon.Keys.setMouse("onshape"));
   const box = await page.locator(".view").boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  await page.mouse.move(cx - 250, cy - 200);
+  // right to left: a crossing box takes whatever it touches (left to right takes only what is wholly inside)
+  await page.mouse.move(cx + 250, cy + 200);
   await page.mouse.down();
   await page.mouse.move(cx, cy, { steps: 5 });
-  await page.locator(".selbox").waitFor({ timeout: 2000 });
-  await page.mouse.move(cx + 250, cy + 200, { steps: 5 });
+  await page.locator(".selbox.cross").waitFor({ timeout: 2000 });
+  await page.mouse.move(cx - 250, cy - 200, { steps: 5 });
   await page.mouse.up();
   const n = await page.evaluate(() => window.__tenon.S.sel.value.length);
   await page.evaluate(() => window.__tenon.Keys.setMouse("tenon"));
