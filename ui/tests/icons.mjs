@@ -73,6 +73,15 @@ try {
         await page.getByRole("tab", { name, exact: true }).click();
       }
       const icons = check(await glyphs(page.locator(".ribbon .tb svg")), name);
+      assert.equal(await page.locator(".ribbon .tb-label").count(), 0, "Ribbon tools are icon-only");
+      assert.ok(await page.locator(".ribbon .tb").evaluateAll(buttons => buttons.every(b => b.getAttribute("aria-label") && b.title)));
+      const variants = page.locator(".ribbon .vch");
+      for (let i = 0; i < await variants.count(); i++) {
+        await variants.nth(i).click();
+        check(await glyphs(page.locator(".menu button svg")), name + " variants");
+        await page.keyboard.press("Escape");
+        await page.locator(".menu").waitFor({ state: "hidden" });
+      }
       if (name === "Solid") {
         await page.locator('.tb[data-id="hole"]').getAttribute("title").then(title => assert.match(title, /diameter and depth/));
         const gap = await page.locator('.tb[data-id="hole"] svg').evaluate(svg => {

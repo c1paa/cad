@@ -237,7 +237,7 @@ export function Toolbar() {
                 {acts.slice(0, n).map(a => {
                   const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
                   const btn = <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run} onContextMenu={e => actMenu(e, a)}>
-                    <Icon n={a.icon} size={25} /><span class="tb-label" aria-hidden="true">{t(a.id === "recognize" ? "Recognize" : a.label)}</span>
+                    <Icon n={a.icon} size={25} />
                   </button>;
                   return a.variants
                     ? <div class="tbw" key={a.id}>{btn}<button class="vch" aria-haspopup="true" aria-label={t("Other forms") + ": " + t(a.label)} title={t("Other forms")} onClick={e => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: a.variants!.map(v => ({ ...v, label: t(v.label) })) }; }}><Icon n="chev" size={10} /></button></div>
@@ -413,7 +413,7 @@ export function WorkspaceSidebar() {
   const toggle = (id: RailPanel) => { panel.value = panel.value === id ? null : id; };
   const entry = (id: string, label: string, icon: string, action: () => void, controls?: string) =>
     <button class="rail-action" data-rail={id} type="button" aria-expanded={controls ? mode === id : undefined} aria-controls={controls} aria-label={t(label)} title={t(label)} onClick={action}>
-      <Icon n={icon} size={20} /><span>{t(id === "params" ? "Params" : label)}</span>
+      <Icon n={icon} size={21} />
     </button>;
   return <>
     <nav class="pane workspace-rail" aria-label={t("Workspace sidebar")}>
@@ -691,6 +691,9 @@ export function Expr({ v, set, bad }: { v: any; set: (v: any) => void; bad?: boo
 }
 const names = (v: any): string => { const r = typeof v === "string" ? v : v?.ref ?? v?.sketch; if (!r) return "…"; const c = S.comp.value, [h, ...q] = r.split("."); const f = c?.features.find(f => f.id === h), b = c?.bodies.find(b => b.id === r); return b ? b.name : f ? (q.length ? `${f.name}.${q.join(".")}` : f.name) : r; };
 
+const operationLabels: Record<string, string> = { join: "Join bodies", cut: "Cut material", intersect: "Keep intersection", new: "New Body" };
+const extentIcons: Record<string, string> = { blind: "extent_one", two_sides: "extent_two", symmetric: "extent_sym", through: "extent_through", to: "extent_face" };
+
 function Field({ p, c }: { p: any; c: any }) {
   const v = c.values[p.name], set = (x: any) => C.change({ [p.name]: x });
   let el: any;
@@ -714,7 +717,18 @@ function Field({ p, c }: { p: any; c: any }) {
         {["plane", "axis"].includes(p.type) && !l.length && on && c.type !== "hole" && <>{(p.type === "plane" ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(x => <button class="tok" style={{ padding: "0 6px" }} onClick={e => { e.stopPropagation(); C.change({ [p.name]: x }, { field: null }); }}>{x}</button>)}</>}
       </div>
     );
-  } else if (p.type === "enum") el = <select value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
+  } else if (p.name === "op" && p.type === "enum" && p.options.every((o: string) => operationLabels[o])) {
+    el = <div class="op-options" role="group" aria-label={t(p.label)}>
+      {p.options.map((o: string) => <button key={o} type="button" class="op-option" aria-pressed={(v ?? p.default) === o}
+        aria-label={t(operationLabels[o])} title={t(operationLabels[o])} onClick={() => set(o)}>
+        <Icon n={"op_" + o} size={25} />
+      </button>)}
+    </div>;
+  } else if (p.type === "enum") {
+    const options = <select aria-label={t(p.label)} value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
+    const icon = p.name === "extent" && c.type === "extrude" ? extentIcons[v ?? p.default ?? "blind"] : null;
+    el = icon ? <div class="extent-indicator"><Icon n={icon} size={20} />{options}</div> : options;
+  }
   else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
   else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
   else if (p.name === "screw") el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20"].map(o => <option>{o}</option>)}</select>;
