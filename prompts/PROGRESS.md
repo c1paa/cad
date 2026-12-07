@@ -24,11 +24,11 @@
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
 | 13 | hole-threads | tenon/hole-threads | — | verifying | 1 |  |  | отчёт DONE (ca274b0), decisions 0020 |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  |  |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  | отчёт DONE (d6550cf), decisions 0021; ждёт проверки после 13 (draw.rs) |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | | 11 | pending | 0 | | | |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
-| 18 | viewport-pivot-selection-filter | | — | pending | 0 | | | |
+| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | running | 1 |  |  |  |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | | 13 | pending | 0 | | | |
 
@@ -70,3 +70,5 @@
 - 2026-12-07 23:25 — Диск 12 ГБ (<15): target-verify очищен; t13 собирает в свой target-t13 (2.8 ГБ), удалю после него
 - 2026-12-07 23:26 — 13: отчёт DONE (ca274b0); влит main, начата проверка
 - 2026-12-07 23:26 — 17: запущен субагент t17
+- 2026-12-07 23:27 — 14: отчёт DONE (d6550cf), ждёт проверки
+- 2026-12-07 23:27 — 18: запущен субагент t18
