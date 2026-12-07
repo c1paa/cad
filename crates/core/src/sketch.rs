@@ -66,6 +66,9 @@ pub struct Solved {
     /// constraint fields to store back (angle branch)
     #[serde(skip)]
     pub store_cons: Items,
+    /// the solver algorithm that worked ("lm", "dogleg", "bfgs", "augmented"; "" when something failed), for tests
+    #[serde(skip)]
+    pub method: &'static str,
 }
 
 impl Solved {
@@ -105,6 +108,15 @@ struct B<'a> {
     o: Pt,
     ax: Pt,
     ay: Pt,
+    /// per check of the solver: what to tell when a solution would break it, or the constraint it guards
+    checks: Vec<Result<String, usize>>,
+}
+
+impl B<'_> {
+    fn check(&mut self, c: Check, why: Result<String, usize>) {
+        self.s.check(c);
+        self.checks.push(why);
+    }
 }
 
 fn round7(v: f64) -> Value {
@@ -185,7 +197,8 @@ pub const DIMS: [&str; 6] = ["distance", "distance_x", "distance_y", "angle", "r
 /// Solves a sketch. `pull` drags a point towards a position.
 pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(&str, [f64; 2])>) -> Solved {
     let mut out = Solved::default();
-    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0 };
+    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0, checks: vec![] };
+    b.s.quick = pull.is_some();
     b.o = b.fixed_point([0., 0.]);
     b.ax = b.fixed_point([1., 0.]);
     b.ay = b.fixed_point([0., 1.]);
@@ -262,6 +275,25 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             b.s.add(Res::EqLen(c, p, c, q), none);
         }
     }
+    // what a solution must not do to the geometry (decisions/0005): checked after the solver converges
+    let mut checks = vec![];
+    for e in &b.list {
+        let id = &e.id;
+        match e.ty.as_str() {
+            "line" if !b.s.same_point(e.pts["a"], e.pts["b"]) => {
+                checks.push((Check::MinLen(e.pts["a"], e.pts["b"]), format!("line {id} would shrink to nothing; change its length or what ties its ends")))
+            }
+            "circle" => checks.push((Check::MinRad(e.rad.unwrap()), format!("circle {id} would lose its radius; change r"))),
+            "arc" => {
+                let (c, a, q) = (e.pts["c"], e.pts["a"], e.pts["b"]);
+                checks.push((Check::MinRad(Rad::To(c, a)), format!("arc {id} would shrink to a point; change r")));
+                checks.push((Check::ArcSense(c, a, q, sweep(b.s.pt(c), b.s.pt(a), b.s.pt(q))), format!("arc {id} would flip; change r or the angle")));
+            }
+            "ellipse" => checks.push((Check::MinRad(Rad::Var(e.rb.unwrap())), format!("ellipse {id} would lose its minor radius; change rb"))),
+            _ => {}
+        }
+    }
+    checks.into_iter().for_each(|(c, why)| b.check(c, Ok(why)));
     for (i, (id, v)) in cons.iter().enumerate() {
         if problems.contains_key(&i) {
             continue;
@@ -381,6 +413,15 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     }
     out.solved = rep.solved;
     out.dof = rep.dof;
+    out.method = rep.method;
+    // every solution found would have broken the geometry: say what and what to change
+    for k in &rep.invalid {
+        match &b.checks[*k] {
+            Ok(why) => out.errors.push(why.clone()),
+            Err(i) => out.errors.push(format!("angle {} would turn to the other side; change its value", cons[*i].0)),
+        }
+    }
+    out.errors.dedup();
 
     for e in &b.list {
         let mut points: BTreeMap<String, [f64; 2]> = e.pts.iter().map(|(k, p)| (k.clone(), b.s.pt(*p))).collect();
@@ -788,6 +829,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 let sense = v["sense"].as_i64();
                 let k = sense.filter(|k| (0..4).contains(k)).unwrap_or_else(|| (0..4).min_by(|a, b| norm180(cand[*a as usize] - cur).abs().total_cmp(&norm180(cand[*b as usize] - cur).abs())).unwrap());
                 b.s.add(Res::Angle(l.0, l.1, m.0, m.1, cand[k as usize]), i);
+                b.check(Check::AngleBranch(l.0, l.1, m.0, m.1, cand[k as usize]), Err(i));
                 return Ok(sense.is_none().then_some(k));
             }
         }
@@ -2222,6 +2264,35 @@ mod tests {
         assert!(r.solved, "{:?}", r.errors);
         let xs: Vec<f64> = r.ents.iter().flat_map(|e| e.points.values().map(|p| p[0])).collect();
         assert!((xs.iter().cloned().fold(0.0, f64::max) - 50.0).abs() < 1e-6, "{xs:?}");
+    }
+
+    fn items(v: Value) -> Items {
+        v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    #[test]
+    fn a_solution_that_flips_an_arc_is_refused() {
+        // a 20° arc around the origin from a fixed start; its end has to go onto the line y = -6, at 217° or 323°:
+        // either way its ends pass each other and it turns inside out
+        let sc = Scope::default();
+        let ents = items(json!({
+            "e1": {"type": "line", "a": [-20, -6], "b": [20, -6], "fixed": true},
+            "e2": {"type": "arc", "c": [0, 0], "a": [10, 0], "b": [9.396926, 3.420201]},
+        }));
+        let mut cons = items(json!({
+            "c1": {"type": "coincident", "of": ["e2.c", "o"]},
+            "c2": {"type": "fix", "of": ["e2.a"]},
+            "c3": {"type": "coincident", "of": ["e2.b", "e1"]},
+        }));
+        let r = solve(&ents, &cons, &sc, &|_| Err("".into()), None);
+        assert!(!r.solved && r.method.is_empty(), "{} {:?} {:?}", r.method, r.errors, r.ent("e2").unwrap().points);
+        assert!(r.errors.iter().any(|e| e == "arc e2 would flip; change r or the angle"), "{:?}", r.errors);
+        let b = r.ent("e2").unwrap().points["b"];
+        assert!((b[0] - 9.396926).abs() < 1e-9 && (b[1] - 3.420201).abs() < 1e-9, "the arc stays as it was: {b:?}");
+        // without the line the end only keeps the radius: fine
+        cons.pop();
+        let r = solve(&ents, &cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved && r.method == "lm" && r.errors.is_empty(), "{:?}", r.errors);
     }
 
     #[test]
