@@ -90,7 +90,13 @@ const families: [string, string][] = [
   ["assembly", "joint coupling component instance cam reference"],
 ];
 const familyByName = new Map(families.flatMap(([family, ids]) => ids.split(" ").map(id => [id, family] as const)));
+const referenceIcons = new Set("axis brand chamfer extent_one extent_sym extent_two extrude fillet hole import library loft mirror offset_face op_cut op_intersect op_join op_new pattern_circular pattern_linear plane point rail_appearance rail_library rail_material rail_model rail_settings revolve shell sketch sweep time_first time_last time_next time_prev ws_assembly ws_drawings ws_inspect ws_manufacture ws_motion ws_render ws_sheet ws_simulation ws_solid ws_surface".split(" "));
 export function Icon({ n, size = 20 }: { n: string; size?: number }) {
+  if (referenceIcons.has(n)) return (
+    <svg class="tn-icon reference-icon" data-icon={n} data-depth="reference" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <image href={"/assets/reference/" + n + ".png"} width="24" height="24" />
+    </svg>
+  );
   const solid = Object.hasOwn(solidGlyphs, n) ? solidGlyphs[n] : null;
   const known = solid || Object.hasOwn(I, n);
   const [f, s, a] = Object.hasOwn(I, n) ? I[n] : I.custom;

@@ -59,7 +59,7 @@ try {
   assert.equal(await search.inputValue(), "drive housing");
   console.log("ok   Display presets and toggles work; the model tree remembers the filter");
 
-  for (const [label, dialog] of [["Library", "Library"], ["Parameters", "Parameters"], ["Shortcuts", "Keyboard shortcuts"]]) {
+  for (const [label, dialog] of [["Library", "Library"], ["Settings", "Settings"]]) {
     await act(label).click();
     const modal = page.getByRole("dialog", { name: dialog, exact: true });
     await modal.waitFor();
