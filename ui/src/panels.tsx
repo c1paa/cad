@@ -44,7 +44,7 @@ const K = (id: string, label: string, key?: string): Act => ({ id, label, icon: 
 const Z = (id: string): Act => ({ id, label: id === "hv" ? "Horizontal / Vertical" : id, icon: id, run: () => { constrain(id); } });
 
 /** The tabs of the toolbar, left to right; Sketch shows while a sketch is open. */
-export const TABS = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Render", "Manufacture", "Drawings"];
+export const TABS = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Motion", "Simulation", "Render", "Manufacture", "Drawings"];
 export function toolbar(): Record<string, [string, Act[], number][]> {
   const tb = bar();
   const hid = Keys.hidden.value, pin = Keys.pinned.value, fam = (a: Act) => a.fam ?? a.id;
@@ -61,11 +61,11 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
 function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
-      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 6],
-      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 6],
+      ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
+      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
-      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 4],
+      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 2],
     ],
     Surfaces: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
@@ -87,6 +87,9 @@ function bar(): Record<string, [string, Act[], number][]> {
       ["Inspect", [A("measure", "Measure", "measure", C.startMeasure, "i"), A("properties", "Properties", "properties", () => (S.dialog.value = { kind: "props" })), A("section", "Section", "section", toggleSection)], 3],
       ["Surface", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
       ["Check", [A("check", "Check", "check", () => check()), A("interference", "Interference", "interference", () => check()), A("reqs", "Requirements", "requirements", () => (S.dialog.value = { kind: "reqs" }))], 3],
+    ],
+    Motion: [
+      ["Motion", [A("motion", "Motion Study", "motion", C.startMotion), A("coupling", "Coupling", "coupling", () => (S.dialog.value = { kind: "coupling" }))], 2],
     ],
     Simulation: [
       ["Strength", [A("study", "Strength", "stress", C.startStudy)], 1],
@@ -185,6 +188,8 @@ function capMenu(e: MouseEvent, tab: string, group: string) {
     { label: t("Reset toolbar"), icon: "undo", run: Keys.resetToolbar },
   ] };
 }
+const workspaceIcons: Record<string, string> = { Solid: "solid", Surfaces: "surface", "Sheet Metal": "sheet", Assemble: "assembly", Inspect: "inspect", Motion: "motion", Simulation: "simulation", Render: "render", Manufacture: "manufacture", Drawings: "drawings" };
+const workspaceLabels: Record<string, string> = { Surfaces: "Surface", Assemble: "Assembly" };
 export function Toolbar() {
   const tb = toolbar(), sk = S.sketching.value, cur = sk ? "Sketch" : TABS.includes(S.tab.value) ? S.tab.value : "Solid";
   const c = S.cmd.value;
@@ -227,8 +232,17 @@ export function Toolbar() {
         const j = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + n) % n;
         if (!sk) S.tab.value = tabs[j];
         e.currentTarget.querySelectorAll<HTMLButtonElement>("button")[j]?.focus();
-      }}>{tabs.map(k => <button key={k} id={"ws-" + k.replaceAll(" ", "-")} role="tab" tabIndex={cur === k ? 0 : -1} aria-controls="workspace-ribbon" aria-selected={cur === k} class={cur === k ? "on" : ""} onClick={() => { if (!sk) S.tab.value = k; }}>{t(k)}</button>)}</div>
+      }}>{tabs.map(k => <button key={k} id={"ws-" + k.replaceAll(" ", "-")} role="tab" tabIndex={cur === k ? 0 : -1} aria-controls="workspace-ribbon" aria-selected={cur === k} aria-label={t(k)} class={cur === k ? "on" : ""} onClick={() => { if (!sk) S.tab.value = k; }}>
+        {t(workspaceLabels[k] ?? k)}
+      </button>)}</div>
       <div class="ribbon-body" id="workspace-ribbon" role="tabpanel" aria-labelledby={"ws-" + cur.replaceAll(" ", "-")}>
+        {!sk && <button class="design-switch" title={t("Workspaces")} aria-label={t("Workspaces")} aria-haspopup="true" onClick={e => {
+          const r = e.currentTarget.getBoundingClientRect();
+          S.menu.value = { x: r.left, y: r.bottom + 3, items: TABS.map(k => ({
+            label: t(workspaceLabels[k] ?? k), icon: k === cur ? "check" : "ws_" + workspaceIcons[k],
+            run: () => { S.tab.value = k; },
+          })) };
+        }}>{t("Design")}<Icon n="chev" size={11} /></button>}
         <div class="ribbon-scroll" ref={ribbon}>
         <div class="grps" id="ribbon-tools" ref={track} key={cur} onScroll={updateScroll}>
           {(tb[cur] ?? []).map(([name, acts, n]) => (
@@ -237,7 +251,7 @@ export function Toolbar() {
                 {acts.slice(0, n).map(a => {
                   const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
                   const btn = <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run} onContextMenu={e => actMenu(e, a)}>
-                    <Icon n={a.icon} size={25} /><span class="tb-label" aria-hidden="true">{t(a.id === "recognize" ? "Recognize" : a.label)}</span>
+                    <Icon n={a.icon} size={33} />
                   </button>;
                   return a.variants
                     ? <div class="tbw" key={a.id}>{btn}<button class="vch" aria-haspopup="true" aria-label={t("Other forms") + ": " + t(a.label)} title={t("Other forms")} onClick={e => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: a.variants!.map(v => ({ ...v, label: t(v.label) })) }; }}><Icon n="chev" size={10} /></button></div>
@@ -290,6 +304,7 @@ export function TopBar() {
   const ai = Object.entries(S.agents.value).filter(([, x]) => now - x < 120000).map(x => x[0]);
   return (
     <div class="top" onMouseDown={e => { if ((e.target as Element).classList.contains("drag")) api.native("drag"); }} onDblClick={e => { if ((e.target as Element).classList.contains("drag")) api.native("zoom"); }}>
+      <button type="button" class="brand-tenon" aria-label="Tenon" title="Tenon" onClick={() => (S.home.value = true)}><Icon n="brand" size={34} /><b>TENON</b></button>
       <button class="ib" title={t("New")} aria-label={t("New")} onClick={S.newDoc}><Icon n="plus" size={17} /></button>
       <button class="ib" title={t("Open")} aria-label={t("Open")} onClick={S.openDoc}><Icon n="folder" size={17} /></button>
       <button class="ib" title={t("Save")} aria-label={t("Save")} disabled={!d || d.may !== "edit"} onClick={() => d?.file ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()}><Icon n="save" size={17} /></button>
@@ -325,13 +340,16 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
   tick.value;
   return (
     <>
-      <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} style={{ paddingLeft: 4 + (pad ?? d) * 13 + "px" }} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
-        <span class={"tw" + (isOpen ? " open" : "")} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}>{sub ? <Icon n="chev" size={11} /> : null}</span>
-        <span class="ic"><Icon n={icon} size={16} /></span>
-        {color && <span class="sw" style={{ background: color }} />}
-        {ed.value ? <input autofocus defaultValue={name} ref={x => { x?.focus(); }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLElement).blur(); if (e.key === "Escape") ed.value = false; }} onBlur={e => { const v = e.currentTarget.value.trim(); if (ed.value && v && v !== name) rename(v); ed.value = false; }} /> : <span class="nm" title={name}>{name}</span>}
-        {badge}
-        {onEye && <button class={"ey" + (eye ? "" : " off")} aria-label={eye ? t("Hide") : t("Show")} onClick={e => { e.stopPropagation(); onEye(); }}><Icon n={eye ? "eye" : "eyeoff"} size={14} /></button>}
+      <div class="tree-indent" style={{ "--tree-depth": pad ?? d }}>
+        <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} data-row={icon} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
+          {sub ? <button type="button" class={"tw" + (isOpen ? " open" : "")} aria-expanded={isOpen} aria-label={name} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}><Icon n="chev" size={11} /></button> : <span class="tw" aria-hidden="true" />}
+          {onEye && <button class={"ey" + (eye ? "" : " off")} title={t(eye ? "Hide" : "Show")} aria-label={eye ? t("Hide") : t("Show")} onDblClick={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onEye(); }}><Icon n={eye ? "eye" : "eyeoff"} size={14} /></button>}
+          <span class="ic"><Icon n={icon} size={16} /></span>
+          {color && <span class="sw" style={{ background: color }} />}
+          {ed.value ? <input autofocus defaultValue={name} ref={x => { x?.focus(); }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLElement).blur(); if (e.key === "Escape") ed.value = false; }} onBlur={e => { const v = e.currentTarget.value.trim(); if (ed.value && v && v !== name) rename(v); ed.value = false; }} /> : <span class="nm" title={name}>{name}</span>}
+          {badge}
+          {act && <span class="tree-active" title={t("Active component")} aria-label={t("Active component")} />}
+        </div>
       </div>
       {sub && isOpen && sub()}
     </>
@@ -344,6 +362,7 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
   const a = S.active.value, act = a.path === path && a.comp === c.id, h = S.hiddenItems.value, doc = S.doc.value!;
   const kids = () => (
     <>
+      {!inst && <DocumentRows />}
       {c.bodies.length > 0 && <Row d={d + 1} k={path + c.id + "b"} icon="folder" name={t("Bodies")} sub={() => c.bodies.map(b => (
         <Row d={d + 2} k={b.id} icon="bodies" name={b.name} color={b.color} on={isSel("body", b.id, path)} eye={!b.hidden && !h[`b:${path}:${b.id}`]} onEye={() => S.run("component_edit", { component: c.id, bodies: { [b.id]: { hidden: !b.hidden } } })}
           onClick={pickRow({ kind: "body", ref: b.id, comp: c.id, path, body: b.id })} rename={(v: string) => S.run("component_edit", { component: c.id, bodies: { [b.id]: { name: v } } })}
@@ -405,15 +424,150 @@ function color(cur: string, set: (v: string) => void) {
   document.body.appendChild(i); i.onchange = () => { set(i.value); i.remove(); }; i.click();
 }
 
-export function Browser() {
-  const d = S.doc.value, collapsed = useSignal(false);
+type RailPanel = "model" | "materials" | "view";
+
+export function WorkspaceSidebar() {
+  const panel = useSignal<RailPanel | null>("model");
+  const mode = panel.value;
+  return <>
+    <div hidden={mode !== "model"}><Browser choose={panelName => (panel.value = panelName)} /></div>
+    {mode === "materials" && <PaneRail id="sidebar-materials" label="Materials" icon="material_rail" close={() => (panel.value = "model")}><MaterialShelf /></PaneRail>}
+    {mode === "view" && <PaneRail id="sidebar-view" label="Display" icon="shade" close={() => (panel.value = "model")}><DisplayShelf /></PaneRail>}
+  </>;
+}
+
+function PaneRail({ id, label, icon, close, children }: { id: string; label: string; icon: string; close: () => void; children: ComponentChildren }) {
+  return <aside id={id} class="pane browser rail-panel" aria-label={t(label)}>
+    <div class="hd browser-hd"><Icon n={icon} size={16} /><span class="sp">{t(label)}</span><button class="ib" onClick={close} aria-label={t("Close")} title={t("Close")}><Icon n="close" size={14} /></button></div>
+    <div class="rail-panel-body">{children}</div>
+  </aside>;
+}
+
+const materials = [
+  ["steel", "Steel"], ["stainless", "Stainless steel"], ["aluminium", "Aluminium"],
+  ["brass", "Brass"], ["PLA", "PLA"], ["PETG", "PETG"], ["ABS", "ABS"], ["nylon", "Nylon"], ["oak", "Oak"],
+];
+function MaterialShelf() {
+  const d = S.doc.value!;
+  const found = S.sel.value.length === 1 ? d.components[S.sel.value[0].comp] : null;
+  const c = found ?? S.comp.value ?? d.components.root;
+  const pending = useSignal("");
+  const change = async (value: string) => {
+    if (pending.peek()) return;
+    pending.value = c.id;
+    try { await S.run("component_edit", { component: c.id, material: value }); }
+    finally { pending.value = ""; }
+  };
+  return <div class="material-shelf">
+    <div class="rail-target"><span>{t("Component material")}</span><b title={c.name}>{c.id === "root" ? d.name : c.name}</b></div>
+    <label class="rail-field"><span>{t("Material")}</span><select disabled={d.may !== "edit" || !!pending.value}
+      value={c.material} onChange={e => change(e.currentTarget.value)}>
+      <option value="">{t("No material")}</option>
+      {c.material && !materials.some(([id]) => id === c.material) && <option value={c.material}>{c.material}</option>}
+      {materials.map(([id, name]) => <option key={id} value={id}>{t(name)}</option>)}
+    </select></label>
+    <p>{t("Material affects mass and supported simulations. It does not change the colour.")}</p>
+  </div>;
+}
+
+const namedViews: [string, S.V3, S.V3][] = [
+  ["View from top", [0, 0, 1], [0, 1, 0]],
+  ["View from front", [0, -1, 0], [0, 0, 1]],
+  ["View from right", [1, 0, 0], [0, 0, 1]],
+  ["Isometric", [1, -1, .8], [0, 0, 1]],
+];
+const showNamedView = (direction: S.V3, up: S.V3) => C.vp.value?.look(direction, up, false);
+
+function DocumentRows() {
+  const id = S.doc.value!.id;
+  return <>
+    <Row d={1} k={id + ":doc-settings"} icon="gear" name={t("Document Settings")} sub={() => <>
+      <Row d={2} k={id + ":units"} icon="dimension" name={t("Units: mm")} />
+      <Row d={2} k={id + ":params"} icon="params" name={t("Parameters")} onClick={() => (S.dialog.value = { kind: "params" })} />
+    </>} />
+    <Row d={1} k={id + ":named-views"} icon="folder" name={t("Named Views")} shut sub={() => namedViews.map(([name, direction, up]) =>
+      <div class="tree-indent" style={{ "--tree-depth": 2 }} key={name}><button type="button" class="ti tree-view" onClick={() => showNamedView(direction, up)}><Icon n="box" size={15} />{t(name)}</button></div>
+    )} />
+    <Row d={1} k={id + ":origin"} icon="folder" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} />
+  </>;
+}
+
+function DisplayShelf() {
+  const o = S.opts.value;
+  const change = (patch: Partial<typeof o>) => { S.opts.value = { ...S.opts.value, ...patch }; };
+  return <>
+    <div class="rail-presets" aria-label={t("Standard views")}>
+      {namedViews.map(([name, direction, up]) => <button class="btn" type="button" key={name} onClick={() => showNamedView(direction, up)}>{t(name)}</button>)}
+    </div>
+    <label class="rail-field"><span>{t("Display style")}</span><select value={o.wire ? "wire" : o.edges ? "edges" : "shade"}
+      onChange={e => change({ wire: e.currentTarget.value === "wire", edges: e.currentTarget.value === "edges" })}>
+      <option value="edges">{t("Shaded")}</option><option value="shade">{t("No edges")}</option><option value="wire">{t("Wireframe")}</option>
+    </select></label>
+    <label class="rail-field"><span>{t("Grid")}</span><input type="checkbox" checked={o.grid} onChange={e => change({ grid: e.currentTarget.checked })} /></label>
+    <label class="rail-field"><span>{t("Perspective")}</span><input type="checkbox" checked={o.persp} onChange={e => change({ persp: e.currentTarget.checked })} /></label>
+  </>;
+}
+
+function browserMatches(doc: S.Doc, query: string) {
+  const q = query.toLocaleLowerCase().trim();
+  const matches: { name: string; parent: string; icon: string; sel: Sel }[] = [];
+  if (!q) return matches;
+  const add = (name: string, parent: string, icon: string, sel: Sel) => {
+    if (matches.length < 60 && name.toLocaleLowerCase().includes(q)) matches.push({ name, parent, icon, sel });
+  };
+  const visit = (comp: Comp, path: string, title: string, prev: Set<string>) => {
+    if (prev.has(comp.id) || matches.length >= 60) return;
+    const lineage = new Set(prev).add(comp.id);
+    for (const body of comp.bodies) add(body.name, title, "bodies", { kind: "body", ref: body.id, comp: comp.id, path, body: body.id });
+    for (const feat of comp.features) {
+      if (feat.type === "sketch" && comp.sketches[feat.id]) add(feat.name, title, "sketch", { kind: "sketch", ref: feat.id, comp: comp.id, path });
+      else if (comp.datums[feat.id]) add(feat.name, title, feat.type, { kind: "plane", ref: feat.id, comp: comp.id, path, info: comp.datums[feat.id] });
+    }
+    for (const item of comp.instances) {
+      const sub = doc.components[item.component];
+      if (!sub) continue;
+      const branch = path ? path + "/" + item.id : item.id;
+      add(item.name, title, "component", { kind: "instance", ref: item.id, comp: sub.id, path: branch });
+      visit(sub, branch, title + " / " + item.name, lineage);
+    }
+  };
+  visit(doc.components.root, "", doc.name, new Set());
+  return matches;
+}
+
+export function Browser({ choose }: { choose: (panel: RailPanel) => void }) {
+  const d = S.doc.value, collapsed = useSignal(false), search = useSignal(false), query = useSignal("");
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (search.value && !collapsed.value) input.current?.focus(); }, [search.value, collapsed.value]);
   if (!d) return null;
+  const list = browserMatches(d, query.value);
+  const closeSearch = () => { query.value = ""; search.value = false; };
   return (
-    <aside class={"pane browser" + (collapsed.value ? " collapsed" : "")} aria-label={t("Model tree")}>
-      <div class="hd browser-hd"><Icon n="component" size={16} /><span class="sp">{t("Model tree")}</span><button class="ib" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n="chev" size={13} /></button></div>
+    <aside id="sidebar-model" class={"pane browser" + (collapsed.value ? " collapsed" : "")} aria-label={t("Model tree")}>
+      <div class="hd browser-hd"><Icon n="tree" size={15} /><span class="sp">{t("Browser")}</span>
+        <button class="ib" aria-haspopup="true" aria-label={t("Browser options")} title={t("Browser options")} onClick={e => {
+          const r = e.currentTarget.getBoundingClientRect();
+          S.menu.value = { x: r.right - 162, y: r.bottom + 3, items: [
+            { label: t("Find in model"), icon: "search", run: () => { collapsed.value = false; search.value = true; input.current?.focus(); } },
+            { hr: true },
+            { label: t("Library"), icon: "rail_library", run: () => (S.dialog.value = { kind: "library" }) },
+            { label: t("Materials"), icon: "rail_material", run: () => choose("materials") },
+            { label: t("Display"), icon: "rail_appearance", run: () => choose("view") },
+            { label: t("Settings"), icon: "gear", run: () => (S.dialog.value = { kind: "settings" }) },
+          ] };
+        }}><Icon n="ellipsis" size={15} /></button>
+        <button class="ib browser-minimize" aria-expanded={!collapsed.value} aria-controls="model-tree" aria-label={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} title={t(collapsed.value ? "Expand model tree" : "Collapse model tree")} onClick={() => (collapsed.value = !collapsed.value)}><Icon n={collapsed.value ? "plus" : "minus"} size={14} /></button>
+      </div>
+      {search.value && !collapsed.value && <div class="tree-search"><input type="search" ref={input} placeholder={t("Find in model")} aria-label={t("Find in model")}
+        value={query.value} onInput={e => (query.value = e.currentTarget.value)}
+        onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); closeSearch(); } }} /></div>}
       <div class="tree" id="model-tree" hidden={collapsed.value}>
-        <CompRows c={d.components.root} path="" d={0} />
-        <Row d={0} k="origin" icon="point" name={t("Origin")} eye={S.hiddenItems.value.origin === false} onEye={() => (S.hiddenItems.value = { ...S.hiddenItems.value, origin: S.hiddenItems.value.origin === false ? true : false })} />
+        {search.value && query.value.trim() ? <div class="tree-matches">
+          {list.length ? list.map(({ name, parent, icon, sel }) => <button key={sel.path + ":" + sel.kind + ":" + sel.ref} class="tree-result"
+            aria-pressed={isSel(sel.kind, sel.ref, sel.path)} title={parent + " / " + name} onClick={pickRow(sel)}>
+            <Icon n={icon} size={16} /><span><b>{name}</b><small>{parent}</small></span>
+          </button>) : <p>{t("No matching model items")}</p>}
+        </div> : <CompRows c={d.components.root} path="" d={0} />}
       </div>
     </aside>
   );
@@ -440,10 +594,19 @@ export function Timeline() {
     const r = await api.post("/api/state_at", { doc: S.docId.value, component: c.id, feature: id, before: false }).catch(() => null);
     if (r && S.rollAt.value === id) S.override.value = { comp: c.id, state: r };
   };
+  const position = S.rollAt.value ? Math.max(0, at) : n - 1;
+  const step = (index: number) => { if (index >= 0 && index < n) roll(c.features[index].id); };
+  const nav = (id: string, label: string, index: number, disabled: boolean) => <button type="button" class="ib" aria-label={t(label)} title={t(label)} disabled={disabled || n < 2 || !!S.sketching.value || !!S.cmd.value} onClick={() => step(index)}><Icon n={id} size={19} /></button>;
   const marker = <div class={"mk" + (drag.value?.id === "@" ? " on" : "")} draggable title={t("Drag to see the model at an earlier step")} onDragStart={e => { e.dataTransfer?.setData("text/plain", "@"); drag.value = { id: "@", over: null }; }} onDragEnd={() => (drag.value = null)} onClick={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); roll(null); }} />;
   return (
     <div class="pane time" role="region" aria-label={t("Timeline")}>
-      <span class="time-title"><Icon n="history" size={15} /><span>{t("Timeline")}</span></span>
+      <div class="history-controls">
+        <button type="button" class="btn" onClick={() => (S.dialog.value = { kind: "history" })}>{t("History")}<Icon n="chev" size={12} /></button>
+        {nav("time_first", "First operation", 0, position <= 0)}
+        {nav("time_prev", "Previous operation", position - 1, position <= 0)}
+        {nav("time_next", "Next operation", position + 1, position >= n - 1)}
+        {nav("time_last", "Latest operation", n - 1, position >= n - 1)}
+      </div>
       {S.active.value.path && <button class="ib" title={t("Home")} aria-label={t("Home")} onClick={() => C.activate("root", "")}><Icon n="home" size={17} /></button>}
       <div class="list" ref={list} onWheel={e => { list.current!.scrollLeft += e.deltaY + e.deltaX; }}>
         {c.features.map((f, i) => {
@@ -569,6 +732,10 @@ export function Expr({ v, set, bad }: { v: any; set: (v: any) => void; bad?: boo
 }
 const names = (v: any): string => { const r = typeof v === "string" ? v : v?.ref ?? v?.sketch; if (!r) return "…"; const c = S.comp.value, [h, ...q] = r.split("."); const f = c?.features.find(f => f.id === h), b = c?.bodies.find(b => b.id === r); return b ? b.name : f ? (q.length ? `${f.name}.${q.join(".")}` : f.name) : r; };
 
+const operationLabels: Record<string, string> = { join: "Join bodies", cut: "Cut material", intersect: "Keep intersection", new: "New Body" };
+const operationCaptions: Record<string, string> = { join: "Join", cut: "Cut", intersect: "Intersect", new: "New Body" };
+const extentIcons: Record<string, string> = { blind: "extent_one", two_sides: "extent_two", symmetric: "extent_sym", through: "extent_through", to: "extent_face" };
+
 function Field({ p, c }: { p: any; c: any }) {
   const v = c.values[p.name], set = (x: any) => C.change({ [p.name]: x });
   let el: any;
@@ -592,14 +759,35 @@ function Field({ p, c }: { p: any; c: any }) {
         {["plane", "axis"].includes(p.type) && !l.length && on && c.type !== "hole" && <>{(p.type === "plane" ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(x => <button class="tok" style={{ padding: "0 6px" }} onClick={e => { e.stopPropagation(); C.change({ [p.name]: x }, { field: null }); }}>{x}</button>)}</>}
       </div>
     );
-  } else if (p.type === "enum") el = <select value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
+  } else if (p.name === "op" && p.type === "enum" && p.options.every((o: string) => operationLabels[o])) {
+    el = <div class="op-options" role="group" aria-label={t(p.label)}>
+      {p.options.map((o: string) => <button key={o} type="button" class="op-option" aria-pressed={(v ?? p.default) === o}
+        aria-label={t(operationLabels[o])} title={t(operationLabels[o])} onClick={() => set(o)}>
+        <Icon n={"op_" + o} size={39} /><span aria-hidden="true">{t(operationCaptions[o])}</span>
+      </button>)}
+    </div>;
+  } else if (c.type === "extrude" && p.name === "extent" && p.type === "enum") {
+    const mode = v ?? p.default ?? "blind", direction = mode === "symmetric" ? "symmetric" : mode === "two_sides" ? "two_sides" : "blind";
+    const choices: [string, string, string][] = [["blind", "One Side", "extent_one"], ["two_sides", "Two Sides", "extent_two"], ["symmetric", "Symmetric", "extent_sym"]];
+    return <>
+      <div class="fld wide-choice"><label>{t("Direction")}</label><div class="op-options" role="group" aria-label={t("Direction")}>
+        {choices.map(([id, name, icon]) => <button key={id} type="button" class="op-option" aria-pressed={direction === id} aria-label={t(name)} title={t(name)} onClick={() => { if (id !== direction) set(id); }}><Icon n={icon} size={40} /><span aria-hidden="true">{t(name)}</span></button>)}
+      </div></div>
+      <div class="fld"><label>{t("Extent")}</label><select aria-label={t("Extent")} value={mode === "to" || mode === "through" ? mode : "blind"}
+        onChange={e => set(e.currentTarget.value)}><option value="blind">{t("Distance")}</option><option value="through">{t("Through All")}</option><option value="to">{t("Up to face")}</option></select></div>
+    </>;
+  } else if (p.type === "enum") {
+    const options = <select aria-label={t(p.label)} value={v ?? p.default ?? ""} onChange={e => set(e.currentTarget.value || null)}>{v == null && p.default == null && <option value="" />}{p.options.map((o: string) => <option value={o}>{t(o)}</option>)}</select>;
+    const icon = p.name === "extent" && c.type === "extrude" ? extentIcons[v ?? p.default ?? "blind"] : null;
+    el = icon ? <div class="extent-indicator"><Icon n={icon} size={20} />{options}</div> : options;
+  }
   else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
   else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
   else if (p.name === "screw") el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20"].map(o => <option>{o}</option>)}</select>;
   else if (p.name === "plugin") el = <select value={v ?? ""} onChange={e => C.change({ plugin: e.currentTarget.value, args: {} })}><option value="" />{Object.values(S.doc.value!.plugins).map((x: any) => <option value={x.name}>{x.label}</option>)}</select>;
   else if (p.name === "args") return <Args c={c} />;
   else el = <Expr v={v ?? (p.default !== undefined && p.type !== "any" ? p.default : null)} set={set} />;
-  return <div class="fld" title={p.doc}><label>{t(p.label)}{p.required ? "" : ""}</label>{el}</div>;
+  return <div class={"fld" + (p.name === "op" ? " wide-choice" : "")} title={p.doc}><label>{t(p.label)}{p.required ? "" : ""}</label>{el}</div>;
 }
 export function ArgFields({ meta, v, set }: { meta: any; v: any; set: (v: any) => void }) {
   return <>{Object.entries(meta?.params ?? {}).map(([k, d]: any) => (
@@ -614,7 +802,8 @@ export function ArgFields({ meta, v, set }: { meta: any; v: any; set: (v: any) =
 function Args({ c }: { c: any }) { return <ArgFields meta={S.doc.value!.plugins[c.values.plugin]} v={c.values.args ?? {}} set={v => C.change({ args: v })} />; }
 
 export function CommandPanel() {
-  const c = S.cmd.value;
+  const more = useSignal(false), c = S.cmd.value;
+  useEffect(() => { more.value = false; }, [c?.stamp]);
   if (!c) return null;
   const head = (n: string, icon: string) => <div class="hd"><Icon n={icon} size={17} /><span>{n}</span><span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Cancel")} onClick={C.endCommand}><Icon n="close" size={13} /></button></div>;
   if (c.kind === "feature") {
@@ -624,11 +813,14 @@ export function CommandPanel() {
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
         <div class="body">
           {c.type === "hole" && <p class="command-tip">{t(c.values.on ? "Click again on the same face to add another hole." : "Click a flat face where you want the center of the hole.")}</p>}
-          {c.spec.params.filter(show).map((p: any) => <Field key={p.name} p={p} c={c} />)}
+          {c.spec.params.filter((p: any) => show(p) && (c.type !== "extrude" || p.required || !["reverse", "start", "taper", "targets"].includes(p.name))).map((p: any) => <Field key={p.name} p={p} c={c} />)}
+          {c.type === "extrude" && <><button type="button" class="advanced-fields" aria-expanded={more.value} onClick={() => (more.value = !more.value)}><Icon n="chev" size={14} />{t("Advanced")}</button>
+            {more.value && c.spec.params.filter((p: any) => show(p) && ["reverse", "start", "taper", "targets"].includes(p.name)).map((p: any) => <Field key={p.name} p={p} c={c} />)}
+          </>}
           {c.error && <div class="msg">{c.error}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>}
           {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
         </div>
-        <div class="foot"><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button><button class="btn pri" disabled={!C.ready(c) || !!c.error} onClick={C.accept}>{t("OK")}</button></div>
+        <div class="foot"><button class="btn pri" disabled={!C.ready(c) || !!c.error} onClick={C.accept}>{t("OK")}</button><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button></div>
       </div>
     );
   }

@@ -23,15 +23,18 @@ const ratio = (a, b) => {
 };
 const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
   const btn = svg.closest("button");
-  const content = [...svg.querySelectorAll("path")];
+  const content = [...svg.querySelectorAll("path, circle")];
   const base = btn?.closest(".ribbon, .menu");
   const own = btn && getComputedStyle(btn).backgroundColor;
-  const bg = own && own !== "rgba(0, 0, 0, 0)" ? own : getComputedStyle(base).backgroundColor;
+  const bg = own && own !== "rgba(0, 0, 0, 0)" ? own : getComputedStyle(base ?? document.body).backgroundColor;
   return {
     id: svg.getAttribute("data-icon"),
+    solid: svg.dataset.depth === "layered",
+    reference: svg.querySelector("image")?.getAttribute("href"),
+    faces: content.filter(p => p.hasAttribute("fill")).map(p => getComputedStyle(p).fill).filter(c => c !== "none"),
     fill: content.find(p => p.hasAttribute("fill")) && getComputedStyle(content.find(p => p.hasAttribute("fill"))).fill,
     strokes: content.filter(p => p.hasAttribute("stroke")).map(p => getComputedStyle(p).stroke),
-    outline: content.filter(p => p.hasAttribute("stroke")).map(p => p.getAttribute("d")).join(" "),
+    outline: content.filter(p => p.hasAttribute("stroke")).map(p => p.getAttribute("d") ?? p.outerHTML).join(" "),
     bg,
   };
 }));
@@ -39,6 +42,7 @@ const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: "en-US", colorScheme: "light" });
   page.on("pageerror", e => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("theme", "system"));
   await page.goto(url);
   await page.locator(".top").getByRole("button", { name: "New", exact: true }).click();
   await page.locator(".browser").waitFor();
@@ -46,17 +50,26 @@ try {
   const s = await run("sketch", { plane: "XY", name: "Bracket profile", shapes: [{ type: "rect", center: [0, 0], w: 70, h: 44 }, { type: "circle", center: [-17, 0], d: 12 }, { type: "circle", center: [17, 0], d: 12 }] });
   await run("feature_add", { type: "extrude", name: "Test bracket", params: { profile: "Bracket profile", distance: 9 } });
   await page.waitForFunction(() => window.__view?.bodies?.children?.length > 0);
-  const detected = new Set();
-  const expected = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Render", "Manufacture", "Drawings"];
+  const detected = new Set(), layered = new Set(), reference = new Set();
+  const expected = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Motion", "Simulation", "Render", "Manufacture", "Drawings"];
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForFunction(dark => document.documentElement.classList.contains("dark") === dark, scheme === "dark");
     let min = Infinity;
     const check = (set, group) => {
       assert.ok(set.length > 0, group);
-      for (const { id, strokes, bg, fill, outline } of set) {
-        assert.ok(id && id !== "custom" && outline && strokes.length, group + ": " + id);
+      for (const { id, strokes, bg, fill, outline, solid, faces, reference: image } of set) {
+        assert.ok(id && id !== "custom", group + ": " + id);
         detected.add(id);
+        if (image) { reference.add(image); continue; }
+        assert.ok(outline && strokes.length, group + ": " + id);
+        if (solid) {
+          layered.add(id);
+          const strongest = Math.max(...[...strokes, ...faces].map(c => ratio(c, bg)));
+          min = Math.min(min, strongest);
+          assert.ok(strongest >= 3, group + " / " + id + " has no clear feature against its background");
+          continue;
+        }
         for (const stroke of strokes) for (const against of [bg, fill].filter(c => c && c !== "none")) {
           const value = ratio(stroke, against);
           min = Math.min(min, value);
@@ -65,6 +78,11 @@ try {
       }
       return set;
     };
+    const design = page.getByRole("button", { name: "Workspaces", exact: true });
+    await design.click();
+    await page.locator(".menu").getByRole("button", { name: "Assembly", exact: true }).click();
+    assert.equal(await page.getByRole("tab", { name: "Assemble", exact: true }).getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator(".ws button svg").count(), 0, "Workspace tabs are text-only");
     for (const name of [...expected, "Sketch"]) {
       if (name === "Sketch") {
         await page.evaluate(id => window.__tenon.C.editSketch(id), s.feature ?? s.id);
@@ -73,17 +91,26 @@ try {
         await page.getByRole("tab", { name, exact: true }).click();
       }
       const icons = check(await glyphs(page.locator(".ribbon .tb svg")), name);
+      assert.equal(await page.locator(".ribbon .tb-label").count(), 0, "The compact reference keeps tool names in tooltips");
+      assert.ok(await page.locator(".ribbon .tb").evaluateAll(buttons => buttons.every(b => b.getAttribute("aria-label") && b.title)));
+      const variants = page.locator(".ribbon .vch");
+      for (let i = 0; i < await variants.count(); i++) {
+        await variants.nth(i).click();
+        check(await glyphs(page.locator(".menu button svg")), name + " variants");
+        await page.keyboard.press("Escape");
+        await page.locator(".menu").waitFor({ state: "hidden" });
+      }
       if (name === "Solid") {
         await page.locator('.tb[data-id="hole"]').getAttribute("title").then(title => assert.match(title, /diameter and depth/));
-        const gap = await page.locator('.tb[data-id="hole"] svg').evaluate(svg => {
-          const [body, arrow] = svg.querySelectorAll("path[stroke]");
-          const points = path => Array.from({length: 240}, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 239));
-          return Math.min(...points(body).map(a => Math.min(...points(arrow).map(b => Math.hypot(a.x - b.x, a.y - b.y)))));
-        });
-        assert.ok(gap > 1.9, "The Hole direction arrow and material outline must not touch");
-        const ids = ["hole", "shell", "fillet", "chamfer", "extrude", "revolve", "loft", "sweep"];
-        const signs = ids.map(id => icons.find(icon => icon.id === id)?.outline);
-        assert.ok(signs.every(Boolean) && new Set(signs).size === ids.length, "Common tools must differ without color");
+        const ids = ["shell", "fillet", "chamfer", "revolve", "loft", "sweep"];
+        for (const id of ids) {
+          const icon = icons.find(icon => icon.id === id);
+          assert.equal(icon?.reference, "/assets/reference/" + id + ".png");
+        }
+        for (const id of ["sketch", "hole", "extrude"]) {
+          const icon = icons.find(icon => icon.id === id);
+          assert.ok(icon?.solid && !icon.reference, id + " is drawn in the new palette");
+        }
         if (shots) {
           await page.getByRole("button", { name: "Fit", exact: true }).click();
           await page.waitForTimeout(300);
@@ -110,7 +137,13 @@ try {
         await page.getByRole("button", { name: "Finish Sketch", exact: true }).click();
       }
     }
-    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons / minimum stroke contrast " + min.toFixed(2) + ":1");
+    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered, " + reference.size + " exact sprites) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
+  }
+  assert.ok(layered.size >= 25, "Layered glyphs must cover workspaces the reference did not show");
+  assert.ok(reference.size >= 12, "Unchanged command icons retain their reference artwork");
+  for (const path of reference) {
+    const response = await page.request.get(new URL(path, url).href);
+    assert.ok(response.ok() && response.headers()["content-type"].startsWith("image/png"), path);
   }
   assert.ok(detected.size >= 75, "The test should exercise the majority of CAD glyphs");
   assert.deepEqual(errors, []);

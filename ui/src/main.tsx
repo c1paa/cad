@@ -149,8 +149,8 @@ function Canvas() {
       // outside of the active component a click selects the part, a second one goes into it
       const q: Sel = s.path !== a.path && s.path ? partOf(s) : s;
       const on = S.sel.value.some(z => S.same(z, q));
-      clickAt.value = [x, y];
       S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(z => !S.same(z, q)) : [...S.sel.value, q]) : [q];
+      clickAt.value = { x, y, selection: S.sel.value };
     };
     const partOf = (s: Sel): Sel => { const i = C.direct(s.path), base = S.active.value.path, path = (base && s.path.startsWith(base) ? base + "/" : "") + i, inst = Object.values(S.doc.value!.components).flatMap(c => c.instances).find(z => z.id === i); return { kind: "instance", ref: i, comp: inst?.component ?? s.comp, path }; };
     const dbl = (e: MouseEvent) => {
@@ -198,7 +198,7 @@ function Canvas() {
       {S.doc.value ? <>
         {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
         <Handle /><MoveTool />
-        <P.Browser /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><Studio.PhotoPanel /><Studio.AnimPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
+        <P.WorkspaceSidebar key={S.doc.value.id} /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><Studio.PhotoPanel /><Studio.AnimPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
         {h && <div class="pane hint">{h}</div>}
         {selBox.value && <div class={"selbox" + (selBox.value[2] < selBox.value[0] ? " cross" : "")} style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
@@ -296,14 +296,14 @@ function selActions(q: Sel | undefined): any[] {
   if (q.kind === "instance") return [{ label: t("Activate"), icon: "sketch", run: () => C.activate(q.comp, q.path) }, { label: t("Move"), icon: "move", run: C.startMove }, { label: t("Joint"), icon: "joint", run: () => C.startJoint() }, { label: t("Hide"), icon: "eyeoff", run: () => S.run("instance_edit", { instance: q.ref, hidden: true }) }, { label: t("Delete"), icon: "close", run: S.removeSelected }];
   return [];
 }
-const clickAt = signal<[number, number]>([0, 0]);
+const clickAt = signal<{ x: number; y: number; selection: Sel[] } | null>(null);
 /** Next to what was clicked: the few commands that fit it, so that the toolbar is rarely needed. */
 function CtxBar() {
-  const s = S.sel.value, el = useRef<HTMLDivElement>(null);
-  if (!s.length || S.cmd.value || S.sketching.value || S.dialog.value || S.menu.value || !S.opts.value.ctxbar) return null;
+  const s = S.sel.value, hit = clickAt.value, el = useRef<HTMLDivElement>(null);
+  if (hit?.selection !== s || !s.length || S.cmd.value || S.sketching.value || S.dialog.value || S.menu.value || !S.opts.value.ctxbar) return null;
   const kinds = new Set(s.map(x => x.kind)), l = kinds.size === 1 ? selActions(s[0]) : [];
   if (!l.length) return null;
-  const [x, y] = clickAt.value, w = l.length * 34 + 8;
+  const { x, y } = hit, w = l.length * 34 + 8;
   const left = Math.max(8, Math.min(x + 14, (el.current?.parentElement?.clientWidth ?? 9999) - w - 8)), top = Math.max(8, y + 18);
   return <div class="pane ctxbar" ref={el} style={{ left: left + "px", top: top + "px" }}>{l.map(a => <button class="ib" title={a.label} aria-label={a.label} onClick={a.run}><Icon n={a.icon} size={19} /></button>)}</div>;
 }

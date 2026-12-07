@@ -24,3 +24,12 @@ Run the workspace interaction and icon tests against a local server with disposa
 ## Second visual pass
 
 Review the ribbons as they actually render in the app, at normal scale and in grayscale. Where the illustration competes with the action, separate the cue from the material: the Hole arrow travels in open space, Extrude has a vertical arrow above the part, and Section hatching stays on its cut side. Shell has a broad square cavity with no down arrow. Flat Pattern, Motion, and Surface Trim/Extend get distinctive silhouettes rather than added detail. In narrow windows, present horizontal tool scroll controls only when the ribbon is actually clipped; keep Finish Sketch pinned. The Hole panel calls out the actual click target without changing drilling behavior or scope.
+
+## Approved reference treatment
+
+The supplied 1672 × 941 composition is the target for the dark chrome, ribbon,
+left rail, history strip and Extrude controls. Files in public/reference are
+small cutouts of the supplied UI glyphs only; the screenshot, robot, labels and
+account UI are not bundled. The unpictured workspaces retain their existing icons
+and functionality. The preview remains a live model, so selection, status,
+document name and the model itself are not baked into the appearance.

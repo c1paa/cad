@@ -1,61 +1,28 @@
+import { solidGlyphs } from "./model-glyphs";
+
 // Tenon glyphs on a 24-unit grid: body fill, primary contour, affected feature.
 const I: Record<string, [string?, string?, string?]> = {
+  minus: [, "M5 12h14"],
+  ellipsis: [, "M12 5h.1m-.1 7h.1m-.1 7h.1"],
+  tree: [, "M4 6h6v5H4zm10 7h6v5h-6zM7 11v4.5h7"],
+
+  extent_one: [undefined, "M5 4v16", "M8 12h13m-4-4 4 4-4 4"],
+  extent_two: [undefined, "M9 4v16", "M6 12H2m2-2-2 2 2 2m8-2h10m-3-3 3 3-3 3"],
+  extent_sym: [undefined, "M12 3v3m0 3v6m0 3v3", "M9 12H2m3-3-3 3 3 3m10-3h7m-3-3 3 3-3 3"],
+  extent_through: [undefined, "M7 5v14m10-14v14", "M2 12h20m-3-3 3 3-3 3"],
+  extent_face: [undefined, "M20 5v14", "M3 12h13m-3-3 3 3-3 3"],
+
+  shortcuts_rail: [undefined, "M3 6h18v12H3Z M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M6 12h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"],
+
   continuity: [undefined, "M2 19Q5 12 10 11 M14 10Q19 9 22 4", "M12 10.5h.1 M9 7l1.5 2m4.5 3 1.5 2"],
-  motion_anim: [undefined, "M4 7h16v12H4Z", "M10 10l5 3-5 3ZM7 4h10"],
-  coupling: [undefined, "M2 9a4 4 0 1 0 8 0 4 4 0 1 0-8 0Zm12 6a4 4 0 1 0 8 0 4 4 0 1 0-8 0Z", "M6 9h.1m11.9 6h.1M6 2v1m0 12v1m12-8v1m0 12v1M11 10l2 4"],
-  flat: ["M3 6H21V18H3Z", "M3 6H21V18H3Z", "M8 7.5v2m0 1.5v2m0 1.5v2M16 7.5v2m0 1.5v2m0 1.5v2"],
   skoffset: [undefined, "M3 16c5-8 11-8 18 0", "M3 9c5-8 11-8 18 0m-9 0v5m-2-2 2 2 2-2"],
   tenon_mark: ["M3 5h8v4h5v6h-5v4H3Z M21 5h-7v2h4v10h-4v2h7Z", "M3 5h8v4h5v6h-5v4H3Z", "M21 5h-7v2h4v10h-4v2h7Z"],
-  sketch: ["M3 4h15v6l-7 9H3Z", "M3 4h15v4M3 4v15h7M6 8h6M6 12h3", "M11 20l1-4 7-8 3 2-7 8Z"],
-  extrude: ["M4 13l8-3 8 3-8 3Z M4 13v6l8 3v-6Z", "M4 13l8-3 8 3v6l-8 3-8-3Z M4 13l8 3 8-3m-8 3v6", "M12 7V2m-3 3 3-3 3 3"],
-  revolve: ["M13 5Q21 5 21 9V17Q21 21 13 21Z", "M13 4V22 M13 5Q21 5 21 9V17Q21 21 13 21 M16 12Q19.5 12 21 9", "M10 19C1 19 1 11 8 11 M6 8.5 9 11 6 13.5"],
-  sweep: ["M3 19V11Q3 5 9 5H17V10H9Q8 10 8 11V19Z", "M3 19V11Q3 5 9 5H17V10H9Q8 10 8 11V19Z", "M12 16H21M18 13L21 16 18 19"],
-  loft: ["M8 5h8l5 14H3Z", "M8 5h8L21 18M8 5 3 18m0 0c0 4 18 4 18 0s-18-4-18 0Z", "M8 5c0-3 8-3 8 0s-8 3-8 0Z"],
-  coil: [undefined, "M5 6c0-4 14-4 14 0 0 3-14 3-14 7 0 3 14 3 14 6 0 3-14 3-14 0m14-13c0 3-14 3-14 6", "M5 6c0 1.5 3 2.5 6 3m2 6c4 .5 6-.5 6-2"],
-  box: ["M4 8l8-4 8 4v8l-8 4-8-4z", "M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8M12 12v8"],
-  cylinder: ["M5 6v12c0 1.700 3 3 7 3s7-1.300 7-3V6z", "M5 6c0-1.700 3-3 7-3s7 1.300 7 3-3 3-7 3-7-1.300-7-3zM5 6v12c0 1.700 3 3 7 3s7-1.300 7-3V6"],
-  sphere: ["M3 12a9 9 0 1018 0 9 9 0 00-18 0z", "M3 12a9 9 0 1018 0 9 9 0 00-18 0zM3 12c0 2 4 3.500 9 3.500s9-1.500 9-3.500"],
-  torus: ["M2 12c0 3.500 4.500 6 10 6s10-2.500 10-6-4.500-6-10-6S2 8.500 2 12z", "M2 12c0 3.500 4.500 6 10 6s10-2.500 10-6-4.500-6-10-6S2 8.500 2 12zM8 11.500c1 1 2.500 1.400 4 1.400s3-.4 4-1.400M9 12.300c.8-.7 1.800-1 3-1s2.200.3 3 1"],
-  hole: ["M3 9H8V15Q8 18 12 18T16 15V9H21V22H3Z", "M3 9H8V15Q8 18 12 18T16 15V9H21V22H3Z", "M12 2V13M10 11L12 13 14 11"],
-  fillet: ["M4 21V12a8 8 0 0 1 8-8h8v17Z", "M4 12v9h16V4h-8", "M4 12a8 8 0 0 1 8-8"],
-  chamfer: ["M4 21V11l7-7h9v17Z", "M4 11v10h16V4h-9", "M4 11l7-7"],
-  shell: ["M2.5 5.5H6V16.5H18V5.5H21.5V21H2.5Z", "M2.5 5.5H6V16.5H18V5.5H21.5V21H2.5Z", "M7.75 16.5H16.25"],
-  draft: ["M8 6h9l4 14H3Z", "M8 6h9l4 14H3m0 0V6", "M8 6 3 20m1-5a4 4 0 0 1 3 2"],
-  thicken: ["M3 13Q12 6 21 13V18Q12 11 3 18Z", "M3 13Q12 6 21 13V18Q12 11 3 18Z", "M12 4v3m-2-2 2 2 2-2"],
-  offset_face: ["M3 13l7-3 7 3-7 3Z", "M3 13l7-3 7 3-7 3Z M3 13v4l7 3 7-3v-4", "M3 7l7-3 7 3-7 3Z M20 15V8m-2 2 2-2 2 2"],
-  delete_face: ["M3 9l9-5 9 5-9 5Z", "M3 9l9-5 9 5-9 5-9-5v8l9 5v-8", "M15 16l5 5m0-5-5 5"],
-  combine: ["M2 7h12v10H2Z M11 4h11v10H11Z", "M2 7h9V4h11v10h-8v3H2Z", "M12 8v5m-2.5-2.5h5"],
-  split: ["M2 8l6-3v14l-6-3Z M16 5l6 3v8l-6 3Z", "M2 8l6-3v14l-6-3Zm14-3 6 3v8l-6 3Z", "M11 12h2m-1-8v3m0 10v3"],
   move: [, "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"],
-  scale: ["M4 14h6v6H4z", "M4 14h6v6H4zM4 10V4h16v16h-6", "M11 13l6-6M13 7h4v4"],
-  mirror: ["M2 18l7-12v12Z", "M2 18l7-12v12Zm20 0L15 6v12Z", "M12 2v4m0 3v6m0 3v4"],
-  pattern_linear: ["M2 7h5v7H2Z", "M2 7h5v7H2Zm7 0h5v7H9Zm7 0h5v7h-5Z", "M3 19h17m-3-3 3 3-3 3"],
-  pattern_circular: ["M11 3h4v4h-4Z", "M11 3h4v4h-4Zm6 8h4v4h-4Zm-7 7h4v4h-4Zm-7-7h4v4H3Z", "M12 9a4 4 0 0 1 4 4m-2-1 2 1 1-2"],
-  delete_body: [undefined, "M4 19V8l8-5 8 5v11l-8 3Z", "M8 9l8 8m0-8-8 8"],
-  plane: ["M3 14l5-8h13l-5 8Z", "M3 14l5-8h13l-5 8Z", "M11 17V4m-3 4h6"],
-  axis: [undefined, "M3 20 21 4m-6 1 6-1-2 6", "M8 13l4 4m1-9 4 4"],
-  point: [undefined, "M12 2v5m0 10v5M2 12h5m10 0h5", "M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z"],
-  import: ["M4 14v6h16v-6z", "M4 14v6h16v-6", "M12 3v11M8 10l4 4 4-4"],
-  export: ["M4 14v6h16v-6z", "M4 14v6h16v-6", "M12 14V3M8 7l4-4 4 4"],
   custom: ["M9 4h6v4h4v6h-4v6H9v-6H5V8h4z", "M9 4h2a1.500 1.500 0 013 0h1v4h4v2a1.500 1.500 0 010 3v1h-4v6H9v-6H5V8h4z"],
-  component: ["M4 7l5-2.500L14 7v5.500L9 15l-5-2.500z", "M4 7l5-2.500L14 7 9 9.500zM4 7v5.500L9 15l5-2.500V7M9 9.500V15", "M18 13v8M14 17h8"],
-  joint: ["M2 8h6v8H2Zm14 0h6v8h-6Z", "M2 8h6v8H2Zm14 0h6v8h-6ZM8 12h2m4 0h2", "M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z"],
-  instance: ["M3 8l5-2.500L13 8v6l-5 2.500L3 14z", "M3 8l5-2.500L13 8 8 10.500zM3 8v6l5 2.500 5-2.500V8M16 9l5 2.500v5L16 19"],
-  interference: ["M9 12a5 5 0 016-4.900 5 5 0 010 9.800A5 5 0 019 12z", "M3 12a6 6 0 1012 0 6 6 0 00-12 0zM9 12a6 6 0 1012 0 6 6 0 00-12 0z"],
-  measure: ["M3 15L15 3l6 6L9 21z", "M3 15L15 3l6 6L9 21zM6.500 11.500l2 2M9.500 8.500l3 3M12.500 5.500l2 2"],
-  section: ["M3 7l7-4v18l-7-4Z", "M3 7l7-4v18l-7-4ZM13 3l8 4v10l-8 4Z", "M14.75 8l2-1.6m-2 6 4-3m-4 7 4-3"],
-  properties: ["M4 4h16v16H4z", "M4 4h16v16H4z", "M8 9h8M8 12h8M8 15h5"],
-  motion: [undefined, "M3 15a9 9 0 0 1 15-8m3 5a9 9 0 0 1-15 7", "M15 7h3V4m-9 15H6v3M10 8l6 4-6 4Z"],
   play: [, "M7 4l13 8-13 8z"],
   pause: [, "M8 5v14M16 5v14"],
-  stress: ["M3 18q9 5 18 0v3H3Z", "M3 18q9 5 18 0m-18 3h18", "M12 2v13m-4-4 4 4 4-4"],
-  requirements: ["M5 3h14v18H5Z", "M5 3h14v18H5Z M13 8h3m-3 6h3", "M7.5 8l1 1 2-2m-3 7 1 1 2-2"],
   check: ["M3 12a9 9 0 1018 0 9 9 0 00-18 0z", "M3 12a9 9 0 1018 0 9 9 0 00-18 0z", "M8 12l3 3 5-6"],
-  bom: ["M4 4h16v4H4z", "M4 4h16v16H4zM4 8h16M4 12h16M4 16h16M9 8v12"],
-  drawing: [undefined, "M4 3h16v18H4Z M7 7h10v7H7Z", "M9 16h8m-5 2h5"],
-  library: ["M4 4h4v16H4z", "M4 4h4v16H4zM10 4h4v16h-4zM16 5l4-1 3 15-4 1z"],
   params: [, "M4 6h16M4 12h16M4 18h16", "M9 4v4M15 10v4M7 16v4"],
-  recognize: ["M4 8l8-4 8 4v8l-8 4-8-4z", "M4 8l8-4 8 4-8 4zM4 8v8l8 4M12 12v3", "M18 14l1 2.500 2.500 1-2.500 1-1 2.500-1-2.500-2.500-1 2.500-1z"],
   line: [undefined, "M5 19 19 5", "M3 17h4v4H3Zm14-14h4v4h-4Z"],
   rect: [undefined, "M4 5h16v14H4Z", "M2.5 17.5h3v3h-3Zm16-14h3v3h-3Z"],
   crect: [undefined, "M3 6h18v12H3Z", "M12 9v6m-3-3h6"],
@@ -76,25 +43,8 @@ const I: Record<string, [string?, string?, string?]> = {
   spoint: [undefined, "M12 4v4m0 8v4M4 12h4m8 0h4", "M12 12h.1"],
   text: [, "M5 6V4h14v2M12 4v16M9 20h6"],
   sfillet: [undefined, "M4 21v-9m8-8h9", "M4 12a8 8 0 0 1 8-8"],
-  render: [undefined, "M3 8h4l2-3h6l2 3h4v11H3Z", "M9 13a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z"],
-  film: [, "M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4"],
-  turntable: [, "M4 15c0 2 3.600 3.500 8 3.500s8-1.500 8-3.500M4 15c0-2 3.600-3.500 8-3.500s8 1.500 8 3.500M12 4v7", "M18 19.500l2-1-1.500-2"],
-  explode: [, "M9 9h6v6H9zM4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3", ],
-  pipe: ["M3 5h10a7 7 0 0 1 7 7v9h-5v-9a2 2 0 0 0-2-2H3Z", "M3 5h10a7 7 0 0 1 7 7v9m-17-11h10a2 2 0 0 1 2 2v9M2 5v5m12 11h7", undefined],
-  reference: ["M4 8l8-4 8 4v8l-8 4-8-4z", "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"],
-  cam: ["M8 3h8v7l-4 4-4-4Z", "M8 3h8v7l-4 4-4-4Z M8 6h8m-7 3h6", "M3 20h18m-9-6v3m-5 0h10"],
-  surface_extrude: ["M4 11l10-6 6 8-10 6Z", "M4 11l10-6 6 8-10 6Z M4 11v5l6 6", "M13 8V2m-2 2 2-2 2 2"],
-  surface_revolve: [undefined, "M6 4c5 5 5 11 0 16m12-16c-5 5-5 11 0 16M6 4c3-2 9-2 12 0M6 20c3 2 9 2 12 0", "M12 7v9m-8-5c0 2 4 3 8 3 5 0 8-1 8-3"],
-  surface_loft: ["M4 19l5-13h6l6 13-8-2Z", "M4 19l5-13m6 0 6 13m-17 0 9-2 8 2", "M9 6q3-3 6 0m-3 1 1 10"],
-  patch: ["M5 8l8-4 7 5-2 10H7Z", "M3 9l10-5 8 5m-18 0 4 10h11l3-10", "M8 9l3 5 6-3"],
-  offset_surface: [undefined, "M3 17c5-4 13-4 18 0M3 9c5-4 13-4 18 0", "M12 14V8m-2 2 2-2 2 2"],
   zebra: ["M4 4h16v16H4Z", "M4 4h16v16H4Z", "M4 11l7-7m-7 14L18 4m-8 16 10-10m-3 10 3-3"],
   curvature: [undefined, "M3 19c3-10 9-14 18-14", "M7 11 4 8m8-2-1-4m6 3V2"],
-  trim_surface: ["M3 5H20L11 19H3Z", "M3 5H20M11 19H3V5", "M20 5L11 19m9-7v2m0 3v2m-5 0h2"],
-  extend_surface: ["M3 7q5-2 10 0v11q-5-2-10 0Z", "M3 7q5-2 10 0v11q-5-2-10 0Z", "M16 8h2m2 0h1v2m0 3v2m0 3h-2m-2 0h-1"],
-  stitch: [undefined, "M3 4h7v16H3Zm11 0h7v16h-7Z", "M9 7l6 2m-6 2 6 2m-6 2 6 2"],
-  flange: ["M3 17h11a3 3 0 0 0 3-3V4h4v10a7 7 0 0 1-7 7H3Z", "M3 17h11a3 3 0 0 0 3-3V4h4v10a7 7 0 0 1-7 7H3Z", "M8 18v2m3-2v2"],
-  sheet_metal: ["M3 7l7-3 3 8 8 3-7 4-8-3Z", "M3 7l7-3 3 8 8 3-7 4-8-3Z", "M6 16l7-4"],
   schamfer: [undefined, "M4 21v-9m8-8h9", "M4 12l8-8"],
   extend: [undefined, "M3 12h7m10-8v16", "M10 12h10m-4-4 4 4-4 4"],
   trim: [undefined, "M3 7h18m-9 0v14", "M9 11l6 6m0-6-6 6"],
@@ -115,7 +65,6 @@ const I: Record<string, [string?, string?, string?]> = {
   finish: [, "M4 12l5 6L20 5"],
   eye: ["M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12z", "M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM9.500 12a2.500 2.500 0 105 0 2.500 2.500 0 00-5 0z"],
   eyeoff: [, "M2 12s3.500-6 10-6c2 0 3.700.5 5.200 1.300M22 12s-3.500 6-10 6c-2 0-3.700-.5-5.200-1.300M4 20L20 4"],
-  bodies: ["M4 8l8-4 8 4v8l-8 4-8-4z", "M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8M12 12v8"],
   folder: ["M3 6h6l2 2h10v11H3z", "M3 6h6l2 2h10v11H3z"],
   doc: ["M6 3h8l5 5v13H6z", "M6 3h8l5 5v13H6zM14 3v5h5"],
   ai: ["M12 3l2 5.500L19.500 11 14 13.500 12 19l-2-5.500L4.500 11 10 8.500z", "M12 3l2 5.500L19.500 11 14 13.500 12 19l-2-5.500L4.500 11 10 8.500z", "M19 17v4M17 19h4"],
@@ -139,21 +88,66 @@ const I: Record<string, [string?, string?, string?]> = {
   save: ["M7 14h10v6H7z", "M4 4h12l4 4v12H4zM7 14h10v6M8 4v5h7V4"],
 };
 const families: [string, string][] = [
-  ["profile", "sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
-  ["form", "extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
-  ["change", "hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
+  ["profile", "extent_one extent_two extent_sym extent_through extent_face sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
+  ["form", "op_new extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
+  ["change", "op_join op_cut op_intersect hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
   ["study", "stress motion motion_anim interference continuity curvature zebra measure section"],
   ["assembly", "joint coupling component instance cam reference"],
 ];
 const familyByName = new Map(families.flatMap(([family, ids]) => ids.split(" ").map(id => [id, family] as const)));
+const referenceIcons = new Set("axis chamfer extent_one extent_sym extent_two fillet import library loft mirror offset_face op_cut op_intersect op_join op_new pattern_circular pattern_linear plane point rail_appearance rail_library rail_material rail_model rail_settings revolve shell sweep time_first time_last time_next time_prev ws_assembly ws_drawings ws_inspect ws_manufacture ws_motion ws_render ws_sheet ws_simulation ws_solid ws_surface".split(" "));
 export function Icon({ n, size = 20 }: { n: string; size?: number }) {
-  const known = Object.hasOwn(I, n);
-  const [f, s, a] = known ? I[n] : I.custom;
+  if (n === "brand" || n === "tenon_mark") return (
+    <svg class="tn-icon" data-icon={n} data-depth="layered" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="30" rx="7" fill="#263346" />
+      <path d="M5 18l11-6 11 6-11 6z" fill="#dbe5f1" />
+      <path d="M5 18l11 6v5L5 23z" fill="#a4b4c8" />
+      <path d="M16 24l11-6v5l-11 6z" fill="#74849a" />
+      <path d="M8 9l8-5 8 5-8 5z" fill="#ff9e59" />
+      <path d="M8 9l8 5v6l-8-5z" fill="#f57b34" />
+      <path d="M16 14l8-5v6l-8 5z" fill="#c6511a" />
+    </svg>
+  );
+  if (n === "sketch" || n === "extrude" || n === "hole") return (
+    <svg class="tn-icon cad-ribbon-icon" data-icon={n} data-depth="layered" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      {n === "sketch" ? <>
+        <path d="M4.5 5.5h20v20h-20z" fill="none" stroke="var(--cad-edge)" stroke-width="1.35" />
+        <path d="M8 21c7 0 12-5 12-12H8z" fill="none" stroke="var(--cad-blueTop)" stroke-width="1.6" />
+        <path d="M3 4h3v3H3zm20 0h3v3h-3zM3 24h3v3H3z" fill="var(--cad-edge)" />
+        <path d="M24 19h3v4h4v3h-4v4h-3v-4h-4v-3h4z" fill="var(--cad-plus)" />
+      </> : n === "extrude" ? <>
+        <path d="M4 8l5-4h15l-5 4z" fill="var(--cad-blueTop)" />
+        <path d="M19 8l5-4v20l-5 4z" fill="var(--cad-blueSide)" />
+        <path d="M4 8h15v20H4z" fill="var(--cad-blue)" />
+        <path d="M27.5 24V9m-2.6 3.2 2.6-3.5 2.6 3.5" fill="none" stroke="var(--cad-edge)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </> : <>
+        <path d="M4 11l7-6h17l-7 6z" fill="var(--cad-steelTop)" />
+        <path d="M21 11l7-6v17l-7 6z" fill="var(--cad-steelSide)" />
+        <path d="M4 11h17v17H4z" fill="var(--cad-steel)" />
+        <circle cx="12.5" cy="19.5" r="5.6" fill="var(--cad-void)" stroke="var(--cad-edge)" stroke-width="1.1" />
+        <path d="M12.5 14.8a4.7 4.7 0 0 1 4.7 4.7v1.4a4.7 4.7 0 0 1-4.7-6.1z" fill="var(--cad-blueTop)" />
+      </>}
+    </svg>
+  );
+  if (referenceIcons.has(n)) return (
+    <svg class="tn-icon reference-icon" data-icon={n} data-depth="reference" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <image href={"/assets/reference/" + n + ".png"} width="24" height="24" />
+    </svg>
+  );
+  const solid = Object.hasOwn(solidGlyphs, n) ? solidGlyphs[n] : null;
+  const known = solid || Object.hasOwn(I, n);
+  const [f, s, a] = Object.hasOwn(I, n) ? I[n] : I.custom;
   return (
-    <svg class="tn-icon" data-icon={known ? n : "custom"} data-family={familyByName.get(n)} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke-width={size < 18 ? 1.9 : 1.65} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      {f && <path d={f} fill="var(--glyph-fill, var(--ic-fill))" fill-rule="evenodd" />}
-      {s && <path d={s} stroke="var(--glyph-ink, currentColor)" />}
-      {a && <path d={a} stroke="var(--glyph-accent, currentColor)" />}
+    <svg class="tn-icon" data-icon={known ? n : "custom"} data-family={familyByName.get(n)} data-depth={solid ? "layered" : undefined} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke-width={size < 18 ? 1.9 : 1.65} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      {solid ? solid.map(([d, paint, outline, dashed], i) => <path key={i} d={d}
+        fill={paint ? "var(--cad-" + paint + ")" : "none"} fill-rule="evenodd"
+        stroke={outline ? "var(--cad-" + outline + ")" : undefined}
+        stroke-width={outline === "edge" ? .85 : outline ? 1.65 : undefined}
+        stroke-dasharray={dashed ? "1.5 1.4" : undefined} />) : <>
+        {f && <path d={f} fill="var(--glyph-fill, var(--ic-fill))" fill-rule="evenodd" />}
+        {s && <path d={s} stroke="var(--glyph-ink, currentColor)" />}
+        {a && <path d={a} stroke="var(--glyph-accent, currentColor)" />}
+      </>}
     </svg>
   );
 }

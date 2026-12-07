@@ -4,6 +4,21 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "First operation": "Первая операция", "Previous operation": "Предыдущая операция", "Next operation": "Следующая операция", "Latest operation": "Последняя операция",
+
+  Browser: "Браузер", "Browser options": "Действия браузера", "Document Settings": "Настройки документа", "Named Views": "Именованные виды", "Units: mm": "Единицы: мм", "Active component": "Активный компонент",
+  "Model Browser": "Дерево модели", Appearance: "Внешний вид", Advanced: "Дополнительно", "One Side": "В одну сторону", "Two Sides": "В две стороны", "Through All": "Насквозь", Join: "Объединить", Cut: "Вырезать", Intersect: "Пересечение",
+
+  "Join bodies": "Объединить тела", "Cut material": "Вырезать материал", "Keep intersection": "Оставить пересечение", "New Body": "Новое тело",
+
+  "Workspace sidebar": "Боковая панель", Model: "Модель", Params: "Парам.", Materials: "Материалы", Display: "Вид", Shortcuts: "Клавиши",
+  "Find in model": "Поиск по модели", "No matching model items": "Ничего не найдено",
+  "Component material": "Материал компонента", "No material": "Без материала",
+  "Material affects mass and supported simulations. It does not change the colour.": "Материал влияет на массу и поддерживаемые расчёты, но не меняет цвет.",
+  Steel: "Сталь", "Stainless steel": "Нержавеющая сталь", Aluminium: "Алюминий", Brass: "Латунь", Nylon: "Нейлон", Oak: "Дуб",
+  "Standard views": "Стандартные виды", "View from top": "Сверху", "View from front": "Спереди", "View from right": "Справа",
+  Isometric: "Изометрия", "Display style": "Стиль вида",
+
   "Motion Clip": "Ролик движения", "Run an assembly motion study.": "Проверьте движение сборки.",
   "Turn a saved motion study into an animation.": "Создайте анимацию из сохранённого расчёта движения.",
 
@@ -21,7 +36,7 @@ const RU: Record<string, string> = {
   "Round an edge with a radius.": "Скруглите ребро заданным радиусом.",
   "Cut a straight bevel along an edge.": "Срежьте ребро прямой фаской.",
 
-  Recognize: "Распознать", Workspaces: "Рабочие пространства", "More commands": "Другие команды", "Model tree": "Дерево модели", "Expand model tree": "Развернуть дерево модели", "Collapse model tree": "Свернуть дерево модели",
+  Recognize: "Распознать", Design: "Проект", Workspaces: "Рабочие пространства", "More commands": "Другие команды", "Model tree": "Дерево модели", "Expand model tree": "Развернуть дерево модели", "Collapse model tree": "Свернуть дерево модели",
   Timeline: "Лента операций", "New operations appear here": "Здесь появятся операции",
   "Sketch, build and assemble in 3D.": "Рисуйте эскизы, создавайте детали и собирайте их в 3D.", "New design": "Новая модель", "Start with an empty model": "Начать с пустой модели", "Learn the basics": "Освоить основы", "Start from an example": "Начать с примера",
 
