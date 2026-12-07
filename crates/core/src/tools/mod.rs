@@ -240,6 +240,19 @@ pub fn report(snap: &Snap, comp: &str, id: &str) -> Value {
             o["affected"] = json!(x);
         }
     }
+    // other features whose references moved to another element or are lost after this change (decisions/0019)
+    let notes: Vec<String> = r
+        .status
+        .iter()
+        .filter(|s| s.id != id)
+        .flat_map(|s| {
+            let name = c.features.iter().find(|f| f.id == s.id).map_or("", |f| f.ty.as_str());
+            s.messages.iter().filter(|m| crate::describe::is_ref_note(m)).map(move |m| if m.contains(&format!(" {}: ", s.id)) { m.clone() } else { format!("{name} {}: {m}", s.id) })
+        })
+        .collect();
+    if !notes.is_empty() {
+        o["references"] = json!(notes);
+    }
     o["bodies"] = Value::Array(r.state.bodies.iter().take(30).map(|b| body_info(c, b)).collect());
     let (a, b) = (format!("{id}."), format!("{id}("));
     let mut faces = vec![];
