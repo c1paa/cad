@@ -14,7 +14,7 @@
 | 02 | solver-fallback-validation | | 01 | pending | 0 | | | |
 | 03 | sketch-analysis | | 01 | pending | 0 | | | |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
-| 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | verifying | 1 |  |  |  |
+| 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | running | 1 |  |  |  |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
@@ -50,3 +50,4 @@
 - 2026-12-07 18:43 — 11: запущен субагент t11
 - 2026-12-07 19:03 — 13: запущен субагент t13
 - 2026-12-07 19:03 — 05: отчёт DONE (6753796), начата проверка; запись decisions 0016
+- 2026-12-07 19:14 — 05: проверки зелёные, влит в main (6bb9f72)
