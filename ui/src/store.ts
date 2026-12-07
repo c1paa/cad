@@ -171,7 +171,11 @@ export function presence() {
 }
 
 // --- actions used in several places
-export const undo = (redo = false) => run("undo", redo ? { redo: true } : {});
+export async function undo(redo = false) {
+  const r = await run("undo", redo ? { redo: true } : {});
+  if (r) await refresh();
+  return r;
+}
 export async function newDoc() {
   const r = await run("doc_new", { name: t("Untitled"), doc: undefined });
   if (r) { await loadState(); show(r.doc); }

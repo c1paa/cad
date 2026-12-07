@@ -420,7 +420,7 @@ export class Viewport {
     const ents = s.sketch.entities;
     const pos: number[] = [], id: number[] = [], col: number[] = [];
     ents.forEach((e: any, k: number) => {
-      const c = new THREE.Color(e.construction ? "#d98324" : s.sketch.dof === 0 ? (this.dark ? "#d7dde6" : "#20262e") : "#2f7be0");
+      const c = new THREE.Color(e.construction ? "#8f98a8" : s.sketch.dof === 0 ? (this.dark ? "#d7dde6" : "#20262e") : "#2f7be0");
       for (const l of e.lines) for (let i = 0; i + 1 < l.length; i++) { pos.push(l[i][0], l[i][1], 0, l[i + 1][0], l[i + 1][1], 0); id.push(k, k); col.push(c.r, c.g, c.b, c.r, c.g, c.b); }
     });
     if (pos.length) {
@@ -571,6 +571,38 @@ export class Viewport {
       return r;
     }
     return [];
+  }
+
+  /** Whether all of a selected thing shows inside a screen rectangle: window selection keeps only these. */
+  insideBox(s: Sel, x0: number, y0: number, x1: number, y1: number): boolean {
+    const v = new THREE.Vector3(), ok = (m: THREE.Matrix4, x: number, y: number, z: number) => { const [px, py] = this.project(v.set(x, y, z).applyMatrix4(m)); return px >= x0 && px <= x1 && py >= y0 && py <= y1; };
+    const all = (m: THREE.Matrix4, p: ArrayLike<number>, from = 0, to = p.length / 3, step = 1) => { for (let i = from; i < to; i += step) if (!ok(m, p[3 * i], p[3 * i + 1], p[3 * i + 2])) return false; return true; };
+    if (s.kind === "sketch" || s.kind === "sketch_ent" || s.kind === "region") {
+      for (const f of this.fl.filter(f => f.id === s.ref.split(".")[0] && f.path === s.path)) {
+        if (s.kind === "region") {
+          const m = f.kind === "region" ? (f.group.children.filter(c => (c as THREE.Mesh).isMesh)[s.idx!] as THREE.Mesh | undefined) : undefined;
+          if (m && !all(f.group.matrix, m.geometry.attributes.position.array as ArrayLike<number>)) return false;
+          continue;
+        }
+        const l = f.kind !== "ent" ? [] : s.kind === "sketch" ? f.list : [f.list[s.idx!]];
+        for (const e of l.filter(Boolean)) for (const p of e.lines) for (const q of p) if (!ok(f.group.matrix, q[0], q[1], 0)) return false;
+      }
+      return true;
+    }
+    for (const it of this.items) {
+      if (it.path !== s.path || it.comp !== s.comp) { if (!(s.kind === "instance" && (it.path === s.path || it.path.startsWith(s.path + "/")))) continue; }
+      if (s.body && it.body.id !== s.body) continue;
+      const pos = it.g.geo.attributes.position.array as ArrayLike<number>, t = it.g.names;
+      if (s.kind === "vertex" && s.at) return ok(it.xf, s.at[0], s.at[1], s.at[2]);
+      if (s.kind === "edge") {
+        const e = s.mesh === it.body.mesh ? s.idx! : t?.edges.findIndex((f: any) => f.n === s.ref) ?? -1;
+        if (e >= 0 && e < it.g.edgeStart.length - 1) return all(it.xf, it.g.epos, it.g.edgeStart[e], it.g.edgeStart[e + 1]);
+      } else if (s.kind === "face") {
+        const f = s.mesh === it.body.mesh ? s.idx! : t?.faces.findIndex((f: any) => f.n === s.ref) ?? -1, ix = it.g.geo.index?.array;
+        if (f >= 0 && f < it.g.faceStart.length - 1 && ix) { for (let i = it.g.faceStart[f]; i < it.g.faceStart[f + 1]; i++) { const k = ix[i]; if (!ok(it.xf, pos[3 * k], pos[3 * k + 1], pos[3 * k + 2])) return false; } return true; }
+      } else if (!all(it.xf, pos, 0, pos.length / 3, Math.max(1, Math.floor(pos.length / 3 / 4000)))) return false;
+    }
+    return true;
   }
 
   // --- highlighting

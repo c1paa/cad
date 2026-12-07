@@ -11,6 +11,7 @@ import { camTick } from "./viewport";
 type P = [number, number];
 export const skSel = signal<string[]>([]);
 const live = signal<any>(null); // solved state while dragging
+const boxSel = signal<{ a: [number, number]; b: [number, number] } | null>(null); // a selection box, in pixels of the view
 const pts = signal<P[]>([]); // clicks of the running tool
 const snaps = signal<any[]>([]);
 const cur = signal<{ p: P; snap: any } | null>(null);
@@ -22,15 +23,48 @@ const dist = (a: P, b: P) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const r3 = (v: number) => +v.toFixed(3);
 const R = (p: P): P => [r3(p[0]), r3(p[1])];
 
-export async function edit(args: any, label?: string) {
-  const r = await S.run("sketch_edit", { sketch: S.sketching.value!.id, label, ...args });
+export async function edit(args: any, label?: string, quiet = false) {
+  const r = await S.run("sketch_edit", { sketch: S.sketching.value!.id, label, ...args }, quiet);
   await S.refresh();
+  await syncOverride();
   live.value = null;
   return r;
 }
+/** A sketch before the end of the history is shown from the model as it was there: fetch that again after a change. */
+let syncing: Promise<void> | null = null;
+export function syncOverride(): Promise<void> {
+  const k = S.sketching.peek(), o = S.override.peek(), c = S.comp.peek();
+  if (!k || !o || !c) return Promise.resolve();
+  const p = (async () => {
+    try {
+      const r = await api.post("/api/state_at", { doc: S.docId.value, component: c.id, feature: k.id, before: false });
+      if (S.sketching.peek()?.id === k.id && S.override.peek()) S.override.value = { comp: c.id, state: r };
+    } catch { /* the sketch went away meanwhile */ }
+  })();
+  syncing = p;
+  return p.finally(() => { if (syncing === p) syncing = null; });
+}
+
+/** Constraint tools: how many picks they need, and whether they take curves rather than points. As in Onshape,
+ * a constraint applies at once to what is selected, or the tool stays on and applies each time enough is picked. */
+const CONS: Record<string, { n: number; curves?: boolean; hint: string }> = {
+  coincident: { n: 2, hint: "Pick two points, or a point and a curve" },
+  hv: { n: 1, hint: "Pick a line or two points" },
+  parallel: { n: 2, curves: true, hint: "Pick two lines" },
+  perpendicular: { n: 2, curves: true, hint: "Pick two lines" },
+  collinear: { n: 2, curves: true, hint: "Pick two lines" },
+  tangent: { n: 2, curves: true, hint: "Pick a line or arc and a circle or arc" },
+  equal: { n: 2, curves: true, hint: "Pick two lines, or two circles or arcs" },
+  concentric: { n: 2, curves: true, hint: "Pick two circles or arcs" },
+  midpoint: { n: 2, hint: "Pick a point and a line" },
+  symmetric: { n: 3, hint: "Pick two points or curves, then the line of symmetry" },
+  fix: { n: 1, hint: "Pick what to fix" },
+};
+export const isConstraintTool = (tool: string) => tool in CONS;
 export function setTool(tool: string) {
   S.sketching.value = { ...S.sketching.value!, tool };
-  pts.value = []; snaps.value = [];
+  pts.value = []; snaps.value = []; boxSel.value = null;
+  if (CONS[tool]) { hint.value = t(CONS[tool].hint); return; } // what is selected stays: it is the first pick
   const H: any = { line: "Pick the first point", rect: "Pick the first corner", crect: "Pick the centre", circle: "Pick the centre", arc: "Pick the first point", polygon: "Pick the centre", slot: "Pick the first point", spline: "Pick the first point", spoint: "Pick where it goes", text: "Pick where it goes", sfillet: "Pick two lines that share a corner", schamfer: "Pick two lines that share a corner", extend: "Click a line near the end to lengthen", trim: "Click the piece to remove", project: "Pick an edge of the model", dimension: "Select geometry to dimension" };
   hint.value = H[tool] ? t(H[tool]) : "";
   if (tool !== "select") skSel.value = [];
@@ -38,8 +72,24 @@ export function setTool(tool: string) {
 
 /** Applies a constraint to what is selected. */
 export async function constrain(type: string) {
-  const s = skSel.value, v = view();
-  if (!v || !s.length) { S.toast(t("Nothing selected")); return; }
+  const s = skSel.value.filter(x => !view()?.constraints.some((c: any) => c.id === x)), v = view();
+  if (!v) return;
+  skSel.value = s;
+  if (!enough(v, type, s)) { setTool(type); return; }
+  const c = constraintsFor(v, type, s);
+  if (!c.length) return;
+  if (await edit({ constrain: c }, t(type))) skSel.value = [];
+}
+/** Whether the picks make a whole constraint of this type. */
+function enough(v: any, type: string, s: string[]): boolean {
+  const e = (id: string) => v.entities.find((x: any) => x.id === id), isLine = (r: string) => r === "x" || r === "y" || e(r)?.type === "line";
+  const pt = (r: string) => r === "o" || r.includes(".") || e(r)?.type === "point";
+  if (type === "hv") return (s.length === 1 && isLine(s[0])) || (s.length >= 2 && (s.every(pt) || s.every(isLine)));
+  if (type === "midpoint") return s.some(pt) && s.some(x => isLine(x));
+  if (type === "symmetric") return s.length >= 3 && isLine(s[s.length - 1]);
+  return s.length >= (CONS[type]?.n ?? 1);
+}
+function constraintsFor(v: any, type: string, s: string[]): any[] {
   const e = (id: string) => v.entities.find((x: any) => x.id === id);
   const isPt = (r: string) => r === "o" || r.includes(".") || e(r)?.type === "point";
   let c: any[];
@@ -47,9 +97,9 @@ export async function constrain(type: string) {
     c = s.length === 2 && s.every(isPt) ? [{ ...hv(v, s), of: s }] : s.filter(x => e(x)?.type === "line").map(x => { const p = e(x).points; return { type: Math.abs(p.a[0] - p.b[0]) > Math.abs(p.a[1] - p.b[1]) ? "horizontal" : "vertical", of: [x] }; });
   } else if (type === "fix") c = [{ type, of: s }];
   else if (type === "symmetric") c = [{ type, of: s.slice(0, 3) }];
+  else if (type === "midpoint") { const p = s.find(isPt)!, l = s.find(x => x !== p)!; c = [{ type, of: [p, l] }]; }
   else c = type === "equal" || type === "parallel" || type === "perpendicular" || type === "collinear" ? [{ type, of: s }] : s.length > 2 ? s.slice(1).map(x => ({ type, of: [s[0], x] })) : [{ type, of: s }];
-  if (!c.length) return;
-  if (await edit({ constrain: c }, t(type))) skSel.value = [];
+  return c;
 }
 const ptOf = (v: any, r: string): P => { if (r === "o") return [0, 0]; const [id, k] = r.split("."); const e = v.entities.find((x: any) => x.id === id); return e?.points[k ?? "p"] ?? e?.points.c ?? [0, 0]; };
 const hv = (v: any, s: string[]) => { const a = ptOf(v, s[0]), b = ptOf(v, s[1]); return { type: Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]) ? "horizontal" : "vertical" }; };
@@ -98,12 +148,12 @@ function segDist(p: P, a: P, b: P): [number, P] {
 }
 
 /** Nearest thing to the pointer: a point first, then a curve. */
-function near(p: P, tol: number, skip?: string): any {
+function near(p: P, tol: number, skip?: string, curves = false): any {
   const v = view();
   let best: any = null;
   const take = (d: number, o: any) => { if (d < tol && (!best || d < best.d)) best = { d, ...o }; };
-  take(dist(p, [0, 0]), { ref: "o", p: [0, 0], pt: true });
-  for (const e of v.entities) for (const [k, q] of Object.entries(e.points) as [string, P][]) {
+  if (!curves) take(dist(p, [0, 0]), { ref: "o", p: [0, 0], pt: true });
+  if (!curves) for (const e of v.entities) for (const [k, q] of Object.entries(e.points) as [string, P][]) {
     const ref = e.type === "point" ? e.id : `${e.id}.${k}`;
     if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
   }
@@ -128,12 +178,14 @@ export function SketchLayer() {
     setTool(S.sketching.value!.tool);
     return () => { v.gridFrame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; v.invalidate(); skSel.value = []; live.value = null; pts.value = []; editing.value = null; };
   }, []);
-  useSignalEffect(() => { S.doc.value; if (!down.current) live.value = null; });
+  // any change of the document (undo and redo too, or someone else's work) shows at once, also in an earlier sketch
+  const seen = useRef<any>(null);
+  useSignalEffect(() => { const d = S.doc.value; if (!down.current) live.value = null; if (seen.current && d !== seen.current && !syncing) syncOverride(); seen.current = d; });
   camTick.value;
   const k = S.sketching.value, v = view(), f = frame(), w = vp.value;
   if (!k || !v || !f || !w) return null;
   const at = (p: P): P => w.project([0, 1, 2].map(i => f.o[i] + f.x[i] * p[0] + f.y[i] * p[1]) as any);
-  const tool = k.tool, draw = !["select", "dimension", "trim", "extend", "sfillet", "schamfer", "project"].includes(tool);
+  const tool = k.tool, cons = CONS[tool], draw = !cons && !["select", "dimension", "trim", "extend", "sfillet", "schamfer", "project"].includes(tool);
   const xy = (e: MouseEvent): P => { const r = svg.current!.getBoundingClientRect(); return w.onPlane(f, e.clientX - r.left, e.clientY - r.top) ?? [0, 0]; };
   const path = (l: P[]) => l.map((p, i) => { const q = at(p); return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("");
   const tol = 9 * w.scale;
@@ -160,10 +212,12 @@ export function SketchLayer() {
     const keep = () => { pts.value = l; snaps.value = sn; };
     const done = async (shape: any, link?: (ids: string[]) => any[]) => {
       pts.value = []; snaps.value = [];
-      const r = await edit({ add: [{ ...shape, ...cst }] }, t("Draw") + ": " + shape.type);
-      const ids = r?.added?.[0];
-      if (ids && link) { const q = link(ids); if (q.length) { const ok = await S.run("sketch_edit", { sketch: k!.id, constrain: q }, true); if (ok) await S.refresh(); } }
-      return ids as string[] | undefined;
+      // the shape and what ties it to its neighbours are one change, so that one undo takes back both;
+      // $1.n names the n-th entity the shape makes
+      const q = link ? link(Array.from({ length: 64 }, (_, i) => `$1.${i + 1}`)) : [], label = t("Draw") + ": " + shape.type, add = [{ ...shape, ...cst }];
+      let r = q.length ? await edit({ add, constrain: q }, label, true) : null;
+      if (!r) r = await edit({ add }, label);
+      return r?.added?.[0] as string[] | undefined;
     };
     const n = l.length;
     if (tool === "line") {
@@ -212,27 +266,40 @@ export function SketchLayer() {
     const q = at(p);
     editing.value = { id: null, x: q[0], y: q[1], make: { ...d, at: R(p) }, value: String(d.value) };
   }
-  const pickAt = (e: MouseEvent) => near(xy(e), tol);
+  const pickAt = (e: MouseEvent) => (cons?.curves ? near(xy(e), tol, undefined, true) : near(xy(e), tol));
 
   function onDown(e: PointerEvent) {
     if (e.button !== 0 || e.altKey && tool === "select") return; // the view turns
     e.stopPropagation();
     editing.value = null;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    const s = pickAt(e);
-    down.current = { x: e.clientX, y: e.clientY, s, moved: false, p: xy(e) };
+    const s = pickAt(e), r = svg.current!.getBoundingClientRect();
+    down.current = { x: e.clientX, y: e.clientY, s, moved: false, p: xy(e), px: [e.clientX - r.left, e.clientY - r.top], box: (tool === "select" || cons) && (!s || s.ref === "o") };
   }
   function onMove(e: PointerEvent) {
     const d = down.current;
+    if (d?.box) {
+      if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
+      d.moved = true;
+      const r = svg.current!.getBoundingClientRect();
+      boxSel.value = { a: d.px, b: [e.clientX - r.left, e.clientY - r.top] };
+      return;
+    }
     if (d && tool === "select" && d.s && d.s.ref !== "o") {
       if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
       d.moved = true;
-      let ref = d.s.ref;
-      if (!d.s.pt) { const en = d.s.ent; ref = en.type === "circle" || en.type === "ellipse" ? en.id + ".c" : en.points.a ? en.id + ".a" : null; if (!ref) return; }
-      const p = xy(e), off = d.s.pt ? [0, 0] : [ptOf(v, ref)[0] - d.p[0], ptOf(v, ref)[1] - d.p[1]];
+      // as in Onshape: a point goes where the pointer is, a line slides sideways, the edge of a circle or an arc
+      // changes its size; everything tied to them follows, solved again at every move
+      let ref = d.s.ref, off: P = [0, 0];
+      if (!d.s.pt) {
+        const en = d.s.ent;
+        if (en.type === "line" || en.type === "circle" || en.type === "arc") ref = en.id;
+        else { ref = en.type === "ellipse" ? en.id + ".c" : en.type === "text" ? en.id + ".at" : en.points.a ? en.id + ".a" : null; if (!ref) return; off = [ptOf(v, ref)[0] - d.p[0], ptOf(v, ref)[1] - d.p[1]]; }
+      }
       d.off ??= off;
-      drag(ref, [p[0] + d.off[0], p[1] + d.off[1]]);
-      d.last = { ref, to: R([p[0] + d.off[0], p[1] + d.off[1]]) };
+      const p = xy(e), to = R([p[0] + d.off[0], p[1] + d.off[1]]);
+      drag(ref, to);
+      d.last = { ref, to };
       return;
     }
     cur.value = draw ? snapTo(e) : { p: xy(e), snap: pickAt(e) };
@@ -243,11 +310,23 @@ export function SketchLayer() {
     const d = down.current;
     down.current = null;
     if (!d) return;
-    if (d.moved) { if (d.last) await edit({ drag: { point: d.last.ref, to: d.last.to } }, t("Move")); return; }
+    if (d.box && d.moved) { const b = boxSel.value; boxSel.value = null; if (b) selectInBox(b, e.shiftKey || e.metaKey || e.ctrlKey); return; }
+    if (d.moved) { if (d.last) await dropDrag(d.last); return; }
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
     if (draw) return click(e);
     const s = d.s, p = xy(e);
     if (tool === "select") { skSel.value = !s ? [] : e.shiftKey || e.metaKey || skSel.value.length ? (skSel.value.includes(s.ref) ? skSel.value.filter(x => x !== s.ref) : [...skSel.value, s.ref]) : [s.ref]; return; }
+    if (cons) {
+      if (!s) { skSel.value = []; return; }
+      const l = skSel.value.includes(s.ref) ? skSel.value.filter(x => x !== s.ref) : [...skSel.value, s.ref];
+      skSel.value = l;
+      if (enough(v, tool, l)) {
+        const c = constraintsFor(v, tool, l);
+        skSel.value = [];
+        if (c.length) await edit({ constrain: c }, t(tool));
+      }
+      return;
+    }
     if (tool === "dimension") {
       if (s && !skSel.value.includes(s.ref) && skSel.value.length < 2) { skSel.value = [...skSel.value, s.ref]; hint.value = t("Pick where it goes"); return; }
       const dm = dimensionFor(v, skSel.value, p);
@@ -275,6 +354,39 @@ export function SketchLayer() {
     if (tool === "project") { const m = modelEdge(e); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: S.asRef(m), construction: false }] }, t("Project")); return; }
     if (tool === "trim" && s?.ent) await edit({ trim: { entity: s.ref, at: R(p) } }, t("Trim"));
   }
+  /** What is selected by a box: dragged to the right, what lies wholly inside; to the left, whatever it touches. */
+  function selectInBox(b: { a: [number, number]; b: [number, number] }, add: boolean) {
+    const [x0, x1, y0, y1] = [Math.min(b.a[0], b.b[0]), Math.max(b.a[0], b.b[0]), Math.min(b.a[1], b.b[1]), Math.max(b.a[1], b.b[1])], window = b.b[0] >= b.a[0];
+    const ins = (q: P) => { const s = at(q); return s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1; };
+    const cut = (p: P, q: P) => {
+      const a = at(p), c = at(q);
+      if (ins(p) || ins(q)) return true;
+      // a segment through the box crosses one of its sides
+      const hit = (p1: number[], p2: number[], q1: number[], q2: number[]) => { const d = (p2[0] - p1[0]) * (q2[1] - q1[1]) - (p2[1] - p1[1]) * (q2[0] - q1[0]); if (!d) return false; const u = ((q1[0] - p1[0]) * (q2[1] - q1[1]) - (q1[1] - p1[1]) * (q2[0] - q1[0])) / d, w = ((q1[0] - p1[0]) * (p2[1] - p1[1]) - (q1[1] - p1[1]) * (p2[0] - p1[0])) / d; return u >= 0 && u <= 1 && w >= 0 && w <= 1; };
+      const sides = [[[x0, y0], [x1, y0]], [[x1, y0], [x1, y1]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]]];
+      return sides.some(([m, n]) => hit(a, c, m, n));
+    };
+    const got: string[] = [];
+    for (const e of v.entities) {
+      const lines: P[][] = e.lines.length ? e.lines : Object.values(e.points).map(q => [q as P]);
+      const ok = window ? lines.every(l => l.every(ins)) : lines.some(l => (l.length === 1 ? ins(l[0]) : l.some((q, i) => i > 0 && cut(l[i - 1], q))));
+      if (ok) got.push(e.id);
+    }
+    skSel.value = add ? [...skSel.value, ...got.filter(x => !skSel.value.includes(x))] : got;
+    if (cons && enough(v, tool, skSel.value)) { const c = constraintsFor(v, tool, skSel.value); skSel.value = []; if (c.length) edit({ constrain: c }, t(tool)); }
+  }
+
+  /** The end of a drag keeps what was shown: the last solved positions are written, so nothing jumps. */
+  async function dropDrag(last: { ref: string; to: P }) {
+    const b = busyDrag.current;
+    while (b.on) await new Promise(r => setTimeout(r, 15));
+    const ft = S.comp.value!.features.find(x => x.id === k!.id)!, old = Object.fromEntries(ft.entities ?? []), got = b.store as Record<string, any> | undefined;
+    b.store = undefined;
+    const set: Record<string, any> = {};
+    if (got) for (const [id, x] of Object.entries(got)) { if (!old[id]) continue; const ch: any = {}; for (const [f, val] of Object.entries(x)) if (JSON.stringify(old[id][f]) !== JSON.stringify(val)) ch[f] = val; if (Object.keys(ch).length) set[id] = ch; }
+    if (Object.keys(set).length && (await edit({ set }, t("Move"), true))) return;
+    await edit({ drag: { point: last.ref, to: last.to } }, t("Move"));
+  }
   const busyDrag = useRef<any>({});
   function drag(ref: string, to: P) {
     const b = busyDrag.current;
@@ -284,10 +396,10 @@ export function SketchLayer() {
     (async () => {
       const ft = S.comp.value!.features.find(x => x.id === k!.id)!;
       let ents = Object.fromEntries(ft.entities ?? []);
-      const cons = Object.fromEntries(ft.constraints ?? []);
+      const cns = Object.fromEntries(ft.constraints ?? []);
       while (b.next) {
         const n = b.next; b.next = null;
-        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cons, drag: { point: n.ref, to: n.to } }); ents = { ...ents, ...r.store }; if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
+        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to: n.to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; } if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
       }
       b.on = false;
     })();
@@ -307,7 +419,9 @@ export function SketchLayer() {
   }, []);
 
   // ---- drawing
-  const C = { def: "var(--text)", free: "var(--blue)", cst: "#d98324", ext: "#9a5fd0", sel: "var(--accent)", hov: "#f0a070" };
+  // selected and hovered things must stand out from everything else: their own colours (not shared with construction
+  // lines), thicker strokes and a soft halo underneath
+  const C = { def: "var(--text)", free: "var(--blue)", cst: "#8f98a8", ext: "#9a5fd0", sel: "#ff8a1f", hov: "#5aa9ff" };
   const hovRef = tool !== "select" && draw ? null : cur.value?.snap?.ref;
   const rub = () => {
     const l = pts.value, c = cur.value?.p;
@@ -327,7 +441,7 @@ export function SketchLayer() {
     if (a) { const d = dist(l[l.length - 1], c); label = tool === "rect" || tool === "crect" ? `${r3(Math.abs(c[0] - a[0]) * (tool === "crect" ? 2 : 1))} × ${r3(Math.abs(c[1] - a[1]) * (tool === "crect" ? 2 : 1))}` : tool === "circle" ? `⌀${r3(2 * d)}` : String(r3(d)); }
     return (
       <g>
-        {o.map(d => <path d={d} fill="none" stroke={C.sel} stroke-width="1.6" />)}
+        {o.map(d => <path d={d} fill="none" stroke="var(--accent)" stroke-width="1.6" />)}
         {cur.value?.snap?.ref ? <rect x={q[0] - 5} y={q[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={q[0]} cy={q[1]} r="2.5" fill={C.sel} />}
         {cur.value?.snap?.hv && <text x={q[0] + 10} y={q[1] + 18} fill={C.sel}>{cur.value.snap.hv === "horizontal" ? "—" : "|"}</text>}
         {label && <text x={q[0] + 12} y={q[1] - 10} fill="var(--text)">{label}</text>}
@@ -341,13 +455,18 @@ export function SketchLayer() {
         <path d={`M${o}L${ax}`} stroke="#cf4a4a" stroke-opacity=".5" /><path d={`M${o}L${ay}`} stroke="#3e9b57" stroke-opacity=".5" />
         {(v.region_mesh ?? []).map((m: any) => m && <path fill="var(--blue)" fill-opacity=".09" d={Array.from({ length: m.i.length / 3 }, (_, n) => path([0, 1, 2].map(q => [m.p[2 * m.i[3 * n + q]], m.p[2 * m.i[3 * n + q] + 1]] as P)) + "Z").join("")} />)}
         {v.entities.map((e: any) => {
-          const on = skSel.value.includes(e.id), c = on ? C.sel : hovRef === e.id ? C.hov : e.external ? C.ext : e.construction ? C.cst : e.fixed ? C.def : C.free;
-          return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
+          const on = skSel.value.includes(e.id), hv = !on && hovRef === e.id;
+          return (on || hv) && e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={on ? C.sel : C.hov} stroke-opacity={on ? 0.35 : 0.3} stroke-width={on ? 10 : 8} stroke-linecap="round" stroke-linejoin="round" />);
         })}
-        {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref); return <circle cx={q[0]} cy={q[1]} r={on || hovRef === ref ? 4.5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hovRef === ref ? C.hov : e.fixed ? C.def : C.free} />; }))}
+        {v.entities.map((e: any) => {
+          const on = skSel.value.includes(e.id), c = on ? C.sel : hovRef === e.id ? C.hov : e.external ? C.ext : e.construction ? C.cst : e.fixed ? C.def : C.free;
+          return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 3 : hovRef === e.id ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
+        })}
+        {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
         {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} />)}
         {rub()}
+        {boxSel.value && (() => { const b = boxSel.value!, cross = b.b[0] < b.a[0]; return <rect x={Math.min(b.a[0], b.b[0])} y={Math.min(b.a[1], b.b[1])} width={Math.abs(b.b[0] - b.a[0])} height={Math.abs(b.b[1] - b.a[1])} fill={cross ? "var(--ok)" : "var(--blue)"} fill-opacity=".1" stroke={cross ? "var(--ok)" : "var(--blue)"} stroke-width="1.5" stroke-dasharray={cross ? "6 4" : undefined} />; })()}
       </svg>
       {editing.value && <DimInput />}
       {space.value}
@@ -367,7 +486,7 @@ function Dim({ c, v, at, scale }: { c: any; v: any; at: (p: P) => P; scale: numb
   if (!isDim) {
     const g = GLYPH[c.type];
     if (!g) return null;
-    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity=".75" style={{ fontSize: "11px", cursor: "pointer", pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{skSel.value.includes(c.id) ? <tspan fill="var(--accent)" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
+    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity=".75" style={{ fontSize: "11px", cursor: "pointer", pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
   const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
   const txt = expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + val + (c.type === "angle" ? "°" : "");
@@ -395,7 +514,7 @@ function Dim({ c, v, at, scale }: { c: any; v: any; at: (p: P) => P; scale: numb
     const pr = (z: P): P => { const k = h - ((z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]); return [z[0] + n[0] * k, z[1] + n[1] * k]; };
     a = pr(p); b = pr(q); ext = [[p, a], [q, b]]; lab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   }
-  const A = at(a), B = at(b), Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, k = on ? "var(--accent)" : col;
+  const A = at(a), B = at(b), Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, k = on ? "#ff8a1f" : col;
   return (
     <g class="dim" style={{ pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }} onDblClick={() => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
       {ext.map(l => { const p = at(l[0]), q = at(l[1]); return <path d={`M${p}L${q}`} stroke={k} stroke-opacity=".4" />; })}

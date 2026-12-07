@@ -267,11 +267,33 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
 
     let mut rep;
     if let Some((r, t)) = pull {
-        if let Ok(p) = b.pt(r) {
-            b.s.add(Res::Pull(p, t[0], t[1], 0.02), none - 1);
+        // a point follows the pointer; the outline of a circle or an arc grows or shrinks to it; a line slides to it
+        // what is dragged keeps its size if it can: the centre of a circle moves the circle, its edge resizes it
+        let mut soft = vec![];
+        if b.is_pt(r) {
+            if let Ok(p) = b.pt(r) {
+                soft.push(Res::Pull(p, t[0], t[1], 0.02));
+                if let Some(q) = r.strip_suffix(".c").and_then(|e| b.circle(e).ok()).filter(|q| q.0 == p) {
+                    soft.push(Res::KeepRad(q.1, b.s.rad(q.1), 0.02));
+                }
+            }
+        } else if let Ok((a, q)) = b.line(r) {
+            soft.push(Res::PullLine(a, q, t[0], t[1], 0.02));
+        } else if let Ok((c, q)) = b.circle(r) {
+            let at = b.s.pt(c);
+            soft.push(Res::PullOn(c, q, t[0], t[1], 0.02));
+            soft.push(Res::Pull(c, at[0], at[1], 0.02));
+        } else if let Ok(p) = b.pt(r) {
+            soft.push(Res::Pull(p, t[0], t[1], 0.02));
+        }
+        if !soft.is_empty() {
+            let n = soft.len();
+            soft.into_iter().for_each(|x| b.s.add(x, none - 1));
             let keep = b.s.x.clone();
             b.s.solve();
-            b.s.res.pop();
+            for _ in 0..n {
+                b.s.res.pop();
+            }
             // the soft pull leaves a tiny error in the hard constraints: finish without it
             rep = b.s.solve();
             if !rep.solved {
@@ -1835,6 +1857,37 @@ mod tests {
         let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("{l}.b"), [0.0, 30.0])));
         let p = r.ents[0].points["b"];
         assert!((p[0].hypot(p[1]) - 10.0).abs() < 1e-7 && p[1] > 8.0, "{p:?}");
+    }
+
+    #[test]
+    fn dragging_an_outline_resizes_and_tangents_follow() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let c = m.add(&json!({"type": "circle", "center": [0, 0], "r": 5, "dims": false})).unwrap()[0].clone();
+        let l = m.add(&json!({"type": "line", "a": [-10, 5], "b": [10, 5]})).unwrap()[0].clone();
+        m.con("tangent", &[&l, &c], None);
+        m.con("horizontal", &[&l], None);
+        m.con("coincident", &[&format!("{c}.c"), "o"], None);
+        // the edge of the circle is pulled out to 8: the circle grows, the tangent line goes with it
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&c, [0.0, -8.0])));
+        assert!(r.solved, "{:?}", r.errors);
+        let Curve::Circle { r: rad, .. } = r.ent(&c).unwrap().curves[0] else { panic!() };
+        assert!((rad - 8.0).abs() < 1e-3, "radius {rad}");
+        let y = r.ent(&l).unwrap().points["a"][1];
+        assert!((y.abs() - 8.0).abs() < 1e-6, "the line stays tangent: {y}");
+        // the centre dragged down: the circle keeps its size and the line comes down with it
+        let r = solve(&m.ents, &vec![m.cons[0].clone(), m.cons[1].clone()], &sc, &|_| Err("".into()), Some((&format!("{c}.c"), [0.0, -10.0])));
+        assert!(r.solved, "{:?}", r.errors);
+        let Curve::Circle { c: at, r: rad } = r.ent(&c).unwrap().curves[0] else { panic!() };
+        assert!((rad - 5.0).abs() < 0.05 && (at[1] + 10.0).abs() < 0.05, "circle {at:?} r {rad}");
+        assert!((r.ent(&l).unwrap().points["a"][1] + 5.0).abs() < 0.05, "the line follows");
+        // a line pulled sideways moves parallel and the circle follows it
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&l, [0.0, 12.0])));
+        assert!(r.solved, "{:?}", r.errors);
+        let e = r.ent(&l).unwrap();
+        assert!((e.points["a"][1] - 12.0).abs() < 1e-3 && (e.points["b"][1] - 12.0).abs() < 1e-3, "{:?}", e.points);
+        let Curve::Circle { r: rad, .. } = r.ent(&c).unwrap().curves[0] else { panic!() };
+        assert!((rad - 12.0).abs() < 1e-3, "radius {rad}");
     }
 
     #[test]

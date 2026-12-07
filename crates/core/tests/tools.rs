@@ -1432,3 +1432,50 @@ fn an_animation_is_kept_with_eased_keys() {
     a.ok("media_save", json!({"doc": "Show", "path": p, "data": "aGk="}));
     let _ = std::fs::remove_file(&p);
 }
+
+#[test]
+fn point_on_slot_keeps_its_region() {
+    let a = A::new("slotpoint");
+    a.ok("doc_new", json!({"name": "S"}));
+    let r = a.ok("sketch", json!({"plane": "XY", "name": "K", "shapes": []}));
+    let k = r["id"].as_str().unwrap().to_string();
+    let r = a.ok("sketch_edit", json!({"sketch": k, "add": [{"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6, "dims": false}]}));
+    assert_eq!(r["regions"].as_array().unwrap().len(), 1, "{r}");
+    let ids: Vec<String> = r["added"][0].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    // a point on the arc, on the straight side and at a joint between them
+    for (p, on) in [([23.0, 0.0], ids[1].clone()), ([22.93, 0.61], ids[1].clone()), ([10.0, 3.0], ids[2].clone()), ([12.0, 2.98], ids[2].clone()), ([20.0, -3.0], format!("{}.b", ids[0])), ([-2.95, 0.4], ids[3].clone())] {
+        let r = a.ok("sketch_edit", json!({"sketch": k, "add": [{"type": "point", "p": p, "dims": false}], "constrain": [{"type": "coincident", "of": ["$1", on]}]}));
+        assert_eq!(r["regions"].as_array().map(|x| x.len()), Some(1), "point at {p:?}: {r}");
+    }
+}
+
+#[test]
+fn points_dragged_along_a_slot_keep_its_region() {
+    let a = A::new("slotfuzz");
+    a.ok("doc_new", json!({"name": "S"}));
+    let k = a.ok("sketch", json!({"plane": "XY", "name": "K", "shapes": []}))["id"].as_str().unwrap().to_string();
+    let r = a.ok("sketch_edit", json!({"sketch": k, "add": [{"type": "slot", "a": [-25, -15], "b": [25, -15], "w": 20, "dims": false}]}));
+    let ids: Vec<String> = r["added"][0].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    let mut bad = vec![];
+    for i in 0..24 {
+        let t = i as f64 * 0.37;
+        let (p, on) = match i % 4 {
+            0 => ([35.0 + 0.3 * t.sin(), -15.0 + 9.7 * t.cos()], ids[1].clone()),
+            1 => ([-20.0 + 2.0 * t, -5.0 + 0.2 * t.sin()], ids[2].clone()),
+            2 => ([-35.0 - 0.3 * t.sin(), -15.0 + 9.7 * t.cos()], ids[3].clone()),
+            _ => ([-20.0 + 2.0 * t, -25.0 + 0.2 * t.cos()], ids[0].clone()),
+        };
+        let r = a.ok("sketch_edit", json!({"sketch": k, "add": [{"type": "point", "p": p, "dims": false}]}));
+        let pt = r["added"][0][0].as_str().unwrap().to_string();
+        let r = a.t("sketch_edit", json!({"sketch": k, "constrain": [{"type": "coincident", "of": [pt, on]}]}));
+        let Ok(r) = r else { continue };
+        if r["regions"].as_array().map(|x| x.len()) != Some(1) {
+            bad.push(format!("add {i}: {}", r["regions"]));
+        }
+        let r = a.ok("sketch_edit", json!({"sketch": k, "drag": {"point": pt, "to": [p[0] + 3.0, p[1] + 2.0]}}));
+        if r["regions"].as_array().map(|x| x.len()) != Some(1) {
+            bad.push(format!("drag {i}: {}", r["regions"]));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
