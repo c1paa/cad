@@ -39,7 +39,8 @@ try {
   await page.keyboard.press("Home");
   assert.equal(await solid.getAttribute("aria-selected"), "true");
   assert.equal(await page.locator('.tb[data-id="extrude"]').getAttribute("aria-label"), "Extrude");
-  assert.equal(await page.locator('.tb[data-id="extrude"]').textContent(), "Extrude");
+  assert.match(await page.locator('.tb[data-id="extrude"]').getAttribute("title"), /^Extrude/);
+  assert.equal(await page.locator('.tb[data-id="extrude"]').textContent(), "");
   await page.getByRole("button", { name: "More commands: Create", exact: true }).click();
   await page.locator(".menu").getByRole("button", { name: /Thicken/ }).waitFor();
   await page.keyboard.press("Escape");
