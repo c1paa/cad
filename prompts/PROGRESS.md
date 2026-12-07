@@ -12,15 +12,15 @@
 |---|---|---|---|---|---|---|---|---|
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
-| 03 | sketch-analysis | | 01 | pending | 0 | | | |
+| 03 | sketch-analysis | tenon/sketch-analysis | 01 | running | 1 |  |  |  |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
-| 07 | freecad-test-corpus | tenon/freecad-corpus | — | running | 1 |  |  | оборван лимитом API, продолжение отправлено |
+| 07 | freecad-test-corpus | tenon/freecad-corpus | — | verifying | 1 |  |  | отчёт DONE (295c5b0), decisions 0016 (нужна перенумерация); ждёт проверки |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
-| 11 | edge-history-names | tenon/edge-history-names | — | verifying | 1 |  |  | отчёт DONE (d1d3996), decisions 0019; ждёт проверки |
+| 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
 | 13 | hole-threads | tenon/hole-threads | — | running | 1 |  |  | оборван лимитом API, продолжение отправлено |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  |  |
@@ -60,3 +60,7 @@
 - 2026-12-07 23:04 — 01: проверки зелёные, влит в main (83b10c9)
 - 2026-12-07 23:05 — 02: запущен субагент t02
 - 2026-12-07 23:05 — 11: начата проверка
+- 2026-12-07 23:13 — 07: отчёт DONE (295c5b0), ждёт проверки
+- 2026-12-07 23:14 — 11: проверки зелёные, влит в main (e901121)
+- 2026-12-07 23:14 — 03: запущен субагент t03
+- 2026-12-07 23:14 — 07: начата проверка
