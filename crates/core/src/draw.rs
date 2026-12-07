@@ -13,6 +13,10 @@ pub enum Item {
     Circle(&'static str, [f64; 2], f64),
     Text([f64; 2], f64, String, &'static str, f64), // position, height, text, anchor, rotation
     Arrow([f64; 2], [f64; 2]),                      // tip, direction
+    /// a filled dot where a leader starts on a face: kind, centre, radius
+    Dot(&'static str, [f64; 2], f64),
+    /// an item number in a circle: centre, radius, number
+    Balloon([f64; 2], f64, usize),
 }
 
 pub struct Sheet {
@@ -21,6 +25,10 @@ pub struct Sheet {
     pub size_name: &'static str,
     pub scale: f64,
     pub items: Vec<Item>,
+    /// the item numbers put on the sheet: {item, component, name, view}
+    pub balloons: Vec<Value>,
+    /// what could not be drawn as asked, in words for the agent
+    pub notes: Vec<String>,
 }
 
 struct View {
@@ -80,6 +88,16 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         crate::explode::apply(&mut l, &crate::explode::offsets(&crate::explode::steps(e), opts["step"].as_f64()));
     }
     let shapes = placed_shapes(&l)?;
+    let comps: Vec<String> = l.iter().map(|v| v.comp.clone()).collect();
+    let mut rows = crate::export::bom_rows(snap, top);
+    rows.retain(|r| comps.contains(&r.comp));
+    let bom_table = match &opts["bom_table"] {
+        Value::Null | Value::Bool(false) => false,
+        Value::Bool(true) => true,
+        _ => return Err("'bom_table' is true or false".into()),
+    };
+    let tab_h = if bom_table { TAB_ROW * (rows.len() + 1) as f64 } else { 0.0 };
+    let wants = balloon_requests(snap, opts, &rows)?;
     let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
     for s in &shapes {
         let p = s.props();
@@ -106,7 +124,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let std_scales = [10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
     let mut pick = None;
     for (n, w, h) in sizes.iter().filter(|s| want.is_empty() || s.0.eq_ignore_ascii_case(want)) {
-        let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0, h - 2.0 * m - 36.0 - 1.5 * gap);
+        let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0, h - 2.0 * m - 36.0 - 1.5 * gap - tab_h);
         let s = std_scales.iter().copied().find(|s| (fw + sw) * s <= aw * 0.86 && (fh + th) * s <= ah).unwrap_or(0.001);
         pick = Some((*n, *w, *h, s));
         if s >= 0.5 || !want.is_empty() {
@@ -114,7 +132,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         }
     }
     let (size_name, w, h, scale) = pick.ok_or("unknown sheet size (A4, A3, A2, A1)")?;
-    let mut sh = Sheet { w, h, size_name, scale, items: vec![] };
+    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![] };
     let fr = |a: f64| vec![[a, a], [w - a, a], [w - a, h - a], [a, h - a]];
     sh.items.push(Item::Path("frame", fr(m * 0.6), true));
 
@@ -127,7 +145,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         put(&mut sh, &views[i], x, y, scale, true);
     }
     // in the free corner an isometric view, or the section when one is asked for
-    let (rx, ry) = (w - m - 8.0 - x1.max(x0 + fw * scale + gap), if first_angle { h - m - 42.0 - yt } else { yf - m - 10.0 });
+    let (rx, ry) = (w - m - 8.0 - x1.max(x0 + fw * scale + gap), if first_angle { h - m - 42.0 - yt - tab_h } else { yf - m - 10.0 });
     let sec = section_view(&shapes, opts, (lo + hi) / 2.0, tol)?;
     let det = detail_view(&views, opts, first_angle)?;
     if sec.is_some() && det.is_some() {
@@ -135,7 +153,10 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     }
     let (cw, ch) = match (&sec, &det) { (Some((v, ..)), _) => sz(v), (_, Some((v, ..))) => sz(v), _ => (iw, ih) };
     let cap = match &det { Some((.., want)) => want.unwrap_or(scale * 4.0), None => scale };
-    let mut s_iso = (rx / cw).min((ry - if sec.is_some() || det.is_some() { 8.0 } else { 0.0 }) / ch).min(cap) * 0.92;
+    // balloons on the isometric view need a ring of free space around it
+    let ring = if sec.is_none() && det.is_none() && wants.iter().any(|b| b.view.is_none() || b.view == Some(3)) && ((rx - 2.0 * RING) / cw).min((ry - 2.0 * RING) / ch).min(cap) * 0.92 > scale * 0.15 { RING } else { 0.0 };
+    let mut s_iso = ((rx - 2.0 * ring) / cw).min((ry - 2.0 * ring - if sec.is_some() || det.is_some() { 8.0 } else { 0.0 }) / ch).min(cap) * 0.92;
+    let mut iso_at = None;
     if det.is_some() {
         s_iso = std_scales.iter().copied().find(|x| *x <= s_iso / 0.92).unwrap_or(s_iso);
         s_iso = s_iso.max(scale);
@@ -159,7 +180,10 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
                 sh.items.push(Item::Circle("dim", q, r * scale));
                 sh.items.push(Item::Text([q[0] + r * scale + 1.5, q[1] + r * scale * 0.5 + 1.4], 4.0, "B".into(), "start", 0.0));
             }
-            None => put(&mut sh, &views[3], ix, iy, s_iso, false),
+            None => {
+                put(&mut sh, &views[3], ix, iy, s_iso, false);
+                iso_at = Some((ix, iy, s_iso));
+            }
             Some((v, hatch, n, d)) => {
                 put(&mut sh, v, ix, iy, s_iso, false);
                 let t = |p: [f64; 2]| [ix + (p[0] - v.lo[0]) * s_iso, iy + (v.hi[1] - p[1]) * s_iso];
@@ -197,11 +221,31 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", num(fh)));
     dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", num(th)));
     let fit = opts["hole_fit"].as_str().unwrap_or("");
+    // centre marks on circles always, axes of turned faces on parts: unless told otherwise
+    let part = comps.iter().all(|c| c == top);
+    let (marks, axes_on) = match &opts["centerlines"] {
+        Value::Null => (true, part),
+        Value::Bool(b) => (*b, *b),
+        _ => return Err("'centerlines' is true or false".into()),
+    };
     for (i, x, y) in place {
-        holes(&mut sh, &views[i], x, y, scale, fit);
+        holes(&mut sh, &views[i], x, y, scale, fit, marks);
+        if axes_on {
+            axes(&mut sh, &shapes, &views[i], x, y, scale);
+        }
     }
     annotate(&mut sh, opts, &views, &place, scale, first_angle)?;
-    roughness(&mut sh, opts);
+    if !wants.is_empty() {
+        let mut at: Vec<(usize, f64, f64, f64)> = place.iter().map(|(i, x, y)| (*i, *x, *y, scale)).collect();
+        if let Some((x, y, s)) = iso_at {
+            at.push((3, x, y, s));
+        }
+        balloons(&mut sh, &wants, &rows, snap, &shapes, &comps, &views, &at)?;
+    }
+    if bom_table {
+        table(&mut sh, snap, &rows);
+    }
+    roughness(&mut sh, opts, tab_h);
     title(&mut sh, snap, top, opts, l.len());
     Ok(sh)
 }
@@ -309,7 +353,7 @@ fn dim_v(sh: &mut Sheet, x: f64, a: f64, b: f64, off: f64, t: &str) {
 }
 
 /// Notes such as "4x ⌀5.5" for groups of equal visible circles, with centre marks.
-fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str) {
+fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str, marks: bool) {
     let mut g: std::collections::BTreeMap<i64, Vec<[f64; 2]>> = Default::default();
     for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
         let c = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s];
@@ -322,7 +366,7 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str) {
     for (i, (k, mut c)) in g.into_iter().rev().take(6).enumerate() {
         let d = k as f64 / 1000.0;
         let r = d / 2.0 * s;
-        for q in &c {
+        for q in c.iter().filter(|_| marks) {
             let m = r + 1.5;
             sh.items.push(Item::Path("center", vec![[q[0] - m, q[1]], [q[0] + m, q[1]]], false));
             sh.items.push(Item::Path("center", vec![[q[0], q[1] - m], [q[0], q[1] + m]], false));
@@ -341,6 +385,302 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str) {
         sh.items.push(Item::Path("dim", vec![tip, [ex, ey], [ex + 15.0, ey]], false));
         sh.items.push(Item::Arrow(tip, [-dx / n, -dy / n]));
         sh.items.push(Item::Text([ex + 1.0, ey - 0.9], 3.0, t, "start", 0.0));
+    }
+}
+
+/// Height of a row of the parts list on the sheet.
+const TAB_ROW: f64 = 6.0;
+/// Free space kept around the isometric view when it carries balloons.
+const RING: f64 = 17.0;
+/// Radius of a balloon.
+const BALLOON_R: f64 = 4.5;
+
+/// One balloon asked for: the component, the view (0 front, 1 top, 2 side, 3 iso; None: the isometric view when it
+/// is drawn, else the front), and where its leader starts, when given.
+pub struct Want {
+    comp: String,
+    view: Option<usize>,
+    at: Option<DVec3>,
+}
+
+/// Reads `balloons`: true or "auto" for one balloon per part, or a list [{component, view, at}].
+fn balloon_requests(snap: &Snap, opts: &Value, rows: &[crate::export::BomRow]) -> R<Vec<Want>> {
+    let names = || rows.iter().map(|r| snap.view.comps[&r.comp].name.clone()).collect::<Vec<_>>().join(", ");
+    match &opts["balloons"] {
+        Value::Null | Value::Bool(false) => Ok(vec![]),
+        Value::Bool(true) => Ok(rows.iter().map(|r| Want { comp: r.comp.clone(), view: None, at: None }).collect()),
+        Value::String(s) if s == "auto" => Ok(rows.iter().map(|r| Want { comp: r.comp.clone(), view: None, at: None }).collect()),
+        Value::Array(l) => {
+            let mut out: Vec<Want> = vec![];
+            for b in l {
+                let n = b["component"].as_str().ok_or_else(|| format!("each balloon needs 'component': one of {}", names()))?;
+                let r = rows
+                    .iter()
+                    .find(|r| r.comp == n || snap.view.comps[&r.comp].name.eq_ignore_ascii_case(n))
+                    .ok_or_else(|| format!("'{n}' is not a part on this drawing: {}", names()))?;
+                let view = match b["view"].as_str() {
+                    None => None,
+                    Some("iso") => Some(3),
+                    Some(_) => Some(view_index(b, true).or_else(|_| view_index(b, false)).map_err(|_| format!("there is no '{}' view for balloons: front, top, side or iso", b["view"].as_str().unwrap_or("")))?),
+                };
+                let at = match &b["at"] {
+                    Value::Null => None,
+                    v => Some(crate::geo::vec3(v).ok_or("a balloon's 'at' is a point [x,y,z] on the part")?),
+                };
+                out.push(Want { comp: r.comp.clone(), view, at });
+            }
+            Ok(out)
+        }
+        _ => Err("'balloons' is true, \"auto\" or a list [{component, view, at}]".into()),
+    }
+}
+
+/// A point of a part that the viewer sees, in the coordinates of the view: rays along the view direction over a
+/// grid on the part's outline, the hit nearest the middle of the part wins. None when other parts hide it.
+fn seen_point(shapes: &[Shape], comps: &[String], comp: &str, f: &Frame) -> Option<[f64; 2]> {
+    struct Box2 {
+        lo: [f64; 2],
+        hi: [f64; 2],
+        mid: [f64; 2],
+        near: f64,
+    }
+    let boxes: Vec<Box2> = shapes
+        .iter()
+        .map(|s| {
+            let p = s.props();
+            let (mut lo, mut hi, mut near) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2], f64::NEG_INFINITY);
+            for i in 0..8 {
+                let c = DVec3::new(if i & 1 == 0 { p.min.x } else { p.max.x }, if i & 2 == 0 { p.min.y } else { p.max.y }, if i & 4 == 0 { p.min.z } else { p.max.z });
+                let q = to2(f, c);
+                lo = [lo[0].min(q[0]), lo[1].min(q[1])];
+                hi = [hi[0].max(q[0]), hi[1].max(q[1])];
+                near = near.max(c.dot(f.z));
+            }
+            Box2 { lo, hi, mid: to2(f, p.com), near }
+        })
+        .collect();
+    let front = boxes.iter().map(|b| b.near).fold(f64::NEG_INFINITY, f64::max) + 10.0;
+    let mut best: Option<(f64, [f64; 2])> = None;
+    for (_, b) in boxes.iter().enumerate().filter(|(i, _)| comps[*i] == comp) {
+        let n = 9;
+        for a in 0..n {
+            for c in 0..n {
+                let u = b.lo[0] + (b.hi[0] - b.lo[0]) * (0.1 + 0.8 * a as f64 / (n - 1) as f64);
+                let v = b.lo[1] + (b.hi[1] - b.lo[1]) * (0.1 + 0.8 * c as f64 / (n - 1) as f64);
+                let o = f.x * u + f.y * v + f.z * front;
+                let mut hit: Option<(f64, usize)> = None;
+                for (j, bj) in boxes.iter().enumerate() {
+                    if u < bj.lo[0] || u > bj.hi[0] || v < bj.lo[1] || v > bj.hi[1] {
+                        continue;
+                    }
+                    if let Some((d, ..)) = shapes[j].ray(o, -f.z) {
+                        if hit.is_none_or(|h| d < h.0) {
+                            hit = Some((d, j));
+                        }
+                    }
+                }
+                if let Some((_, j)) = hit.filter(|h| comps[h.1] == comp) {
+                    let k = (u - boxes[j].mid[0]).hypot(v - boxes[j].mid[1]);
+                    if best.is_none_or(|x| k < x.0) {
+                        best = Some((k, [u, v]));
+                    }
+                }
+            }
+        }
+        if best.is_some() {
+            // the first placed piece that shows is enough
+            break;
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Item numbers in circles around a view, each with a leader to a dot on its part. The balloons stand on an
+/// ellipse around the view, in the order of the angles of their dots seen from the middle of the view, pushed
+/// apart until they no longer touch: leaders in the same order do not cross.
+#[allow(clippy::too_many_arguments)]
+fn balloons(sh: &mut Sheet, wants: &[Want], rows: &[crate::export::BomRow], snap: &Snap, shapes: &[Shape], comps: &[String], views: &[View], at: &[(usize, f64, f64, f64)]) -> R<()> {
+    let default = if at.iter().any(|a| a.0 == 3) { 3 } else { 0 };
+    let names = ["front", "top", "side", "iso"];
+    for k in 0..4 {
+        let mine: Vec<&Want> = wants.iter().filter(|w| w.view.unwrap_or(default) == k).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let Some(&(_, x, y, s)) = at.iter().find(|a| a.0 == k) else {
+            return Err("the isometric view is not on this sheet (a section or detail view takes its place, or there is no room): put the balloons on view front, top or side".into());
+        };
+        let v = &views[k];
+        let f = view_frame(v.name);
+        let t = |p: [f64; 2]| [x + (p[0] - v.lo[0]) * s, y + (v.hi[1] - p[1]) * s];
+        let mut dots: Vec<(f64, [f64; 2], usize, &str)> = vec![];
+        let c = [x + (v.hi[0] - v.lo[0]) * s / 2.0, y + (v.hi[1] - v.lo[1]) * s / 2.0];
+        for w in mine {
+            let row = rows.iter().find(|r| r.comp == w.comp).expect("checked");
+            if dots.iter().any(|d| d.2 == row.item) {
+                continue;
+            }
+            let p = match w.at {
+                Some(p) => Some(to2(&f, p)),
+                None => seen_point(shapes, comps, &w.comp, &f),
+            };
+            let name = &snap.view.comps[&w.comp].name;
+            let Some(p) = p else {
+                sh.notes.push(format!("{name} (item {}) is hidden by other parts in the {} view: give its balloon another view or 'at'", row.item, names[k]));
+                continue;
+            };
+            let q = t(p);
+            let a = (q[1] - c[1]).atan2(q[0] - c[0]);
+            dots.push((a, q, row.item, &w.comp));
+        }
+        dots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let off = if k == 3 { 11.5 } else { 16.0 };
+        let (ea, eb) = ((v.hi[0] - v.lo[0]) * s / 2.0 + off, (v.hi[1] - v.lo[1]) * s / 2.0 + off);
+        let n = dots.len();
+        let gap = ((2.0 * BALLOON_R + 2.0) / ea.min(eb)).min(std::f64::consts::TAU / n.max(1) as f64);
+        let mut ang: Vec<f64> = dots.iter().map(|d| d.0).collect();
+        for _ in 0..200 {
+            let mut moved = false;
+            for i in 0..n {
+                if n < 2 {
+                    break;
+                }
+                let j = (i + 1) % n;
+                let mut d = ang[j] - ang[i];
+                if j == 0 {
+                    d += std::f64::consts::TAU;
+                }
+                if d < gap - 1e-9 {
+                    let e = (gap - d) / 2.0;
+                    ang[i] -= e;
+                    ang[j] += e;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        let (lo, hi) = (7.2 + BALLOON_R + 1.0, [sh.w - 7.2 - BALLOON_R - 1.0, sh.h - 7.2 - BALLOON_R - 1.0]);
+        for (i, (_, q, item, comp)) in dots.iter().enumerate() {
+            let b = [(c[0] + ea * ang[i].cos()).clamp(lo, hi[0]), (c[1] + eb * ang[i].sin()).clamp(lo, hi[1])];
+            let (dx, dy) = (b[0] - q[0], b[1] - q[1]);
+            let l = dx.hypot(dy).max(1e-9);
+            sh.items.push(Item::Path("balloon", vec![*q, [b[0] - dx / l * BALLOON_R, b[1] - dy / l * BALLOON_R]], false));
+            sh.items.push(Item::Dot("balloon", *q, 0.5));
+            sh.items.push(Item::Balloon(b, BALLOON_R, *item));
+            sh.balloons.push(serde_json::json!({"item": item, "component": comp, "name": snap.view.comps[*comp].name, "view": names[k]}));
+        }
+    }
+    sh.balloons.sort_by_key(|b| b["item"].as_u64());
+    Ok(())
+}
+
+/// Axes of turned faces seen from the side: a long dash dot line along each cylinder or cone, 2.5 mm past its ends.
+/// Faces that go less than half way round (fillets) get none; one line where several faces share an axis.
+fn axes(sh: &mut Sheet, shapes: &[Shape], v: &View, x: f64, y: f64, s: f64) {
+    let f = view_frame(v.name);
+    let mut lines: Vec<([f64; 2], [f64; 2])> = vec![];
+    for sp in shapes {
+        let topo = sp.topo();
+        for fc in topo.faces.iter().filter(|fc| fc.kind == "cylinder" || fc.kind == "cone") {
+            let (Some(ax), Some(o)) = (fc.axis, fc.origin) else { continue };
+            let ax = ax.normalize();
+            if ax.dot(f.z).abs() > 0.02 {
+                continue;
+            }
+            let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
+            let mut radii = vec![];
+            for e in fc.edges.iter().filter_map(|i| topo.edges.get(*i)) {
+                for p in [Some(e.start), Some(e.end), Some(e.mid), e.origin.filter(|_| e.kind == "circle")].into_iter().flatten() {
+                    let t = (p - o).dot(ax);
+                    t0 = t0.min(t);
+                    t1 = t1.max(t);
+                }
+                if e.kind == "circle" {
+                    radii.extend(e.radius);
+                }
+            }
+            let len = t1 - t0;
+            if !(len > 1e-6) {
+                continue;
+            }
+            // how far round the face goes, from its area
+            let r = if radii.is_empty() { fc.radius.unwrap_or(0.0) } else { radii.iter().sum::<f64>() / radii.len() as f64 };
+            let dr = if radii.len() >= 2 { radii.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - radii.iter().cloned().fold(f64::INFINITY, f64::min) } else { 0.0 };
+            if r <= 0.0 || fc.area / (r * len.hypot(dr)) < 3.0 {
+                continue;
+            }
+            let (a, b) = (to2(&f, o + ax * t0), to2(&f, o + ax * t1));
+            // one line per axis
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let dl = d[0].hypot(d[1]);
+            let u = [d[0] / dl, d[1] / dl];
+            let tol = 1e-3 * (v.hi[0] - v.lo[0]).max(v.hi[1] - v.lo[1]).max(1.0);
+            let same = lines.iter().position(|(p, q)| {
+                let w = [q[0] - p[0], q[1] - p[1]];
+                let off = |z: [f64; 2]| ((z[0] - p[0]) * u[1] - (z[1] - p[1]) * u[0]).abs();
+                (w[0] * u[1] - w[1] * u[0]).abs() < tol * 10.0 && off(a) < tol && off(b) < tol
+            });
+            match same {
+                Some(i) => {
+                    let (p, q) = lines[i];
+                    let pr = |z: [f64; 2]| (z[0] - p[0]) * u[0] + (z[1] - p[1]) * u[1];
+                    let ts = [pr(p), pr(q), pr(a), pr(b)];
+                    let (lo, hi) = (ts.iter().cloned().fold(f64::INFINITY, f64::min), ts.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+                    lines[i] = ([p[0] + u[0] * lo, p[1] + u[1] * lo], [p[0] + u[0] * hi, p[1] + u[1] * hi]);
+                }
+                None => lines.push((a, b)),
+            }
+        }
+    }
+    let t = |p: [f64; 2]| [x + (p[0] - v.lo[0]) * s, y + (v.hi[1] - p[1]) * s];
+    for (a, b) in lines {
+        let (p, q) = (t(a), t(b));
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let l = dx.hypot(dy);
+        if l < 1.0 {
+            continue;
+        }
+        let (ex, ey) = (dx / l * 2.5, dy / l * 2.5);
+        sh.items.push(Item::Path("center", vec![[p[0] - ex, p[1] - ey], [q[0] + ex, q[1] + ey]], false));
+    }
+}
+
+/// The parts list above the title block: header at the bottom, item 1 just above it, as ISO 7573 has it.
+fn table(sh: &mut Sheet, snap: &Snap, rows: &[crate::export::BomRow]) {
+    let (w, bottom) = (sh.w - 7.2, sh.h - 7.2 - 36.0);
+    let x = w - 120.0;
+    let top = bottom - TAB_ROW * (rows.len() + 1) as f64;
+    let cols = [(0.0, "item", 12.0), (12.0, "name", 46.0), (58.0, "qty", 12.0), (70.0, "material", 28.0), (98.0, "mass", 22.0)];
+    sh.items.push(Item::Path("frame", vec![[x, top], [w, top], [w, bottom], [x, bottom]], true));
+    for (cx, ..) in cols.iter().skip(1) {
+        sh.items.push(Item::Path("dim", vec![[x + cx, top], [x + cx, bottom]], false));
+    }
+    let fit = |t: String, width: f64, h: f64| {
+        let n = ((width - 2.0) / (h * 0.55)).floor().max(1.0) as usize;
+        if t.chars().count() > n { t.chars().take(n.saturating_sub(1)).collect::<String>() + "\u{2026}" } else { t }
+    };
+    for i in 0..=rows.len() {
+        let yb = bottom - TAB_ROW * i as f64;
+        if i > 0 {
+            sh.items.push(Item::Path(if i == 1 { "frame" } else { "dim" }, vec![[x, yb], [w, yb]], false));
+        }
+        let cells: Vec<String> = if i == 0 {
+            vec!["Item".into(), "Name".into(), "Qty".into(), "Material".into(), "Mass".into()]
+        } else {
+            let r = &rows[i - 1];
+            let c = &snap.view.comps[&r.comp];
+            let mass = r.mass.map_or("-".into(), |g| if g >= 1000.0 { format!("{} kg", num(g / 1000.0)) } else { format!("{} g", num(g)) });
+            vec![r.item.to_string(), c.name.clone(), r.quantity.to_string(), if c.material.is_empty() { "-".into() } else { c.material.clone() }, mass]
+        };
+        let h = if i == 0 { 2.4 } else { 2.8 };
+        for ((cx, _, cw), t) in cols.iter().zip(cells) {
+            let centred = matches!(*cx as i64, 0 | 58);
+            let t = fit(t, *cw, h);
+            let px = if centred { x + cx + cw / 2.0 } else { x + cx + 1.5 };
+            sh.items.push(Item::Text([px, yb - TAB_ROW / 2.0 + h * 0.36], h, t, if centred { "middle" } else { "start" }, 0.0));
+        }
     }
 }
 
@@ -564,13 +904,13 @@ fn symbol(sh: &mut Sheet, sym: &str, c: [f64; 2]) {
 }
 
 /// The general surface finish, as the check mark with Ra above the title block.
-fn roughness(sh: &mut Sheet, opts: &Value) {
+fn roughness(sh: &mut Sheet, opts: &Value, lift: f64) {
     let t = match &opts["roughness"] {
         Value::Number(n) => format!("Ra {}", num(n.as_f64().unwrap_or(0.0))),
         Value::String(t) if !t.is_empty() => t.clone(),
         _ => return,
     };
-    let (x, y) = (sh.w - 7.2 - 118.0, sh.h - 7.2 - 36.0 - 3.0);
+    let (x, y) = (sh.w - 7.2 - 118.0, sh.h - 7.2 - 36.0 - 3.0 - lift);
     sh.items.push(Item::Path("visible", vec![[x, y - 4.0], [x + 2.2, y], [x + 7.0, y - 9.5], [x + 22.0, y - 9.5]], false));
     sh.items.push(Item::Text([x + 8.0, y - 10.6], 3.2, t, "start", 0.0));
     // (✓): every other surface the same
@@ -643,7 +983,9 @@ fn style(k: &str) -> (&'static str, f64, &'static str) {
         "frame" => ("#101418", 0.6, ""),
         "hidden" => ("#7a828e", 0.22, "2 1.2"),
         "smooth" => ("#a8b0bb", 0.18, ""),
-        "center" => ("#3b6fd0", 0.15, "4 1 1 1"),
+        // long dash, dot: axes and centre marks (ISO 128 type 04)
+        "center" => ("#3b6fd0", 0.15, "6 1.2 0.6 1.2"),
+        "balloon" => ("#101418", 0.25, ""),
         _ => ("#2c4c86", 0.18, ""),
     }
 }
@@ -673,6 +1015,14 @@ impl Sheet {
                     let rot = if *r != 0.0 { format!(" transform=\"rotate({r} {:.3} {:.3})\"", p[0], p[1]) } else { String::new() };
                     o += &format!("<text x=\"{:.3}\" y=\"{:.3}\" font-size=\"{h}\" text-anchor=\"{a}\" fill=\"#1b2a44\"{rot}>{t}</text>\n", p[0], p[1]);
                 }
+                Item::Dot(k, c, r) => {
+                    let (s, ..) = style(k);
+                    o += &format!("<circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{r:.3}\" fill=\"{s}\"/>\n", c[0], c[1]);
+                }
+                Item::Balloon(c, r, n) => {
+                    let (s, w, _) = style("balloon");
+                    o += &format!("<g class=\"balloon\" data-item=\"{n}\"><circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"{r:.3}\" fill=\"#fff\" stroke=\"{s}\" stroke-width=\"{w}\"/><text x=\"{:.3}\" y=\"{:.3}\" font-size=\"{:.2}\" text-anchor=\"middle\" fill=\"#1b2a44\">{n}</text></g>\n", c[0], c[1], c[0], c[1] + r * 0.36, r * 0.9);
+                }
                 Item::Arrow(p, d) => {
                     let (l, w) = (2.4, 0.42);
                     let b = [p[0] - d[0] * l, p[1] - d[1] * l];
@@ -690,7 +1040,14 @@ impl Sheet {
             match i {
                 Item::Path(k, p, closed) => d.poly(k, &p.iter().map(|q| [q[0], self.h - q[1]]).collect::<Vec<_>>(), *closed),
                 Item::Circle(k, c, r) => d.circle(k, [c[0], self.h - c[1]], *r),
-                Item::Text(p, h, t, _, r) => d.text([p[0], self.h - p[1]], *h, t, -*r),
+                Item::Text(p, h, t, _, r) => d.text("dim", [p[0], self.h - p[1]], *h, t, -*r),
+                Item::Dot(k, c, r) => d.circle(k, [c[0], self.h - c[1]], *r),
+                Item::Balloon(c, r, n) => {
+                    d.circle("balloon", [c[0], self.h - c[1]], *r);
+                    let t = n.to_string();
+                    let h = r * 0.9;
+                    d.text("balloon", [c[0] - t.len() as f64 * h * 0.3, self.h - c[1] - h * 0.36], h, &t, 0.0);
+                }
                 Item::Arrow(p, v) => d.poly("dim", &[[p[0] - v[0] * 2.4 - v[1] * 0.4, self.h - (p[1] - v[1] * 2.4 + v[0] * 0.4)], [p[0], self.h - p[1]], [p[0] - v[0] * 2.4 + v[1] * 0.4, self.h - (p[1] - v[1] * 2.4 - v[0] * 0.4)]], false),
             }
         }
@@ -715,11 +1072,7 @@ impl Sheet {
                 }
                 Item::Circle(kd, c, r) => {
                     let (cc, w, d) = style(kd);
-                    let (cx, cy, q) = (c[0], y(c[1]), r * 0.5522847);
-                    s += &format!("{} RG {w} w [{d}] 0 d {:.3} {cy:.3} m ", col(cc), cx + r);
-                    for (a, b, e, f, g, h) in [(cx + r, cy + q, cx + q, cy + r, cx, cy + r), (cx - q, cy + r, cx - r, cy + q, cx - r, cy), (cx - r, cy - q, cx - q, cy - r, cx, cy - r), (cx + q, cy - r, cx + r, cy - q, cx + r, cy)] {
-                        s += &format!("{a:.3} {b:.3} {e:.3} {f:.3} {g:.3} {h:.3} c ");
-                    }
+                    s += &format!("{} RG {w} w [{d}] 0 d {}", col(cc), circle_path(c[0], y(c[1]), *r));
                     s += "S\n";
                 }
                 Item::Text(p, h, t, a, r) => {
@@ -729,6 +1082,20 @@ impl Sheet {
                     let dx = match *a { "middle" => -w / 2.0, "end" => -w, _ => 0.0 };
                     let (sn, cs) = (-r).to_radians().sin_cos();
                     s += &format!("BT 0.1 0.16 0.27 rg /F1 {h} Tf {cs:.4} {sn:.4} {:.4} {cs:.4} {:.3} {:.3} Tm ({enc}) Tj ET\n", -sn, p[0] + dx * cs, y(p[1]) + dx * sn);
+                }
+                Item::Dot(kd, c, r) => {
+                    let (cc, ..) = style(kd);
+                    s += &format!("{} rg {}", col(cc), circle_path(c[0], y(c[1]), *r));
+                    s += "f\n";
+                }
+                Item::Balloon(c, r, n) => {
+                    let (cc, w, _) = style("balloon");
+                    s += &format!("1 1 1 rg {} RG {w} w [] 0 d {}", col(cc), circle_path(c[0], y(c[1]), *r));
+                    s += "B\n";
+                    let t = n.to_string();
+                    let h = r * 0.9;
+                    let dx = -(t.len() as f64) * h * 0.52 / 2.0;
+                    s += &format!("BT 0.1 0.16 0.27 rg /F1 {h:.3} Tf 1 0 0 1 {:.3} {:.3} Tm ({t}) Tj ET\n", c[0] + dx, y(c[1]) - h * 0.36);
                 }
                 Item::Arrow(p, d) => {
                     let (l, w) = (2.4, 0.42);
@@ -758,34 +1125,58 @@ impl Sheet {
     }
 }
 
+/// A circle as four Bézier curves in PDF path operators, not yet stroked or filled.
+fn circle_path(cx: f64, cy: f64, r: f64) -> String {
+    let q = r * 0.5522847;
+    let mut s = format!("{:.3} {cy:.3} m ", cx + r);
+    for (a, b, e, f, g, h) in [(cx + r, cy + q, cx + q, cy + r, cx, cy + r), (cx - q, cy + r, cx - r, cy + q, cx - r, cy), (cx - r, cy - q, cx - q, cy - r, cx, cy - r), (cx + q, cy - r, cx + r, cy - q, cx + r, cy)] {
+        s += &format!("{a:.3} {b:.3} {e:.3} {f:.3} {g:.3} {h:.3} c ");
+    }
+    s
+}
+
+/// DXF layer of a kind of line: axes and centre marks on CENTER, item numbers and their leaders on BALLOON.
+fn layer(k: &str) -> &str {
+    match k {
+        "center" => "CENTER",
+        "balloon" => "BALLOON",
+        k => k,
+    }
+}
+
 struct Dxf(String);
 impl Dxf {
     fn new() -> Dxf {
-        let mut s = String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n6\n");
-        for (n, c) in [("visible", 7), ("hidden", 8), ("smooth", 9), ("center", 5), ("dim", 3), ("frame", 7)] {
+        let mut s = String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n7\n");
+        for (n, c) in [("visible", 7), ("hidden", 8), ("smooth", 9), ("CENTER", 5), ("dim", 3), ("frame", 7), ("BALLOON", 1)] {
             s += &format!("0\nLAYER\n2\n{n}\n70\n0\n62\n{c}\n6\nCONTINUOUS\n");
         }
         Dxf(s + "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n")
     }
     fn line(&mut self, k: &str, a: [f64; 2], b: [f64; 2]) {
+        let k = layer(k);
         self.0 += &format!("0\nLINE\n8\n{k}\n10\n{:.6}\n20\n{:.6}\n30\n0\n11\n{:.6}\n21\n{:.6}\n31\n0\n", a[0], a[1], b[0], b[1]);
     }
     fn poly(&mut self, k: &str, p: &[[f64; 2]], closed: bool) {
         if p.len() == 2 {
             return self.line(k, p[0], p[1]);
         }
+        let k = layer(k);
         self.0 += &format!("0\nPOLYLINE\n8\n{k}\n66\n1\n10\n0\n20\n0\n30\n0\n70\n{}\n", closed as i32);
         p.iter().for_each(|q| self.0 += &format!("0\nVERTEX\n8\n{k}\n10\n{:.6}\n20\n{:.6}\n30\n0\n", q[0], q[1]));
         self.0 += &format!("0\nSEQEND\n8\n{k}\n");
     }
     fn circle(&mut self, k: &str, c: [f64; 2], r: f64) {
+        let k = layer(k);
         self.0 += &format!("0\nCIRCLE\n8\n{k}\n10\n{:.6}\n20\n{:.6}\n30\n0\n40\n{r:.6}\n", c[0], c[1]);
     }
     fn arc(&mut self, k: &str, c: [f64; 2], r: f64, a0: f64, a1: f64) {
+        let k = layer(k);
         self.0 += &format!("0\nARC\n8\n{k}\n10\n{:.6}\n20\n{:.6}\n30\n0\n40\n{r:.6}\n50\n{:.6}\n51\n{:.6}\n", c[0], c[1], a0.to_degrees().rem_euclid(360.0), a1.to_degrees().rem_euclid(360.0));
     }
-    fn text(&mut self, p: [f64; 2], h: f64, t: &str, rot: f64) {
-        self.0 += &format!("0\nTEXT\n8\ndim\n10\n{:.6}\n20\n{:.6}\n30\n0\n40\n{h}\n1\n{}\n50\n{rot}\n", p[0], p[1], t.replace('\u{2300}', "%%c"));
+    fn text(&mut self, k: &str, p: [f64; 2], h: f64, t: &str, rot: f64) {
+        let k = layer(k);
+        self.0 += &format!("0\nTEXT\n8\n{k}\n10\n{:.6}\n20\n{:.6}\n30\n0\n40\n{h}\n1\n{}\n50\n{rot}\n", p[0], p[1], t.replace('\u{2300}', "%%c"));
     }
     fn end(self) -> String {
         self.0 + "0\nENDSEC\n0\nEOF\n"

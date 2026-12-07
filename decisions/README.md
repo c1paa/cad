@@ -55,3 +55,4 @@
 | [0014](0014-faer-binary-size-accepted.md) | +2 МБ от `faer` допустимо, разреженный путь без cargo-фичи | accepted |
 | [0015](0015-managed-mac-cargo-wrapper.md) | На управляемом Mac cargo через `OBJC2_PATCHED=1 scripts/cargo.sh` | accepted |
 | [0016](0016-sketch-snaps-and-autoconstraints.md) | Привязки при рисовании эскиза (касание, середина, шаг 15°, H/V) сразу создают ограничения | proposed |
+| [0021](0021-drawing-balloons-centerlines.md) | Позиции на чертеже нумеруются как в `bom`; осевые и выноски на слоях `CENTER`, `BALLOON` | proposed |
