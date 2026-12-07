@@ -10,7 +10,8 @@ use crate::sketch::Items;
 use glam::{DQuat, DVec3};
 use roxmltree::Node;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -31,6 +32,8 @@ struct Fc<'a> {
     /// spreadsheet aliases and their expressions
     params: Vec<(String, String)>,
     sheets: Vec<String>,
+    /// per sketch label: constraint kinds that were not carried over, and how many
+    lost: RefCell<BTreeMap<String, BTreeMap<String, usize>>>,
 }
 
 impl<'a> Obj<'a> {
@@ -85,6 +88,18 @@ impl<'a> Obj<'a> {
 }
 
 impl Fc<'_> {
+    /// Constraint kinds that did not come over, summed over the sketches; each sketch also gets a note.
+    fn lost_report(&self, notes: &mut Vec<String>) -> BTreeMap<String, usize> {
+        let mut all = BTreeMap::new();
+        for (k, m) in self.lost.borrow().iter().filter(|x| !x.1.is_empty()) {
+            let l: Vec<String> = m.iter().map(|(t, n)| format!("{t} x{n}")).collect();
+            notes.push(format!("{k}: constraints that were not carried over: {}; the sketch keeps the drawn shape, add them again if it must stay fixed", l.join(", ")));
+            for (t, n) in m {
+                *all.entry(t.clone()).or_insert(0) += n;
+            }
+        }
+        all
+    }
     fn get(&self, n: &str) -> Option<&Obj<'_>> {
         self.by.get(n).map(|i| &self.objs[*i])
     }
@@ -142,7 +157,7 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, by: &str, into: Option
             Some(Obj { name: n.into(), ty: o.attribute("type").unwrap_or("").into(), props: p })
         })
         .collect();
-    let mut fc = Fc { by: objs.iter().enumerate().map(|(i, o)| (o.name.clone(), i)).collect(), objs, files, params: vec![], sheets: vec![] };
+    let mut fc = Fc { by: objs.iter().enumerate().map(|(i, o)| (o.name.clone(), i)).collect(), objs, files, params: vec![], sheets: vec![], lost: RefCell::default() };
     for o in fc.objs.iter().filter(|o| o.ty == "Spreadsheet::Sheet") {
         fc.sheets.push(o.name.clone());
         fc.sheets.push(o.label().to_string());
@@ -191,7 +206,8 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, by: &str, into: Option
                 "PartDesign::Body" => !o.links("Group").is_empty() || o.props.contains_key("BaseFeature"),
                 t => (solid(o) || t.starts_with("Part::")) && !t.contains("2DObject") && !body_of.contains_key(&o.name) && !used.contains(&o.name) && t != "Part::Part2DObject" && t != "Part::Offset2D",
             })
-            .filter(|o| o.ty == "PartDesign::Body" || fc.shape(o).is_some_and(|s| s.solid_count() > 0))
+            // a flat "solid" of no volume (old Draft files have them) is no part
+            .filter(|o| o.ty == "PartDesign::Body" || fc.shape(o).is_some_and(|s| s.solid_count() > 0 && s.props().volume.abs() > 1e-9))
             .collect();
         if tops.is_empty() && fc.objs.iter().any(|o| o.ty == "Sketcher::SketchObject") {
             // a file of sketches only
@@ -203,8 +219,9 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, by: &str, into: Option
                     r.notes.push(format!("{}: {m}", o.label()));
                 }
             }
-            let (n, _, notes) = r.store(&mut b);
-            return Ok((b.sets, json!({"features": n, "components": [{"id": c, "name": stem}], "notes": notes})));
+            let (n, _, mut notes) = r.store(&mut b);
+            let lost = fc.lost_report(&mut notes);
+            return Ok((b.sets, json!({"features": n, "components": [{"id": c, "name": stem}], "notes": notes, "lost_constraints": lost})));
         }
         if tops.is_empty() {
             return Err("the FreeCAD document has no solid parts".into());
@@ -257,13 +274,18 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, by: &str, into: Option
             total += n;
             repl += k;
             notes.extend(nt);
-            comps.push(json!({"id": c, "name": o.label(), "features": n, "replaced_by_geometry": k, "matches_original": verified}));
+            let mut cj = json!({"id": c, "name": o.label(), "features": n, "replaced_by_geometry": k, "matches_original": verified});
+            if let Some(w) = &want {
+                cj["original_volume_mm3"] = json!(round(w.props().volume));
+            }
+            comps.push(cj);
             if !single {
                 let parent = into.clone().unwrap_or_else(|| ROOT.into());
                 b.instance(&parent, &c, o.label(), &place);
             }
         }
-        Ok((b.sets, json!({"features": total, "replaced_by_geometry": repl, "parameters": good.len(), "components": comps, "notes": notes})))
+        let lost = fc.lost_report(&mut notes);
+        Ok((b.sets, json!({"features": total, "replaced_by_geometry": repl, "parameters": good.len(), "components": comps, "notes": notes, "lost_constraints": lost})))
     })?;
     Ok(out)
 }
@@ -300,8 +322,16 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
             || g.descendants().any(|c| c.has_tag_name("GeoExtension") && c.attribute("geometryModeFlags").is_some_and(|f| f.len() > 1 && f.as_bytes()[f.len() - 2] == b'1'));
         let f = |n: &Node, k: &str| n.attribute(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
         let p = |x: f64, y: f64| json!([round(x), round(y)]);
+        let mut kind = None;
         let v = if let Some(l) = n("LineSegment") {
-            json!({"type": "line", "a": p(f(&l, "StartX"), f(&l, "StartY")), "b": p(f(&l, "EndX"), f(&l, "EndY"))})
+            let (a, e) = ((f(&l, "StartX"), f(&l, "StartY")), (f(&l, "EndX"), f(&l, "EndY")));
+            if (a.0 - e.0).hypot(a.1 - e.1) < 1e-9 {
+                // a line of no length (FreeCAD keeps them): its ends are one point
+                kind = Some("collapsed");
+                json!({"type": "point", "p": p(a.0, a.1), "construction": true})
+            } else {
+                json!({"type": "line", "a": p(a.0, a.1), "b": p(e.0, e.1)})
+            }
         } else if let Some(c) = n("Circle") {
             json!({"type": "circle", "c": p(f(&c, "CenterX"), f(&c, "CenterY")), "r": round(f(&c, "Radius"))})
         } else if let Some(c) = n("ArcOfCircle") {
@@ -332,11 +362,20 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
         if cst {
             v["construction"] = json!(true);
         }
-        ids.push((id.clone(), v["type"].as_str().unwrap_or("").into()));
+        ids.push((id.clone(), kind.unwrap_or(v["type"].as_str().unwrap_or("")).into()));
         ents.push((id, v));
     }
-    let cons = o.props.get("Constraints").map(|c| constraints(fc, o, *c, &ids, &r.scope)).unwrap_or_default();
     let fr = frame(&o.placement("Placement"));
+    // external geometry: GeoId -3, -4, ... in the order of the links
+    let mut ext: Vec<Option<(String, String)>> = vec![];
+    for (obj, sub) in o.links("ExternalGeometry") {
+        ext.push(external(fc, &obj, &sub, r, &fr).map(|(v, t)| {
+            let id = format!("e{}", ents.len() + 1);
+            ents.push((id.clone(), v));
+            (id, t.to_string())
+        }));
+    }
+    let cons = o.props.get("Constraints").map(|c| constraints(fc, o, *c, &ids, &ext, &r.scope)).unwrap_or_default();
     let on_face = o.links("AttachmentSupport").iter().chain(&o.links("Support")).any(|s| s.1.starts_with("Face"));
     let mut p = r.plane_for(&fr, on_face);
     let name = o.label().to_string();
@@ -345,15 +384,47 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
     Ok(id)
 }
 
-fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], scope: &crate::expr::Scope) -> Items {
+/// An edge of the model projected into the sketch, as FreeCAD's external geometry. Lines and circles in the sketch
+/// plane come over; their entity type tells the constraints how to name the ends.
+fn external(fc: &Fc, obj: &str, sub: &str, r: &Replay, fr: &Frame) -> Option<(Value, &'static str)> {
+    let i = sub.rsplit('.').next()?.strip_prefix("Edge")?.parse::<usize>().ok()?.checked_sub(1)?;
+    let e = fc.shape(fc.get(obj)?)?.topo().edges.get(i)?.clone();
+    let v = r.edge_like(e.mid, e.length)?;
+    let name = v["ref"].as_str()?;
+    let got = r.st.bodies.iter().flat_map(|b| b.shape.topo().edges.clone()).find(|x| x.name == name)?;
+    let flat = |d: Option<DVec3>| d.is_some_and(|d| d.cross(fr.z).length() < 1e-9);
+    let t = match e.kind.as_str() {
+        // the projection keeps the direction of the rebuilt edge, FreeCAD that of its own
+        "line" if got.start.distance(e.start) <= got.start.distance(e.end) => "ref-line",
+        "line" => "ref-line-reversed",
+        "circle" if flat(e.dir) => "ref-circle",
+        // which end FreeCAD calls the start depends on how it turned the arc: only the centre is safe
+        "arc" if flat(e.dir) => "ref-arc",
+        _ => return None,
+    };
+    Some((json!({"type": "ref", "ref": v}), t))
+}
+
+fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Option<(String, String)>], scope: &crate::expr::Scope) -> Items {
     let mut out: Items = vec![];
+    let mut lost: BTreeMap<String, usize> = BTreeMap::new();
+    let geo = |g: i64| -> Option<&(String, String)> {
+        if g <= -3 {
+            ext.get(usize::try_from(-g - 3).ok()?)?.as_ref()
+        } else {
+            ids.get(usize::try_from(g).ok()?)
+        }
+    };
     let pt = |g: i64, p: i64| -> Option<String> {
         if g == -1 || g == -2 {
             return (p == 1 || p == 3).then(|| "o".to_string());
         }
-        let (id, t) = ids.get(usize::try_from(g).ok()?)?;
+        let (id, t) = geo(g)?;
         Some(match (t.as_str(), p) {
-            ("point", _) => id.clone(),
+            ("point", _) | ("collapsed", 1 | 2) => id.clone(),
+            ("ref-line-reversed", 1) => format!("{id}.b"),
+            ("ref-line-reversed", 2) => format!("{id}.a"),
+            ("ref-circle" | "ref-arc", 1 | 2) => return None,
             (_, 1) => format!("{id}.a"),
             (_, 2) => format!("{id}.b"),
             (_, 3) => format!("{id}.c"),
@@ -364,7 +435,7 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], scope: &c
         match g {
             -1 => Some("x".into()),
             -2 => Some("y".into()),
-            g => ids.get(usize::try_from(g).ok()?).map(|x| x.0.clone()),
+            g => geo(g).filter(|x| x.1 != "collapsed").map(|x| x.0.clone()),
         }
     };
     for (i, c) in list.descendants().filter(|c| c.has_tag_name("Constrain")).enumerate() {
@@ -380,17 +451,22 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], scope: &c
             fc.expr(o, &[&idx, &named], v, scope)
         };
         let some = s > -2000;
+        let kind = g("Type") as i64;
         let mut push = |ty: &str, of: Vec<Option<String>>, v: Option<Value>| {
-            if let Some(of) = of.into_iter().collect::<Option<Vec<_>>>() {
-                let mut x = json!({"type": ty, "of": of});
-                if let Some(v) = v {
-                    x["value"] = v;
-                    if c.attribute("IsDriving") == Some("0") {
-                        x["driven"] = json!(true);
-                    }
+            let Some(of) = of.into_iter().collect::<Option<Vec<_>>>() else {
+                // a point or curve this importer does not know, such as an ellipse focus or an edge it could not project
+                let on_ext = [f, s, t].iter().any(|g| (-1999..=-3).contains(g));
+                *lost.entry(format!("{}{}", kind_name(kind), if on_ext { " on external geometry" } else { "" })).or_insert(0) += 1;
+                return;
+            };
+            let mut x = json!({"type": ty, "of": of});
+            if let Some(v) = v {
+                x["value"] = v;
+                if c.attribute("IsDriving") == Some("0") {
+                    x["driven"] = json!(true);
                 }
-                out.push((format!("c{}", out.len() + 1), x));
             }
+            out.push((format!("c{}", out.len() + 1), x));
         };
         let v = g("Value");
         match g("Type") as i64 {
@@ -404,7 +480,15 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], scope: &c
                 if fp != 0 && sp != 0 {
                     push("coincident", vec![pt(f, fp), pt(s, sp)], None);
                 }
-                push(if g("Type") as i64 == 5 { "tangent" } else { "perpendicular" }, vec![cv(f), cv(s)], None);
+                let round = |g: i64| geo(g).is_some_and(|x| matches!(x.1.as_str(), "arc" | "circle" | "ref-arc" | "ref-circle"));
+                let straight = |g: i64| g == -1 || g == -2 || geo(g).is_some_and(|x| x.1 == "line" || x.1.starts_with("ref-line"));
+                if kind == 10 && (round(f) && straight(s) || straight(f) && round(s)) {
+                    // a line square to a circle runs through its centre
+                    let (c, l) = if round(f) { (f, s) } else { (s, f) };
+                    push("coincident", vec![pt(c, 3), cv(l)], None);
+                } else {
+                    push(if kind == 5 { "tangent" } else { "perpendicular" }, vec![cv(f), cv(s)], None);
+                }
             }
             6 => {
                 if !some { push("distance", vec![cv(f)], Some(val(v))) } else { push("distance", vec![if fp == 0 { cv(f) } else { pt(f, fp) }, if sp == 0 { cv(s) } else { pt(s, sp) }], Some(val(v))) }
@@ -428,10 +512,18 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], scope: &c
             }
             17 => push("fix", vec![cv(f)], None),
             18 => push("diameter", vec![cv(f)], Some(val(v))),
-            _ => {}
+            0 => {}
+            k => *lost.entry(kind_name(k).to_string()).or_insert(0) += 1,
         }
     }
+    fc.lost.borrow_mut().insert(o.label().to_string(), lost);
     out
+}
+
+/// FreeCAD's names for its constraint kinds (Sketcher/App/Constraint.h, enum ConstraintType).
+fn kind_name(k: i64) -> &'static str {
+    const N: [&str; 20] = ["None", "Coincident", "Horizontal", "Vertical", "Parallel", "Tangent", "Distance", "DistanceX", "DistanceY", "Angle", "Perpendicular", "Radius", "Equal", "PointOnObject", "Symmetric", "InternalAlignment", "SnellsLaw", "Block", "Diameter", "Weight"];
+    usize::try_from(k).ok().and_then(|k| N.get(k)).copied().unwrap_or("Unknown")
 }
 
 // --- Part Design --------------------------------------------------------------------------------
@@ -463,7 +555,10 @@ fn chain(fc: &Fc, l: &[&Obj], r: &mut Replay, b: &mut Build) -> R<()> {
             }
             continue;
         }
-        let why = res.err().unwrap_or_else(|| format!("{} did not come out like the original", o.ty.trim_start_matches("PartDesign::")));
+        let why = res.err().unwrap_or_else(|| {
+            let v = want.as_ref().map(|w| w.props().volume).unwrap_or(0.0);
+            format!("{} did not come out like the original (volume {:.3} mm3, FreeCAD has {v:.3} mm3)", o.ty.trim_start_matches("PartDesign::"), r.volume())
+        });
         let w = want.ok_or_else(|| format!("{}: {why}", o.label()))?;
         // back to the state before, keeping sketches that were drawn
         let drawn: Vec<_> = r.feats.drain(nf..).filter(|f| f.ty == "sketch").collect();
@@ -574,7 +669,27 @@ fn design(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build, made: &HashMap<String
             // the pocket goes against the normal, and cuts here find the material themselves: say it explicitly
             let rev = o.flag("Reversed");
             let up = pad != rev;
+            // up to a plane, or up to the last face of the solid: a blind extrusion of the length the file implies
+            let mut lengths: Vec<f64> = vec![];
+            let plane = o.link("UpToFace").and_then(|n| fc.get(&n)).filter(|k| matches!(k.ty.as_str(), "PartDesign::Plane" | "App::Plane"));
+            if let (3, Some(k)) = (t, plane) {
+                let pl = k.placement("Placement").frame();
+                if pl.z.cross(fr.z).length() > 1e-9 {
+                    return Err("up to a plane that is not parallel to the sketch is not supported".into());
+                }
+                lengths.push(((pl.o - fr.o).dot(fr.z) - o.num("Offset").unwrap_or(0.0)).abs());
+            } else if t == 1 && pad && !mid && !two {
+                let base = base_of(fc, o).and_then(|x| fc.shape(x)).ok_or("the solid to pad up to is missing")?;
+                let h: Vec<f64> = base.topo().edges.iter().flat_map(|e| [e.start, e.end]).map(|q| (q - fr.o).dot(fr.z)).collect();
+                lengths.push(h.iter().copied().fold(0.0, f64::max));
+                lengths.push(-h.iter().copied().fold(0.0, f64::min));
+            }
+            lengths.retain(|l| *l > 1e-9);
             match (t, mid, two) {
+                _ if !lengths.is_empty() => {
+                    p["extent"] = json!("blind");
+                    p["distance"] = json!(round(lengths[0]));
+                }
                 (0, false, false) | (4, false, false) => {
                     p["extent"] = json!("blind");
                     p["distance"] = dim("Length");
@@ -600,10 +715,14 @@ fn design(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build, made: &HashMap<String
                 // try the direction that matches, both are cheap to test
                 let want = fc.shape(o);
                 let mut last = String::new();
-                for rv in [false, true] {
+                let tries: Vec<(bool, Option<f64>)> = if lengths.is_empty() { vec![(false, None), (true, None)] } else { lengths.iter().flat_map(|l| [(false, Some(*l)), (true, Some(*l))]).collect() };
+                for (rv, len) in tries {
                     let mut q = p.clone();
                     if rv {
                         q["reverse"] = json!(true);
+                    }
+                    if let Some(l) = len {
+                        q["distance"] = json!(round(l));
                     }
                     let (st, n) = (r.st.clone(), r.feats.len());
                     match r.add(b, "extrude", &name, q, vec![], vec![]) {
@@ -843,7 +962,7 @@ fn part_raw(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
 
 /// Builds an object and returns the body it became.
 fn part(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
-    let (st, n, nn) = (r.st.clone(), r.feats.len(), r.notes.len());
+    let (st, n, nn, k) = (r.st.clone(), r.feats.len(), r.notes.len(), r.replaced);
     let res = part_raw(fc, o, r, b);
     let want = fc.shape(o);
     let good = res.as_ref().ok().is_some_and(|id| want.as_ref().is_none_or(|w| r.st.body(id).is_ok_and(|i| near(r.st.bodies[i].shape.props().volume, w.props().volume))));
@@ -856,10 +975,14 @@ fn part(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
     r.st = st;
     r.feats.truncate(n);
     r.notes.truncate(nn);
+    // steps of this branch that fell back themselves are gone with it
+    r.replaced = k;
+    let before: Vec<String> = r.st.bodies.iter().map(|x| x.id.clone()).collect();
     let h = b.s.add_blob(w.to_brep()?);
     r.blob(&h, b);
     r.add(b, "import", o.label(), json!({"blob": h, "source": why, "op": "new"}), vec![], vec![])?;
     r.replaced += 1;
     r.notes.push(format!("{}: {why}; its exact geometry was taken instead", o.label()));
-    Ok(r.st.bodies.last().unwrap().id.clone())
+    let made = r.st.bodies.iter().find(|x| !before.contains(&x.id)).map(|x| x.id.clone());
+    made.ok_or_else(|| format!("{}: its stored shape did not become a body", o.label()))
 }
