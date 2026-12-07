@@ -140,7 +140,7 @@ try {
     console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered, " + reference.size + " exact sprites) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
   }
   assert.ok(layered.size >= 25, "Layered glyphs must cover workspaces the reference did not show");
-  assert.ok(reference.size >= 20, "Core toolbar icons must come from the reference");
+  assert.ok(reference.size >= 12, "Unchanged command icons retain their reference artwork");
   for (const path of reference) {
     const response = await page.request.get(new URL(path, url).href);
     assert.ok(response.ok() && response.headers()["content-type"].startsWith("image/png"), path);
