@@ -11,7 +11,7 @@
 | № | Промпт | Ветка | Зависит от | Статус | Попыток | Merge-коммит | Тесты (cargo / ui / i18n) | Заметки, блокеры |
 |---|---|---|---|---|---|---|---|---|
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
-| 02 | solver-fallback-validation | | 01 | pending | 0 | | | |
+| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
 | 03 | sketch-analysis | | 01 | pending | 0 | | | |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
@@ -20,7 +20,7 @@
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
-| 11 | edge-history-names | tenon/edge-history-names | — | running | 1 |  |  | отчёт DONE (d1d3996), decisions 0019; ждёт проверки |
+| 11 | edge-history-names | tenon/edge-history-names | — | verifying | 1 |  |  | отчёт DONE (d1d3996), decisions 0019; ждёт проверки |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
 | 13 | hole-threads | tenon/hole-threads | — | running | 1 |  |  | оборван лимитом API, продолжение отправлено |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  |  |
@@ -58,3 +58,5 @@
 - 2026-12-07 23:02 — 14: запущен субагент t14
 - 2026-12-07 23:02 — Найдено: общий CARGO_TARGET_DIR отдаёт устаревшие артефакты крейтов рабочего пространства из чужого worktree. Проверки оркестратора теперь начинаются с cargo clean -p <крейты рабочего пространства> в target-verify; субагентам сказано делать так же при расхождениях
 - 2026-12-07 23:04 — 01: проверки зелёные, влит в main (83b10c9)
+- 2026-12-07 23:05 — 02: запущен субагент t02
+- 2026-12-07 23:05 — 11: начата проверка
