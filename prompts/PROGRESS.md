@@ -17,7 +17,7 @@
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
-| 07 | freecad-test-corpus | tenon/freecad-corpus | — | verifying | 1 |  |  | отчёт DONE (295c5b0), decisions 0016 (нужна перенумерация); ждёт проверки |
+| 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
@@ -66,3 +66,4 @@
 - 2026-12-07 23:14 — 03: запущен субагент t03
 - 2026-12-07 23:14 — 07: начата проверка
 - 2026-12-07 23:14 — Пуш main в origin: 618fa87
+- 2026-12-07 23:24 — 07: проверки зелёные, влит в main (2d3e6d2)
