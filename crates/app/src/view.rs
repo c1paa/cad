@@ -18,7 +18,14 @@ pub fn solved(k: &tenon_core::sketch::Solved) -> Value {
     let ents: Vec<Value> = k
         .ents
         .iter()
-        .map(|e| json!({"id": e.id, "type": e.ty, "construction": e.construction, "external": e.external, "fixed": e.fixed, "points": e.points, "lines": e.curves.iter().map(|c| c.sample()).collect::<Vec<_>>()}))
+        .map(|e| {
+            let mut v = json!({"id": e.id, "type": e.ty, "construction": e.construction, "external": e.external, "fixed": e.fixed, "points": e.points, "lines": e.curves.iter().map(|c| c.sample()).collect::<Vec<_>>()});
+            // the slot, polygon or rectangle it is part of
+            if let Some(g) = &e.group {
+                v["group"] = g.clone();
+            }
+            v
+        })
         .collect();
     json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors})
 }

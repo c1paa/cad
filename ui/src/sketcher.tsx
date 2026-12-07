@@ -71,7 +71,7 @@ export const isConstraintTool = (tool: string) => tool in CONS;
 const HINTS: Record<string, string[]> = {
   line: ["Pick the first point", "Pick the next point, Esc to stop"], rect: ["Pick the first corner", "Pick the opposite corner"], crect: ["Pick the centre", "Pick a corner"],
   rect3: ["Pick the first corner", "Pick the second corner of the side", "Pick the width"], circle: ["Pick the centre", "Pick a point on it"], circle2: ["Pick one end of the diameter", "Pick the other end"],
-  circle3: ["Pick the first point", "Pick the second point", "Pick the third point"], arc: ["Pick the first point", "Pick the end", "Pick a point in between"], arcc: ["Pick the centre", "Pick the start", "Pick the end"],
+  circle3: ["Pick the first point", "Pick the second point", "Pick the third point"], arc: ["Pick the first point", "Pick the end", "Pick a point in between"], tarc: ["Pick the end of a line or arc", "Pick where the arc ends"], arcc: ["Pick the centre", "Pick the start", "Pick the end"],
   polygon: ["Pick the centre", "Pick a corner: the mouse turns the polygon"], polygonf: ["Pick the centre", "Pick the middle of a side: the mouse turns the polygon"],
   slot: ["Pick the first centre", "Pick the second centre", "Pick the width"], cslot: ["Pick the centre", "Pick an end", "Pick the width"], spline: ["Pick the first point", "Click on, Enter or double-click to finish"],
   spoint: ["Pick where it goes"], text: ["Pick where it goes"], sfillet: ["Pick two lines that share a corner"], schamfer: ["Pick two lines that share a corner"], extend: ["Click a line near the end to lengthen"],
@@ -122,6 +122,9 @@ function constraintsFor(v: any, type: string, s: string[]): any[] {
   else c = type === "equal" || type === "parallel" || type === "perpendicular" || type === "collinear" ? [{ type, of: s }] : s.length > 2 ? s.slice(1).map(x => ({ type, of: [s[0], x] })) : [{ type, of: s }];
   return c;
 }
+/** The shape (slot, polygon, rectangle) that an entity or one of its points belongs to. */
+const groupOf = (v: any, r?: string | null): string | null => (r ? v?.entities.find((x: any) => x.id === r.split(".")[0])?.group?.id ?? null : null);
+const groupEnts = (v: any, g: string): string[] => v.entities.filter((x: any) => x.group?.id === g).map((x: any) => x.id);
 const ptOf = (v: any, r: string): P => { if (r === "o") return [0, 0]; const [id, k] = r.split("."); const e = v.entities.find((x: any) => x.id === id); return e?.points[k ?? "p"] ?? e?.points.c ?? [0, 0]; };
 const hv = (v: any, s: string[]) => { const a = ptOf(v, s[0]), b = ptOf(v, s[1]); return { type: Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]) ? "horizontal" : "vertical" }; };
 
@@ -297,6 +300,7 @@ export function SketchLayer() {
     editing.value = null;
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const s = pickAt(e), r = svg.current!.getBoundingClientRect();
+    busyDrag.current.store = undefined; busyDrag.current.gAt = xy(e);
     down.current = { x: e.clientX, y: e.clientY, s, moved: false, p: xy(e), px: [e.clientX - r.left, e.clientY - r.top], box: (tool === "select" || cons) && (!s || s.ref === "o") };
   }
   function onMove(e: PointerEvent) {
@@ -314,6 +318,14 @@ export function SketchLayer() {
       // as in Onshape: a point goes where the pointer is, a line slides sideways, the edge of a circle or an arc
       // changes its size; everything tied to them follows, solved again at every move
       let ref = d.s.ref, off: P = [0, 0];
+      if (!d.s.pt && d.s.ent?.group?.id && !d.s.ent.construction) {
+        // the outline of a slot, a polygon or a rectangle: the whole shape goes with the pointer, unchanged
+        ref = "g:" + d.s.ent.group.id;
+        const p = xy(e), to = R(p);
+        drag(ref, to);
+        d.last = { ref, to, from: d.p };
+        return;
+      }
       if (!d.s.pt) {
         const en = d.s.ent;
         if (en.type === "line" || en.type === "circle" || en.type === "arc") ref = en.id;
@@ -403,7 +415,7 @@ export function SketchLayer() {
   }
 
   /** The end of a drag keeps what was shown: the last solved positions are written, so nothing jumps. */
-  async function dropDrag(last: { ref: string; to: P }) {
+  async function dropDrag(last: { ref: string; to: P; from?: P }) {
     const b = busyDrag.current;
     while (b.on) await new Promise(r => setTimeout(r, 15));
     const ft = S.comp.value!.features.find(x => x.id === k!.id)!, old = Object.fromEntries(ft.entities ?? []), got = b.store as Record<string, any> | undefined;
@@ -411,7 +423,8 @@ export function SketchLayer() {
     const set: Record<string, any> = {};
     if (got) for (const [id, x] of Object.entries(got)) { if (!old[id]) continue; const ch: any = {}; for (const [f, val] of Object.entries(x)) if (JSON.stringify(old[id][f]) !== JSON.stringify(val)) ch[f] = val; if (Object.keys(ch).length) set[id] = ch; }
     if (Object.keys(set).length && (await edit({ set }, t("Move"), true))) return;
-    await edit({ drag: { point: last.ref, to: last.to } }, t("Move"));
+    const to = last.from && last.ref.startsWith("g:") ? R([last.to[0] - last.from[0], last.to[1] - last.from[1]]) : last.to;
+    await edit({ drag: { point: last.ref, to } }, t("Move"));
   }
   const busyDrag = useRef<any>({});
   function drag(ref: string, to: P) {
@@ -421,11 +434,13 @@ export function SketchLayer() {
     b.on = true;
     (async () => {
       const ft = S.comp.value!.features.find(x => x.id === k!.id)!;
-      let ents = Object.fromEntries(ft.entities ?? []);
+      let ents = b.store ?? Object.fromEntries(ft.entities ?? []);
       const cns = Object.fromEntries(ft.constraints ?? []);
       while (b.next) {
         const n = b.next; b.next = null;
-        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to: n.to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; } if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
+        // a whole shape is moved by how far the pointer went since the positions that are sent
+        const g = n.ref.startsWith("g:"), to = g ? R([n.to[0] - b.gAt[0], n.to[1] - b.gAt[1]]) : n.to;
+        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; if (g) b.gAt = n.to; } if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
       }
       b.on = false;
     })();
@@ -471,6 +486,9 @@ export function SketchLayer() {
   // lines), thicker strokes and a soft halo underneath
   const C = { def: "var(--text)", free: "var(--blue)", cst: "#8f98a8", ext: "#9a5fd0", sel: "#ff8a1f", hov: "#5aa9ff" };
   const hovRef = tool !== "select" && draw ? null : cur.value?.snap?.ref;
+  // pointing at the outline of a slot or a polygon shows the whole shape: dragging it moves it as one
+  const hovGroup = tool === "select" && cur.value?.snap && !cur.value.snap.pt && !cur.value.snap.ent?.construction ? groupOf(v, hovRef) : null;
+  const isHov = (e: any) => hovRef === e.id || (hovGroup != null && e.group?.id === hovGroup);
   const rub = () => {
     const c = cur.value;
     if (!c || !draw) return null;
@@ -503,20 +521,21 @@ export function SketchLayer() {
   const rubber = rub(), sel = skSel.value, ghost = tool === "dimension" && !editing.value && sel.length && cur.value ? dimensionFor(v, sel, cur.value.p) : null;
   return (
     <>
-      <svg class="sk" ref={svg} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDblClick={() => tool === "spline" && finishSpline()} style={{ cursor: draw || tool === "dimension" ? "crosshair" : "default" }}>
+      <svg class="sk" ref={svg} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDblClick={() => { if (tool === "spline") return finishSpline(); const g = tool === "select" ? groupOf(v, cur.value?.snap?.ref) : null; if (g) skSel.value = groupEnts(v, g); }} style={{ cursor: draw || tool === "dimension" ? "crosshair" : "default" }}>
         <path d={`M${o}L${ax}`} stroke="#cf4a4a" stroke-opacity=".5" /><path d={`M${o}L${ay}`} stroke="#3e9b57" stroke-opacity=".5" />
         {(v.region_mesh ?? []).map((m: any) => m && <path fill="var(--blue)" fill-opacity=".09" d={Array.from({ length: m.i.length / 3 }, (_, n) => path([0, 1, 2].map(q => [m.p[2 * m.i[3 * n + q]], m.p[2 * m.i[3 * n + q] + 1]] as P)) + "Z").join("")} />)}
         {v.entities.map((e: any) => {
-          const on = skSel.value.includes(e.id), hv = !on && hovRef === e.id;
+          const on = skSel.value.includes(e.id), hv = !on && isHov(e);
           return (on || hv) && e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={on ? C.sel : C.hov} stroke-opacity={on ? 0.35 : 0.3} stroke-width={on ? 10 : 8} stroke-linecap="round" stroke-linejoin="round" />);
         })}
         {v.entities.map((e: any) => {
-          const on = skSel.value.includes(e.id), c = on ? C.sel : hovRef === e.id ? C.hov : e.external ? C.ext : e.construction ? C.cst : e.fixed ? C.def : C.free;
-          return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 3 : hovRef === e.id ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
+          const on = skSel.value.includes(e.id), hv = isHov(e), c = on ? C.sel : hv ? C.hov : e.external ? C.ext : e.construction ? C.cst : e.fixed ? C.def : C.free;
+          return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 3 : hv ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
         })}
         {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
         {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} places={places} />)}
+        {v.entities.filter((e: any) => e.group?.shape === "polygon" && e.group.role === "vertices").map((e: any) => <Sides e={e} at={at} />)}
         {ghost && cur.value && <Dim c={{ id: "ghost", ...ghost, at: R(cur.value.p) }} v={v} at={at} scale={w.scale} ghost />}
         {tool === "dimension" && sel.filter(r => r.includes(".") || r === "o" || v.entities.find((x: any) => x.id === r)?.type === "point").map(r => { const q = at(ptOf(v, r)); return <circle cx={q[0]} cy={q[1]} r="5.5" fill="none" stroke={C.sel} stroke-width="2" />; })}
         {rubber?.svg}
@@ -632,12 +651,31 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
   );
 }
 
+/** The number of sides of a polygon, shown and changed like a dimension (as in Onshape). */
+function Sides({ e, at }: { e: any; at: (p: P) => P }) {
+  const c: P = e.points.c, r = radius(e), Q = at([c[0], c[1] + r * 0.38]), n = e.group.n, id = "sides:" + e.group.id, on = editing.value?.id === id;
+  const open = (ev: Event) => { ev.stopPropagation(); editing.value = { id, x: Q[0], y: Q[1], value: String(n) }; };
+  return (
+    <g class="dim" style={{ pointerEvents: "auto", cursor: "pointer" }} onPointerDown={ev => ev.stopPropagation()} onDblClick={open}>
+      <title>{t("Number of sides: double-click to change")}</title>
+      <rect x={Q[0] - 17} y={Q[1] - 9} width="34" height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={on ? "#ff8a1f" : "var(--dim)"} stroke-opacity=".5" />
+      <text x={Q[0]} y={Q[1] + 4} text-anchor="middle" fill="var(--text)" style={{ fontSize: "11.5px" }}>⬡ {n}</text>
+    </g>
+  );
+}
+
 function DimInput() {
   const e = editing.value!, r = useRef<HTMLInputElement>(null);
   useEffect(() => { r.current?.focus(); r.current?.select(); }, [e.id, e.x]);
   const ok = async () => {
     const t0 = r.current!.value.trim(), v = isNaN(+t0) ? t0 : +t0;
     if (t0 === "") { editing.value = null; return; }
+    if (e.id?.startsWith("sides:")) {
+      const n = Math.round(+t0);
+      if (!(n >= 3 && n <= 64)) { S.toast(t("A polygon has 3 to 64 sides")); return; }
+      if (await edit({ sides: { shape: e.id.slice(6), n } }, t("Sides"))) editing.value = null;
+      return;
+    }
     let x = e.id ? await edit({ set: { [e.id]: { value: v } } }, t("Dimension")) : await edit({ constrain: [{ ...e.make, value: v }] }, t("Dimension"), true);
     // what is held already can still be measured: as a reference dimension, which shows the size and does not drive it
     if (!x && !e.id) { x = await edit({ constrain: [{ ...e.make, driven: true }] }, t("Dimension")); if (x) S.toast(t("That size is fixed already: shown as a reference")); }

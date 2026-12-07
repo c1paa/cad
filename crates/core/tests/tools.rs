@@ -1479,3 +1479,30 @@ fn points_dragged_along_a_slot_keep_its_region() {
     }
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+#[test]
+fn polygon_sides_and_slot_moves_undo_cleanly() {
+    let a = A::new("polysides");
+    a.ok("doc_new", json!({"name": "S"}));
+    let k = a.ok("sketch", json!({"plane": "XY", "name": "K", "shapes": []}))["id"].as_str().unwrap().to_string();
+    let count = |a: &A| { let r = a.ok("sketch_get", json!({"sketch": k})); (r["entities"].as_object().unwrap().len(), r["constraints"].as_object().unwrap().len(), r["dof"].as_u64().unwrap()) };
+    let r = a.ok("sketch_edit", json!({"sketch": k, "add": [{"type": "polygon", "center": [0, 0], "n": 6, "d": 20, "dims": false}]}));
+    let g = a.ok("sketch_get", json!({"sketch": k}))["entities"][r["added"][0][0].as_str().unwrap()]["group"]["id"].as_str().unwrap().to_string();
+    let hex = count(&a);
+    assert_eq!(hex.2, 4);
+    a.ok("sketch_edit", json!({"sketch": k, "sides": {"shape": g, "n": 8}}));
+    let oct = count(&a);
+    assert_eq!((oct.0, oct.2), (9, 4), "{oct:?}");
+    a.ok("sketch_edit", json!({"sketch": k, "add": [{"type": "slot", "a": [40, 0], "b": [60, 0], "w": 6, "dims": false}]}));
+    let slot = count(&a);
+    assert_eq!(slot.2, 9);
+    let sg = a.ok("sketch_get", json!({"sketch": k}))["entities"].as_object().unwrap().values().find(|e| e["group"]["shape"] == "slot").unwrap()["group"]["id"].as_str().unwrap().to_string();
+    a.ok("sketch_edit", json!({"sketch": k, "drag": {"point": format!("g:{sg}"), "to": [5, 5]}}));
+    assert_eq!(count(&a), slot);
+    a.ok("undo", json!({}));
+    assert_eq!(count(&a), slot, "undo the move");
+    a.ok("undo", json!({}));
+    assert_eq!(count(&a), oct, "undo the slot");
+    a.ok("undo", json!({}));
+    assert_eq!(count(&a), hex, "undo the sides");
+}

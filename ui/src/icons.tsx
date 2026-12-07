@@ -64,6 +64,7 @@ const I: Record<string, [string?, string?, string?]> = {
   rect3: [undefined, "M16.5 21.2 22.2 13 7.5 2.8 1.8 11Z", "M1 11h1.600m14.100 10.200h1.600M7.500 2.800h1.600"],
   circle2: [undefined, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z", "M3 12h18M3 10v4m18-4v4"],
   circle3: [undefined, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z", "M12 3h.1M4.200 16.500h.1m15.600 0h.1"],
+  tarc: [undefined, "M2 18h9a8 8 0 0 0 8-8V4", "M11 18h.1"],
   arcc: [undefined, "M4 16a9 9 0 0 1 16 0", "M12 16h.1M12 16 4 16m8 0 8 0"],
   cslot: [undefined, "M7 7h10a5 5 0 0 1 0 10H7A5 5 0 0 1 7 7Z", "M12 9v6M9 12h6"],
   polygonf: [undefined, "M12 3l9 5v8l-9 5-9-5V8Z", "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z"],
