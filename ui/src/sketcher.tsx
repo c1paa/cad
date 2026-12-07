@@ -7,7 +7,7 @@ import { finishSketch, hint, sketchBox, vp } from "./commands";
 import { t } from "./i18n";
 import * as S from "./store";
 import { camTick } from "./viewport";
-import { addp, AXIS_X, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, liveOf, meetRays, mulp, NEED, polar, r3, type P, type Ray, splinePath, sub, type Typed, unit } from "./sketchmath";
+import { addp, alongTangent, arcStartDir, AXIS_X, angleBetween, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, leaving, liveOf, meetRays, midOf, mulp, NEED, nearAxis, polar, r3, type P, type Ray, splinePath, stepAngle, sub, TANGENT_TOL, tangentArcMid, type Typed, unit } from "./sketchmath";
 
 export const skSel = signal<string[]>([]);
 const live = signal<any>(null); // solved state while dragging
@@ -180,8 +180,8 @@ function segDist(p: P, a: P, b: P): [number, P] {
   return [dist(p, q), q];
 }
 
-/** Nearest thing to the pointer: a point first, then a curve. */
-function near(p: P, tol: number, skip?: string, curves = false): any {
+/** Nearest thing to the pointer: a point first (with `mids`, also the middle of a line or an arc), then a curve. */
+function near(p: P, tol: number, skip?: string, curves = false, mids = false): any {
   const v = view();
   let best: any = null;
   const take = (d: number, o: any) => { if (d < tol && (!best || d < best.d)) best = { d, ...o }; };
@@ -190,6 +190,7 @@ function near(p: P, tol: number, skip?: string, curves = false): any {
     const ref = e.type === "point" ? e.id : `${e.id}.${k}`;
     if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
   }
+  if (mids && !curves) for (const e of v.entities) { const m = midOf(e); if (m && e.id !== skip?.split(".")[0]) take(dist(p, m), { ref: e.id, p: m, mid: e.type }); }
   if (best) return best;
   for (const e of v.entities) for (const l of e.lines) for (let i = 0; i + 1 < l.length; i++) {
     if (skip && e.id === skip.split(".")[0]) continue;
@@ -228,20 +229,49 @@ export function SketchLayer() {
   const path = (l: P[]) => l.map((p, i) => { const q = at(p); return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("");
   const tol = 9 * w.scale;
 
-  const snapTo = (e: MouseEvent): { p: P; snap: any } => {
-    const p = xy(e), s = near(p, tol);
-    if (e.metaKey || e.ctrlKey) return { p: R(p), snap: null };
+  /** Where a click would put the next point and what it would be tied to (decisions/0016): an existing point, the
+   * middle of a line or an arc, a tangent going on from the end of an arc, a curve, a 15° step with Shift, the axes,
+   * the grid. Ctrl or Cmd turns all of them off, Alt the tangent; typed numbers keep the direction snaps out. */
+  const snapTo = (e: { clientX: number; clientY: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): { p: P; snap: any } => {
+    const p = xy(e as MouseEvent), n = pts.value.length, l = pts.value[n - 1], q = R(p);
+    if (e.metaKey || e.ctrlKey) return { p: q, snap: null };
+    const s = near(p, tol, undefined, false, !tool.startsWith("pat") && tool !== "tarc");
+    if (s?.pt || s?.mid) return { p: s.p, snap: s };
+    const typing = Object.entries(nums()).some(([k2, x]) => x != null && k2 !== "n" && k2 !== "count");
+    // the first side of a line, a slot or a 3-point rectangle: the ones whose direction a click decides
+    const side = l && !typing && (tool === "line" || (n === 1 && (tool === "rect3" || tool === "slot" || tool === "cslot")));
+    if (side && e.shiftKey) {
+      const a = stepAngle(l, p), hv = tool !== "rect3" && a.hv;
+      return { p: R(a.p), snap: { step: a.deg, ...(hv ? { hv } : {}) } };
+    }
+    if (l && !typing && !e.altKey) {
+      const t0 = tangentStart();
+      if (t0 && tool === "line" && t0.owner.type === "arc") {
+        const at2 = alongTangent(l, t0.d, p);
+        if (at2) return { p: R(at2), snap: { tan: t0.owner.id, guide: [l, addp(l, mulp(t0.d, Math.max(dist(l, p), tol * 4)))] } };
+      }
+      if (t0 && tool === "arc" && n === 2) {
+        const dir0 = arcStartDir(pts.value[0], p, pts.value[1]), m = tangentArcMid(pts.value[0], t0.d, pts.value[1]);
+        if (dir0 && m && angleBetween(dir0, t0.d) <= TANGENT_TOL) return { p: R(m), snap: { tan: t0.owner.id } };
+      }
+    }
     if (s) return { p: s.p, snap: s };
-    const l = pts.value[pts.value.length - 1], q = R(p);
     const g = Math.pow(10, Math.floor(Math.log10(w.half / 4))) / 2; // half a grid step
     const round: P = [r3(Math.round(p[0] / g) * g), r3(Math.round(p[1] / g) * g)];
-    if (l && tool === "line") {
-      const dx = Math.abs(p[0] - l[0]), dy = Math.abs(p[1] - l[1]);
-      if (dy < dx * 0.045 || dy < tol * 0.5) return { p: [round[0], l[1]], snap: { hv: "horizontal" } };
-      if (dx < dy * 0.045 || dx < tol * 0.5) return { p: [l[0], round[1]], snap: { hv: "vertical" } };
+    if (side && tool !== "rect3") {
+      const hv = nearAxis(l, p) ?? (Math.abs(p[1] - l[1]) < tol * 0.5 ? "horizontal" : Math.abs(p[0] - l[0]) < tol * 0.5 ? "vertical" : null);
+      if (hv === "horizontal") return { p: [round[0], l[1]], snap: { hv } };
+      if (hv === "vertical") return { p: [l[0], round[1]], snap: { hv } };
     }
     // a spline follows the pointer smoothly: stepping to a grid would make the whole curve jump
     return { p: tool !== "spline" && dist(round, p) < tol * 0.8 ? round : q, snap: null };
+  };
+  /** The end of a line or an arc that the shape being drawn starts from, and the direction it leaves there. */
+  const tangentStart = () => {
+    const r = snaps.value[0]?.ref;
+    if (!r || !snaps.value[0]?.pt || !/\.(a|b)$/.test(r)) return null;
+    const owner = v.entities.find((x: any) => x.id === r.split(".")[0]), d = owner && (owner.type === "line" || owner.type === "arc") ? leaving(v.entities, r) : null;
+    return d ? { owner, d } : null;
   };
   const cst = k.construction ? { construction: true } : {};
   const opts = (alt = false) => ({ sides: sidesNow(), count: countNow(tool), ty: nums(), alt, sel: entsOf(skSel.value), ents: v.entities });
@@ -266,7 +296,7 @@ export function SketchLayer() {
     };
     const first = () => { hint.value = stageHint(tool, 0); };
     if (tool === "spline") { if (n > 3 && !typed.value.v.x && dist(c.p, pts.value[0]) < tol && pts.value.length > 2) return finishSpline(true); keep(); hint.value = t(HINTS.spline[1]); return; }
-    if (tool === "spoint") { await done({ type: "point", p: c.p, dims: false }, ids => (c.snap?.ref ? [{ type: "coincident", of: [ids[0], c.snap.ref] }] : [])); return first(); }
+    if (tool === "spoint") { await done({ type: "point", p: c.p, dims: false }, ids => (c.snap?.ref ? [{ type: c.snap.mid === "line" ? "midpoint" : "coincident", of: [ids[0], c.snap.ref] }] : [])); return first(); }
     if (tool === "text") { const p = c.p, size = r3(w!.half / 10); S.dialog.value = { kind: "ask", title: t("Text"), label: t("Text"), value: "", ok: async (x: string) => { if (x) await done({ type: "text", text: x, at: p, size }); } }; return; }
     if (n < NEED[tool]) { if (tool === "line" && dist(q[0], q[n - 1]) < 1e-6 && n > 1) return; return keep(); }
     const b = build(tool, q, sn, opts(alt));
@@ -503,15 +533,17 @@ export function SketchLayer() {
     const { q, sn } = placed(c), end = q[q.length - 1], n = pts.value.length, o = opts();
     const b = tool === "spline" ? { paths: [splinePath(q, false)], label: "" } : build(tool, q, sn, o), p = at(end);
     const fl = fieldsOf(tool, n), lv = fl.length ? liveOf(tool, q, o.sides, o.count) : {};
-    const hasSnap = (sn[sn.length - 1] ?? c.snap)?.ref;
+    const last = sn[sn.length - 1], hasSnap = last?.ref, cue = snapCue(last);
     return {
       svg: (
         <g>
           {b?.guides?.map(g => <path d={path(g)} fill="none" stroke={C.sel} stroke-width="1" stroke-opacity=".55" stroke-dasharray="5 4" />)}
           {b?.paths.map(d => <path d={path(d)} fill="none" stroke={C.sel} stroke-width="1.8" stroke-linejoin="round" />)}
           {pts.value.map(a => { const z = at(a); return <circle cx={z[0]} cy={z[1]} r="3" fill={C.sel} />; })}
-          {hasSnap ? <rect x={p[0] - 5} y={p[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={p[0]} cy={p[1]} r="2.5" fill={C.sel} />}
-          {c.snap?.hv && <text x={p[0] + 10} y={p[1] + 18} fill={C.sel}>{c.snap.hv === "horizontal" ? "—" : "|"}</text>}
+          {last?.guide && <path d={path(last.guide)} fill="none" stroke={C.sel} stroke-width="1" stroke-opacity=".55" stroke-dasharray="5 4" />}
+          {last?.mid ? <path d={`M${p[0]} ${p[1] - 6.5}L${p[0] + 6} ${p[1] + 4}L${p[0] - 6} ${p[1] + 4}Z`} fill="none" stroke={C.sel} stroke-width="1.5" />
+            : hasSnap ? <rect x={p[0] - 5} y={p[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={p[0]} cy={p[1]} r="2.5" fill={C.sel} />}
+          {cue && <text class="skcue" x={p[0] + 10} y={p[1] + 20} fill={C.sel}><tspan font-weight="700">{cue.glyph}</tspan>{cue.text && " " + cue.text}</text>}
           {!fl.length && b?.label && <text x={p[0] + 12} y={p[1] - 10} fill="var(--text)">{b.label}</text>}
         </g>
       ),
@@ -554,6 +586,17 @@ export function SketchLayer() {
       {space.value}
     </>
   );
+}
+
+/** What the cursor shows about the constraint a click will add: its glyph and name, or the angle of a Shift step. */
+function snapCue(s: any): { glyph: string; text: string } | null {
+  if (!s) return null;
+  if (s.tan) return { glyph: GLYPH.tangent, text: t("tangent") };
+  if (s.mid) return { glyph: GLYPH.midpoint, text: t(s.mid === "line" ? "midpoint" : "On the arc") };
+  if (s.hv) return { glyph: GLYPH[s.hv], text: t(s.hv) };
+  if (s.step != null) return { glyph: "∠", text: `${s.step}°` };
+  if (s.ref) return { glyph: s.pt ? "●" : "◌", text: t(s.pt ? "coincident" : "On curve") };
+  return null;
 }
 
 const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓" };

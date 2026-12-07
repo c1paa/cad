@@ -35,7 +35,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.occt
           key: ${{ steps.occt.outputs.cache-primary-key }}
-      - run: cd ui && npm ci --no-audit --no-fund && npm run build && npx tsc --noEmit
+      - run: cd ui && npm ci --no-audit --no-fund && npm run build && npx tsc --noEmit && node tests/sketchmath.mjs
       - run: python3 scripts/check-i18n.py
       - run: cargo test --workspace
       - run: cargo build -p tenon && python3 scripts/test-sync.py
