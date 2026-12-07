@@ -27,7 +27,7 @@ pub fn solved(k: &tenon_core::sketch::Solved) -> Value {
             v
         })
         .collect();
-    json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors})
+    json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors, "groups": k.groups, "suggest": k.suggest})
 }
 
 pub fn sketch(k: &SketchOut) -> Value {

@@ -134,6 +134,35 @@ try {
   await finish.waitFor({ state: "hidden" });
   console.log("ok   Labeled Simulation, keyboard-accessible scrolling and pinned Finish Sketch at 850 px");
 
+  // a line drawn on from the end of an arc, roughly along its tangent, becomes tangent to it (decisions/0016)
+  const arcSketch = await run(page, "sketch", { plane: "XY", name: "Arc sketch", shapes: [{ type: "arc", c: [0, 0], r: 20, start: -90, end: 0 }, { type: "line", a: [-10, 40], b: [40, 40] }] });
+  const arcId = arcSketch.feature ?? arcSketch.id;
+  await page.waitForFunction(id => window.__tenon.S.comp.value?.sketches?.[id], arcId);
+  await page.evaluate(id => window.__tenon.C.editSketch(id), arcId);
+  await finish.waitFor();
+  await page.evaluate(() => { const S = window.__tenon.S; S.sketching.value = { ...S.sketching.value, tool: "line" }; });
+  const sk = page.locator("svg.sk");
+  await sk.waitFor();
+  const screen = (x, y) => sk.evaluate((el, [x, y]) => { const r = el.getBoundingClientRect(), q = window.__tenon.C.vp.value.project([x, y, 0]); return [r.left + q[0], r.top + q[1]]; }, [x, y]);
+  // the view still turns towards the sketch plane for a moment: wait until the arc's end stays put
+  for (let last = null, i = 0; i < 50; i++) { const now = JSON.stringify(await screen(20, 0)); if (now === last) break; last = now; await page.waitForTimeout(100); }
+  const clickAt = async ([x, y]) => { await page.mouse.move(x - 6, y - 4); await page.mouse.move(x, y, { steps: 3 }); await page.mouse.down(); await page.mouse.up(); };
+  const sketchView = () => page.evaluate(id => window.__tenon.S.comp.value.sketches[id], arcId);
+  const before = await sketchView(), arcEnt = before.entities.find(e => e.type === "arc");
+  await clickAt(await screen(...arcEnt.points.b));
+  // 4° off the tangent, which runs in +y from (20, 0)
+  await clickAt(await screen(20 + 6 * Math.tan((4 * Math.PI) / 180), 6));
+  await page.waitForFunction(([id, n]) => window.__tenon.S.comp.value.sketches[id].entities.length > n, [arcId, before.entities.length]);
+  const drawn = await sketchView(), line = drawn.entities.find(e => e.type === "line" && !before.entities.some(x => x.id === e.id));
+  const has = (type, ...of) => drawn.constraints.some(c => c.type === type && of.every(r => c.of.includes(r)));
+  assert.ok(has("tangent", line.id, arcEnt.id), JSON.stringify(drawn.constraints));
+  assert.ok(has("coincident", line.id + ".a", arcEnt.id + ".b"), JSON.stringify(drawn.constraints));
+  assert.ok(Math.abs(line.points.a[0] - line.points.b[0]) < 1e-6, "the line lies along the tangent");
+  await page.keyboard.press("Escape");
+  await finish.click();
+  await finish.waitFor({ state: "hidden" });
+  console.log("ok   A line from the end of an arc snaps to its tangent and is constrained tangent");
+
   await page.close();
   const dark = await browser.newPage({ viewport: { width: 1000, height: 720 }, locale: "ru-RU", colorScheme: "dark" });
   dark.on("pageerror", e => errors.push(e.message));

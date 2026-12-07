@@ -477,8 +477,19 @@ pub fn sketch_frame(st: &State, p: &Map<String, Value>, scope: &Scope) -> R<Fram
     Ok(fr.offset(o))
 }
 
-/// Runs a feature. Returns warnings.
+/// Runs a feature. Returns warnings. What its references found stays in `st.refs` (decisions/0019).
 pub fn run(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
+    match run_inner(st, f, cx) {
+        Ok(mut w) => {
+            w.extend(st.refs.take_warnings());
+            Ok(w)
+        }
+        Err(e) if e.contains(" is lost (last at ") && !e.starts_with(&format!("{} ", f.ty)) => Err(format!("{} {}: {e}", f.ty, f.id)),
+        Err(e) => Err(e),
+    }
+}
+
+fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
     let spec = spec::spec(&f.ty).ok_or_else(|| format!("unknown feature type '{}'", f.ty))?;
     for q in spec.params.iter().filter(|q| q.required) {
         if f.p.get(q.name).is_none_or(|v| v.is_null()) {

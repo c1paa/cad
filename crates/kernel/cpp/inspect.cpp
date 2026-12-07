@@ -364,6 +364,8 @@ char* tn_topology(const TnShape* t, int with_edges) {
       }
       b += ",\"cv\":\""; b += cv; b += "\"";
       if (!seam) names[i - 1] = en.IsBound(e) ? en.Find(e) : "?";
+      // history key: the sketch vertex that swept this edge out (decisions/0019)
+      if (t->names.IsBound(e)) { b += ",\"h\":"; tn_jstr(b, t->names.Find(e)); }
     }
     disambiguate(names, mid);
     for (int i = 0; i < edges.Extent(); i++) {
@@ -391,7 +393,9 @@ char* tn_topology(const TnShape* t, int with_edges) {
     disambiguate(names, at);
     for (int i = 0; i < verts.Extent(); i++) {
       if (i) o += ',';
-      o += "{\"n\":"; tn_jstr(o, names[i]); o += ",\"p\":"; jvec(o, at[i].XYZ()); o += '}';
+      o += "{\"n\":"; tn_jstr(o, names[i]); o += ",\"p\":"; jvec(o, at[i].XYZ());
+      if (t->names.IsBound(verts(i + 1))) { o += ",\"h\":"; tn_jstr(o, t->names.Find(verts(i + 1))); }
+      o += '}';
     }
   }
   o += "]}";
