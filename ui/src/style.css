@@ -306,3 +306,19 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .op-option[aria-pressed="true"] { border-color: var(--blue); background: var(--sel); box-shadow: inset 0 -2px var(--blue); }
 .extent-indicator { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .extent-indicator svg { flex: 0 0 20px; }
+
+/* The mockup's graphite canvas and distinct blue/orange CAD faces, without recolouring a user's models. */
+:root {
+  --cad-edge: #24364e; --cad-steel: #879bb7; --cad-steelTop: #c4d5e8; --cad-steelSide: #617895;
+  --cad-blue: #287cce; --cad-blueTop: #6bb9ff; --cad-blueSide: #1b65ac;
+  --cad-amber: #d26d24; --cad-amberTop: #ff9a43; --cad-amberSide: #aa4814; --cad-void: #233449;
+}
+:root.dark {
+  --bg: #141d27; --bg2: #101720; --pane: rgba(25,35,47,.97); --pane-solid: #1b2735;
+  --line: #364558; --line2: #283747; --sel: #233d56; --hov: #263547;
+  --cad-edge: #bfd2eb; --cad-steel: #8196b4; --cad-steelTop: #becfe6; --cad-steelSide: #526984;
+  --cad-blue: #247ed7; --cad-blueTop: #67b9ff; --cad-blueSide: #1959a3;
+  --cad-amber: #db701f; --cad-amberTop: #ffab55; --cad-amberSide: #a44c1f; --cad-void: #101926;
+}
+.ribbon .tb .tn-icon[data-depth] { width: 29px; height: 29px; }
+.op-options .tn-icon[data-depth] { width: min(27px, 100%); height: 27px; }

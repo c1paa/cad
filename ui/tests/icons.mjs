@@ -29,6 +29,8 @@ const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
   const bg = own && own !== "rgba(0, 0, 0, 0)" ? own : getComputedStyle(base).backgroundColor;
   return {
     id: svg.getAttribute("data-icon"),
+    solid: svg.dataset.depth === "layered",
+    faces: content.filter(p => p.hasAttribute("fill")).map(p => getComputedStyle(p).fill).filter(c => c !== "none"),
     fill: content.find(p => p.hasAttribute("fill")) && getComputedStyle(content.find(p => p.hasAttribute("fill"))).fill,
     strokes: content.filter(p => p.hasAttribute("stroke")).map(p => getComputedStyle(p).stroke),
     outline: content.filter(p => p.hasAttribute("stroke")).map(p => p.getAttribute("d")).join(" "),
@@ -46,7 +48,7 @@ try {
   const s = await run("sketch", { plane: "XY", name: "Bracket profile", shapes: [{ type: "rect", center: [0, 0], w: 70, h: 44 }, { type: "circle", center: [-17, 0], d: 12 }, { type: "circle", center: [17, 0], d: 12 }] });
   await run("feature_add", { type: "extrude", name: "Test bracket", params: { profile: "Bracket profile", distance: 9 } });
   await page.waitForFunction(() => window.__view?.bodies?.children?.length > 0);
-  const detected = new Set();
+  const detected = new Set(), layered = new Set();
   const expected = ["Solid", "Surfaces", "Sheet Metal", "Assemble", "Inspect", "Simulation", "Render", "Manufacture", "Drawings"];
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -54,9 +56,16 @@ try {
     let min = Infinity;
     const check = (set, group) => {
       assert.ok(set.length > 0, group);
-      for (const { id, strokes, bg, fill, outline } of set) {
+      for (const { id, strokes, bg, fill, outline, solid, faces } of set) {
         assert.ok(id && id !== "custom" && outline && strokes.length, group + ": " + id);
         detected.add(id);
+        if (solid) {
+          layered.add(id);
+          const strongest = Math.max(...[...strokes, ...faces].map(c => ratio(c, bg)));
+          min = Math.min(min, strongest);
+          assert.ok(strongest >= 3, group + " / " + id + " has no clear feature against its background");
+          continue;
+        }
         for (const stroke of strokes) for (const against of [bg, fill].filter(c => c && c !== "none")) {
           const value = ratio(stroke, against);
           min = Math.min(min, value);
@@ -85,12 +94,16 @@ try {
       if (name === "Solid") {
         await page.locator('.tb[data-id="hole"]').getAttribute("title").then(title => assert.match(title, /diameter and depth/));
         const gap = await page.locator('.tb[data-id="hole"] svg').evaluate(svg => {
-          const [body, arrow] = svg.querySelectorAll("path[stroke]");
+          const [body, arrow] = [...svg.querySelectorAll("path[stroke]")].slice(-2);
           const points = path => Array.from({length: 240}, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 239));
           return Math.min(...points(body).map(a => Math.min(...points(arrow).map(b => Math.hypot(a.x - b.x, a.y - b.y)))));
         });
         assert.ok(gap > 1.9, "The Hole direction arrow and material outline must not touch");
         const ids = ["hole", "shell", "fillet", "chamfer", "extrude", "revolve", "loft", "sweep"];
+        for (const id of ids) {
+          const icon = icons.find(icon => icon.id === id);
+          assert.ok(icon?.solid && new Set(icon.faces).size >= 2, id + " should draw actual colored faces");
+        }
         const signs = ids.map(id => icons.find(icon => icon.id === id)?.outline);
         assert.ok(signs.every(Boolean) && new Set(signs).size === ids.length, "Common tools must differ without color");
         if (shots) {
@@ -119,8 +132,9 @@ try {
         await page.getByRole("button", { name: "Finish Sketch", exact: true }).click();
       }
     }
-    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons / minimum stroke contrast " + min.toFixed(2) + ":1");
+    console.log("ok   " + scheme + " / ten toolbars, overflow menus, " + detected.size + " icons (" + layered.size + " layered) / minimum distinguishing contrast " + min.toFixed(2) + ":1");
   }
+  assert.ok(layered.size >= 37, "Layered glyphs must be used throughout the CAD workspaces");
   assert.ok(detected.size >= 75, "The test should exercise the majority of CAD glyphs");
   assert.deepEqual(errors, []);
 } finally {
