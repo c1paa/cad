@@ -412,3 +412,43 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .time .fi.on { background: var(--sel); box-shadow: inset 0 0 0 1px var(--mock-orange); }
 .time .stat { margin-right: 7px; }
 @media (max-width: 760px) { .history-controls { padding-inline: 3px; } .history-controls .ib { width: 21px; } }
+
+/* Compact CAD ribbon, with the blue-grey and copper of the Tenon mark. */
+:root { --ribbon-pad: 12px; --cad-plus: #178647; }
+:root.dark {
+  --bg: #182332; --bg2: #202b3c; --pane: rgba(36, 48, 65, .98); --pane-solid: #243041;
+  --line: #4a5b71; --line2: #39495e; --sel: #314b67; --hov: #334459;
+  --text: #edf2f8; --dim: #c7d2e0; --faint: #a7b6cb;
+  --accent: #ff9e59; --brand-ink: #ff9e59; --brand-bg: #3b302b; --mock-orange: #ff9e59;
+  --studio-ribbon: #2b394c;
+  --cad-blue: #68bff0; --cad-blueTop: #a3dcfc; --cad-blueSide: #3184b4;
+  --cad-steel: #c3cedc; --cad-steelTop: #e4ecf7; --cad-steelSide: #899aaf; --cad-plus: #46db8d;
+}
+.main { grid-template-rows: 45px auto minmax(0, 1fr); }
+.top .command-search { height: 30px; }
+.brand-tenon { padding-inline: 3px 12px; gap: 7px; }
+.brand-tenon b { font-size: 15px; }
+.brand-tenon .tn-icon { width: 30px; height: 30px; }
+.welcome-mark { background: none; border: 0; }
+.welcome-mark .tn-icon { width: 46px; height: 46px; }
+.ribbon { margin: 0; background: var(--studio-ribbon, var(--pane-solid)); border-bottom: 1px solid var(--line); }
+.ribbon .ws { padding: 0 5px 0 0; margin-left: clamp(94px, 9.3vw, 174px); height: 29px; gap: 1px; }
+.ribbon .ws button { height: 28px; padding-inline: clamp(8px, 1vw, 17px); border-radius: 0; font-size: 11px; text-transform: uppercase; }
+.ribbon .ws button.on { color: var(--text); background: transparent; box-shadow: inset 0 -2px var(--mock-orange); }
+.ribbon .ribbon-body { min-height: 66px; padding: 0 var(--ribbon-pad) 4px; background: transparent; border: 0; border-radius: 0; }
+.ribbon .design-switch { display: flex; align-items: center; justify-content: center; flex: 0 0 clamp(73px, 7.5vw, 139px); gap: 6px; margin: 2px 6px 2px 0; border: 1px solid var(--line); border-radius: 5px; background: var(--pane-solid); text-transform: uppercase; font-weight: 650; font-size: 11px; }
+.ribbon .design-switch:hover { background: var(--hov); }
+.design-switch .tn-icon { transform: rotate(90deg); }
+.ribbon .grps { padding: 0 3px 1px; }
+.ribbon .grp { padding: 2px 7px 0; }
+.ribbon .grp .row { align-items: center; justify-content: center; }
+.ribbon .tb { width: clamp(33px, 3.05vw, 52px); min-width: 33px; min-height: 42px; height: 42px; grid-template-rows: 1fr; gap: 0; padding: 3px; border-radius: 5px; }
+.ribbon .tb .tn-icon[data-depth] { width: 35px; height: 35px; max-width: 100%; }
+.ribbon .grp .cap { margin: 0; font-size: 10px; height: 15px; text-transform: uppercase; }
+.ribbon .grp button.cap svg { color: var(--dim); }
+@media (max-width: 600px) {
+  :root { --ribbon-pad: 5px; }
+  .ribbon .ws { margin-left: 84px; }
+  .ribbon .grp { padding-inline: 4px; }
+  .ribbon .design-switch { margin-right: 1px; }
+}

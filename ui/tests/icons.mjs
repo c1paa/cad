@@ -24,7 +24,7 @@ const ratio = (a, b) => {
 const glyphs = locator => locator.evaluateAll(icons => icons.map(svg => {
   const btn = svg.closest("button");
   const content = [...svg.querySelectorAll("path")];
-  const base = btn?.closest(".ribbon-body, .menu");
+  const base = btn?.closest(".ribbon, .menu");
   const own = btn && getComputedStyle(btn).backgroundColor;
   const bg = own && own !== "rgba(0, 0, 0, 0)" ? own : getComputedStyle(base ?? document.body).backgroundColor;
   return {
@@ -78,7 +78,11 @@ try {
       }
       return set;
     };
-    check(await glyphs(page.locator(".ws svg")), "workspace tab icons");
+    const design = page.getByRole("button", { name: "Workspaces", exact: true });
+    await design.click();
+    await page.locator(".menu").getByRole("button", { name: "Assembly", exact: true }).click();
+    assert.equal(await page.getByRole("tab", { name: "Assemble", exact: true }).getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator(".ws button svg").count(), 0, "Workspace tabs are text-only");
     for (const name of [...expected, "Sketch"]) {
       if (name === "Sketch") {
         await page.evaluate(id => window.__tenon.C.editSketch(id), s.feature ?? s.id);
@@ -87,7 +91,7 @@ try {
         await page.getByRole("tab", { name, exact: true }).click();
       }
       const icons = check(await glyphs(page.locator(".ribbon .tb svg")), name);
-      assert.ok(await page.locator(".ribbon .tb-label").count() > 0, "Tool captions match the new reference");
+      assert.equal(await page.locator(".ribbon .tb-label").count(), 0, "The compact reference keeps tool names in tooltips");
       assert.ok(await page.locator(".ribbon .tb").evaluateAll(buttons => buttons.every(b => b.getAttribute("aria-label") && b.title)));
       const variants = page.locator(".ribbon .vch");
       for (let i = 0; i < await variants.count(); i++) {
@@ -98,10 +102,14 @@ try {
       }
       if (name === "Solid") {
         await page.locator('.tb[data-id="hole"]').getAttribute("title").then(title => assert.match(title, /diameter and depth/));
-        const ids = ["hole", "shell", "fillet", "chamfer", "extrude", "revolve", "loft", "sweep"];
+        const ids = ["shell", "fillet", "chamfer", "revolve", "loft", "sweep"];
         for (const id of ids) {
           const icon = icons.find(icon => icon.id === id);
           assert.equal(icon?.reference, "/assets/reference/" + id + ".png");
+        }
+        for (const id of ["sketch", "hole", "extrude"]) {
+          const icon = icons.find(icon => icon.id === id);
+          assert.ok(icon?.solid && !icon.reference, id + " is drawn in the new palette");
         }
         if (shots) {
           await page.getByRole("button", { name: "Fit", exact: true }).click();
