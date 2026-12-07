@@ -322,8 +322,16 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
             || g.descendants().any(|c| c.has_tag_name("GeoExtension") && c.attribute("geometryModeFlags").is_some_and(|f| f.len() > 1 && f.as_bytes()[f.len() - 2] == b'1'));
         let f = |n: &Node, k: &str| n.attribute(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
         let p = |x: f64, y: f64| json!([round(x), round(y)]);
+        let mut kind = None;
         let v = if let Some(l) = n("LineSegment") {
-            json!({"type": "line", "a": p(f(&l, "StartX"), f(&l, "StartY")), "b": p(f(&l, "EndX"), f(&l, "EndY"))})
+            let (a, e) = ((f(&l, "StartX"), f(&l, "StartY")), (f(&l, "EndX"), f(&l, "EndY")));
+            if (a.0 - e.0).hypot(a.1 - e.1) < 1e-9 {
+                // a line of no length (FreeCAD keeps them): its ends are one point
+                kind = Some("collapsed");
+                json!({"type": "point", "p": p(a.0, a.1), "construction": true})
+            } else {
+                json!({"type": "line", "a": p(a.0, a.1), "b": p(e.0, e.1)})
+            }
         } else if let Some(c) = n("Circle") {
             json!({"type": "circle", "c": p(f(&c, "CenterX"), f(&c, "CenterY")), "r": round(f(&c, "Radius"))})
         } else if let Some(c) = n("ArcOfCircle") {
@@ -354,7 +362,7 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
         if cst {
             v["construction"] = json!(true);
         }
-        ids.push((id.clone(), v["type"].as_str().unwrap_or("").into()));
+        ids.push((id.clone(), kind.unwrap_or(v["type"].as_str().unwrap_or("")).into()));
         ents.push((id, v));
     }
     let fr = frame(&o.placement("Placement"));
@@ -413,7 +421,7 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
         }
         let (id, t) = geo(g)?;
         Some(match (t.as_str(), p) {
-            ("point", _) => id.clone(),
+            ("point", _) | ("collapsed", 1 | 2) => id.clone(),
             ("ref-line-reversed", 1) => format!("{id}.b"),
             ("ref-line-reversed", 2) => format!("{id}.a"),
             ("ref-circle" | "ref-arc", 1 | 2) => return None,
@@ -427,7 +435,7 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
         match g {
             -1 => Some("x".into()),
             -2 => Some("y".into()),
-            g => geo(g).map(|x| x.0.clone()),
+            g => geo(g).filter(|x| x.1 != "collapsed").map(|x| x.0.clone()),
         }
     };
     for (i, c) in list.descendants().filter(|c| c.has_tag_name("Constrain")).enumerate() {
@@ -472,7 +480,15 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
                 if fp != 0 && sp != 0 {
                     push("coincident", vec![pt(f, fp), pt(s, sp)], None);
                 }
-                push(if g("Type") as i64 == 5 { "tangent" } else { "perpendicular" }, vec![cv(f), cv(s)], None);
+                let round = |g: i64| geo(g).is_some_and(|x| matches!(x.1.as_str(), "arc" | "circle" | "ref-arc" | "ref-circle"));
+                let straight = |g: i64| g == -1 || g == -2 || geo(g).is_some_and(|x| x.1 == "line" || x.1.starts_with("ref-line"));
+                if kind == 10 && (round(f) && straight(s) || straight(f) && round(s)) {
+                    // a line square to a circle runs through its centre
+                    let (c, l) = if round(f) { (f, s) } else { (s, f) };
+                    push("coincident", vec![pt(c, 3), cv(l)], None);
+                } else {
+                    push(if kind == 5 { "tangent" } else { "perpendicular" }, vec![cv(f), cv(s)], None);
+                }
             }
             6 => {
                 if !some { push("distance", vec![cv(f)], Some(val(v))) } else { push("distance", vec![if fp == 0 { cv(f) } else { pt(f, fp) }, if sp == 0 { cv(s) } else { pt(s, sp) }], Some(val(v))) }
@@ -539,7 +555,10 @@ fn chain(fc: &Fc, l: &[&Obj], r: &mut Replay, b: &mut Build) -> R<()> {
             }
             continue;
         }
-        let why = res.err().unwrap_or_else(|| format!("{} did not come out like the original", o.ty.trim_start_matches("PartDesign::")));
+        let why = res.err().unwrap_or_else(|| {
+            let v = want.as_ref().map(|w| w.props().volume).unwrap_or(0.0);
+            format!("{} did not come out like the original (volume {:.3} mm3, FreeCAD has {v:.3} mm3)", o.ty.trim_start_matches("PartDesign::"), r.volume())
+        });
         let w = want.ok_or_else(|| format!("{}: {why}", o.label()))?;
         // back to the state before, keeping sketches that were drawn
         let drawn: Vec<_> = r.feats.drain(nf..).filter(|f| f.ty == "sketch").collect();
@@ -650,7 +669,27 @@ fn design(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build, made: &HashMap<String
             // the pocket goes against the normal, and cuts here find the material themselves: say it explicitly
             let rev = o.flag("Reversed");
             let up = pad != rev;
+            // up to a plane, or up to the last face of the solid: a blind extrusion of the length the file implies
+            let mut lengths: Vec<f64> = vec![];
+            let plane = o.link("UpToFace").and_then(|n| fc.get(&n)).filter(|k| matches!(k.ty.as_str(), "PartDesign::Plane" | "App::Plane"));
+            if let (3, Some(k)) = (t, plane) {
+                let pl = k.placement("Placement").frame();
+                if pl.z.cross(fr.z).length() > 1e-9 {
+                    return Err("up to a plane that is not parallel to the sketch is not supported".into());
+                }
+                lengths.push(((pl.o - fr.o).dot(fr.z) - o.num("Offset").unwrap_or(0.0)).abs());
+            } else if t == 1 && pad && !mid && !two {
+                let base = base_of(fc, o).and_then(|x| fc.shape(x)).ok_or("the solid to pad up to is missing")?;
+                let h: Vec<f64> = base.topo().edges.iter().flat_map(|e| [e.start, e.end]).map(|q| (q - fr.o).dot(fr.z)).collect();
+                lengths.push(h.iter().copied().fold(0.0, f64::max));
+                lengths.push(-h.iter().copied().fold(0.0, f64::min));
+            }
+            lengths.retain(|l| *l > 1e-9);
             match (t, mid, two) {
+                _ if !lengths.is_empty() => {
+                    p["extent"] = json!("blind");
+                    p["distance"] = json!(round(lengths[0]));
+                }
                 (0, false, false) | (4, false, false) => {
                     p["extent"] = json!("blind");
                     p["distance"] = dim("Length");
@@ -676,10 +715,14 @@ fn design(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build, made: &HashMap<String
                 // try the direction that matches, both are cheap to test
                 let want = fc.shape(o);
                 let mut last = String::new();
-                for rv in [false, true] {
+                let tries: Vec<(bool, Option<f64>)> = if lengths.is_empty() { vec![(false, None), (true, None)] } else { lengths.iter().flat_map(|l| [(false, Some(*l)), (true, Some(*l))]).collect() };
+                for (rv, len) in tries {
                     let mut q = p.clone();
                     if rv {
                         q["reverse"] = json!(true);
+                    }
+                    if let Some(l) = len {
+                        q["distance"] = json!(round(l));
                     }
                     let (st, n) = (r.st.clone(), r.feats.len());
                     match r.add(b, "extrude", &name, q, vec![], vec![]) {
