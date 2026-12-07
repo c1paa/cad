@@ -437,7 +437,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "version", group: "documents", doc: "Named versions of a document: save one before a risky change, list them, restore one, or compare one with another or with the document now: features and parameters that changed, and the geometry (volume added and removed, size, faces).", props: r#"{"doc":null,"action":{"type":"string","enum":["save","list","restore","compare"],"description":"default list"},"name":{"type":"string","description":"version name or id"},"with":{"type":"string","description":"compare: the other version; default the document now"}}"#, required: &[], read: false, run: version },
     Tool {
         name: "params_set", group: "documents",
-        doc: "Creates, changes or deletes (null) named parameters and returns them all. Values are expressions with units: 40, \"2 in\", \"width/2 - wall\". Any length, angle or count in the model can use them.",
+        doc: "Creates, changes or deletes (null) named parameters; returns all. Values are expressions with units: 40, \"2 in\", \"width/2 - wall\".",
         props: r#"{"doc":null,"set":{"type":"object","description":"{name: expression or null}","additionalProperties":true},"notes":{"type":"object","description":"{name: what it is for}","additionalProperties":{"type":"string"}}}"#,
         required: &[], read: false, run: params_set,
     },
@@ -449,7 +449,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "export_file", group: "documents",
-        doc: "Exports a component or the whole product. Format by extension: step, iges, brep, stl, 3mf, obj, glb; html is one page that shows the model in any browser; svg, pdf, dxf make a drawing sheet with dimensions. With 'sketch' or 'face', dxf and svg hold the bare outline in real size for cutting.",
+        doc: "Exports by extension: step iges brep stl 3mf obj glb; html (one-page viewer); svg pdf dxf (drawing sheet; with 'sketch' or 'face' the bare outline at real size).",
         props: r#"{"doc":null,"component":null,"path":{"type":"string","description":"output file"},"bodies":{"type":"array","items":{"type":"string"},"description":"only these bodies"},"quality":{"type":"number","description":"mesh fineness, default 2"},"hidden":{"type":"boolean","description":"include hidden bodies"},"sketch":{"type":"string","description":"sketch to export as outline"},"face":{"description":"flat face to export as outline"},"size":{"type":"string","description":"sheet size A4..A1"},"projection":{"type":"string","enum":["first","third"],"description":"drawing projection"},"note":{"type":"string","description":"text on the drawing"}}"#,
         required: &["path"], read: true, run: export_file,
     },

@@ -39,6 +39,9 @@ pub struct SolvedCon {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<Value>,
     pub driven: bool,
+    /// held by the program, not shown (the offsets of a pattern)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -387,6 +390,7 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             problem: problems.get(&i).cloned(),
             at: v.get("at").cloned(),
             driven: v["driven"].as_bool().unwrap_or(false),
+            hidden: v["hidden"].as_bool().unwrap_or(false),
         });
     }
     for (i, p) in &problems {
@@ -567,7 +571,8 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
             if pts.len() == 2 {
                 vec![Curve::Line { a: pts[0], b: pts[1] }]
             } else {
-                vec![Curve::Interp { pts, closed }]
+                // one B-spline for the picture, the regions and the solids alike
+                vec![tenon_kernel::interpolate(&pts, closed).ok_or("the spline points coincide")?]
             }
         }
         "bspline" => e.extra.iter().cloned().collect(),
@@ -1554,6 +1559,143 @@ impl<'a> Maker<'a> {
         Ok(out)
     }
 
+    /// Lengths that were equal stop being so when a corner is cut: the two lines leave such a group.
+    fn release_equal(&mut self, l1: &str, l2: &str) {
+        for (_, c) in self.cons.iter_mut() {
+            if c["type"] == "equal" {
+                if let Some(o) = c["of"].as_array_mut() {
+                    o.retain(|x| *x != l1 && *x != l2);
+                }
+            }
+        }
+        self.cons.retain(|(_, c)| c["type"] != "equal" || c["of"].as_array().is_some_and(|o| o.len() >= 2));
+    }
+
+    fn hidden_con(&mut self, ty: &str, of: &[&str], value: Option<f64>, hidden: bool) {
+        let id = self.con(ty, of, value.map(|v| json!(v)).as_ref());
+        if hidden {
+            if let Some(c) = self.cons.iter_mut().find(|c| c.0 == id) {
+                c.1["hidden"] = json!(true);
+            }
+        }
+    }
+
+    /// Position of a point reference: `o`, a point entity, or `e1.c`.
+    fn ref_xy(&self, r: &str) -> Result<[f64; 2], String> {
+        if r == "o" || r == "origin" {
+            return Ok([0.0, 0.0]);
+        }
+        let (id, k) = r.split_once('.').unwrap_or((r, ""));
+        let v = self.ent_of(id)?;
+        let key = match (v["type"].as_str().unwrap_or(""), k) {
+            ("point", _) => "p",
+            (_, "") => "c",
+            (_, k) => k,
+        };
+        self.xy(&v[key], key)
+    }
+
+    /// A copy of a line, arc, circle, point or spline with every point moved by `f`. Returns its id and the
+    /// names and places of the points of the original.
+    fn copy_with(&mut self, id: &str, f: &dyn Fn([f64; 2]) -> [f64; 2]) -> Result<(String, Vec<(String, [f64; 2])>), String> {
+        let v = self.ent_of(id)?;
+        let ty = v["type"].as_str().unwrap_or("").to_string();
+        let mut pts: Vec<(String, [f64; 2])> = vec![];
+        let mut n = v.clone();
+        match ty.as_str() {
+            "line" | "circle" | "arc" | "point" => {
+                let keys: &[&str] = match ty.as_str() { "line" => &["a", "b"], "circle" => &["c"], "arc" => &["c", "a", "b"], _ => &["p"] };
+                for k in keys {
+                    let p = self.xy(&v[*k], k)?;
+                    pts.push((k.to_string(), p));
+                    n[*k] = json!(f(p));
+                }
+            }
+            "spline" => {
+                let l = v["pts"].as_array().ok_or("a spline needs 'pts'")?.clone();
+                let mut moved = vec![];
+                for (i, q) in l.iter().enumerate() {
+                    let p = self.xy(q, "pts")?;
+                    pts.push((format!("p{i}"), p));
+                    moved.push(json!(f(p)));
+                }
+                n["pts"] = Value::Array(moved);
+            }
+            t => return Err(format!("'{id}' is a {t}: patterns take lines, arcs, circles, points and splines")),
+        }
+        if let Some(m) = n.as_object_mut() {
+            m.remove("fixed");
+        }
+        let nid = self.ent(n);
+        if ty == "circle" && !v["r"].is_string() {
+            self.con("equal", &[id, &nid], None);
+        }
+        Ok((nid, pts))
+    }
+
+    /// `count` instances in a row, `d` apart; the copies follow the originals. Only the first copy shows
+    /// its offsets as dimensions, the rest are held by hidden ones.
+    pub fn pattern_linear(&mut self, ids: &[String], count: usize, d: [f64; 2]) -> Result<Vec<String>, String> {
+        if !(2..=200).contains(&count) {
+            return Err("a pattern needs a count from 2 to 200".into());
+        }
+        if d[0].hypot(d[1]) < 1e-9 {
+            return Err("the pattern spacing must not be 0".into());
+        }
+        let mut out = vec![];
+        for i in 1..count {
+            let off = [d[0] * i as f64, d[1] * i as f64];
+            for (n, id) in ids.iter().enumerate() {
+                let t = self.ent_of(id)?["type"].as_str().unwrap_or("").to_string();
+                let (nid, pts) = self.copy_with(id, &|p| [p[0] + off[0], p[1] + off[1]])?;
+                for (j, (k, _)) in pts.iter().enumerate() {
+                    let (p, q) = if t == "point" { (id.clone(), nid.clone()) } else { (format!("{id}.{k}"), format!("{nid}.{k}")) };
+                    let shown = i == 1 && n == 0 && j == 0;
+                    for (axis, (dim, same)) in [("distance_x", "vertical"), ("distance_y", "horizontal")].into_iter().enumerate() {
+                        if off[axis].abs() < 1e-9 {
+                            self.hidden_con(same, &[&p, &q], None, true);
+                        } else {
+                            self.hidden_con(dim, &[&p, &q], Some(off[axis].abs()), !shown);
+                        }
+                    }
+                }
+                out.push(nid);
+            }
+        }
+        Ok(out)
+    }
+
+    /// `count` instances round a centre, over `angle` degrees (360 spreads them all round); the copies
+    /// keep their distance to the centre and to the original.
+    pub fn pattern_circular(&mut self, ids: &[String], count: usize, angle: f64, center: &str) -> Result<Vec<String>, String> {
+        if !(2..=200).contains(&count) {
+            return Err("a pattern needs a count from 2 to 200".into());
+        }
+        let c = self.ref_xy(center)?;
+        let step = if (angle.abs() - 360.0).abs() < 1e-9 { angle / count as f64 } else { angle / (count - 1) as f64 };
+        let mut out = vec![];
+        for i in 1..count {
+            let th = (step * i as f64).to_radians();
+            let (sn, cs) = th.sin_cos();
+            for id in ids {
+                let t = self.ent_of(id)?["type"].as_str().unwrap_or("").to_string();
+                let (nid, pts) = self.copy_with(id, &|p| { let (x, y) = (p[0] - c[0], p[1] - c[1]); [c[0] + x * cs - y * sn, c[1] + x * sn + y * cs] })?;
+                for (k, o) in &pts {
+                    let (p, q) = if t == "point" { (id.clone(), nid.clone()) } else { (format!("{id}.{k}"), format!("{nid}.{k}")) };
+                    let r = (o[0] - c[0]).hypot(o[1] - c[1]);
+                    if r < 1e-9 {
+                        self.hidden_con("coincident", &[&q, center], None, true);
+                    } else {
+                        self.hidden_con("distance", &[center, &q], Some(r), true);
+                        self.hidden_con("distance", &[&p, &q], Some(2.0 * r * (th / 2.0).sin().abs()), true);
+                    }
+                }
+                out.push(nid);
+            }
+        }
+        Ok(out)
+    }
+
     /// Cuts the corner between two lines that share an end with a straight line, `d` from the corner along each
     /// (and `d2` along the second when given). The corner lives on as a point that the sizes measure from.
     pub fn chamfer(&mut self, l1: &str, l2: &str, d: &Value, d2: Option<&Value>) -> Result<String, String> {
@@ -1591,6 +1733,7 @@ impl<'a> Maker<'a> {
         }
         let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
         self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        self.release_equal(l1, l2);
         // whatever held the corner holds the point that stands for it now
         let corner = self.ent(json!({"type": "point", "p": c, "construction": true}));
         for (_, k) in self.cons.iter_mut() {
@@ -1600,6 +1743,17 @@ impl<'a> Maker<'a> {
                 }
             }
         }
+        // both ends are now the corner: what held each of them is one constraint, not two
+        let mut seen: Vec<(String, Vec<String>)> = vec![];
+        self.cons.retain(|(_, c)| {
+            if c["type"] != "coincident" {
+                return true;
+            }
+            let mut o: Vec<String> = c["of"].as_array().map_or(vec![], |o| o.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+            o.sort();
+            let key = (c["type"].to_string(), o);
+            if seen.contains(&key) { false } else { seen.push(key); true }
+        });
         self.con("coincident", &[&corner, l1], None);
         self.con("coincident", &[&corner, l2], None);
         let cut = self.ent(json!({"type": "line", "a": x, "b": y}));
@@ -1697,6 +1851,7 @@ impl<'a> Maker<'a> {
         }
         let (r1, r2) = (format!("{l1}.{}", end[i]), format!("{l2}.{}", end[k]));
         self.cons.retain(|(_, c)| !(c["type"] == "coincident" && { let o = &c["of"]; (o[0] == r1.as_str() && o[1] == r2.as_str()) || (o[0] == r2.as_str() && o[1] == r1.as_str()) }));
+        self.release_equal(l1, l2);
         // dimensions keep measuring to the sharp corner, which lives on as a point
         let (o1, o2) = (format!("{l1}.{}", end[1 - i]), format!("{l2}.{}", end[1 - k]));
         let touches = |c: &Value| c["of"].as_array().is_some_and(|f| f.iter().any(|x| *x == r1.as_str() || *x == r2.as_str()) || (c["type"] == "distance" && f.len() == 1 && (f[0] == l1 || f[0] == l2)));
@@ -1835,6 +1990,61 @@ mod tests {
             assert!(r.cons.iter().all(|c| c.problem.is_none()), "{name}: {:?}", r.cons.iter().filter(|c| c.problem.is_some()).collect::<Vec<_>>());
             assert!(r.ents.iter().all(|e| e.fixed), "{name}");
         }
+    }
+
+    #[test]
+    fn chamfer_and_fillet_keep_a_hexagon_solvable() {
+        for (what, dims) in [("chamfer", true), ("fillet", true), ("chamfer", false), ("fillet", false)] {
+            let sc = Scope::default();
+            let mut m = Maker::new(vec![], vec![], &sc, "");
+            let ids = m.add(&json!({"type": "polygon", "center": [0, 0], "n": 6, "d": 40, "dims": dims})).unwrap();
+            if what == "chamfer" {
+                m.chamfer(&ids[0], &ids[1], &json!(3), None).unwrap();
+            } else {
+                m.fillet(&ids[0], &ids[1], &json!(3), true).unwrap();
+            }
+            let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+            assert!(r.solved, "{what}: {:?}", r.errors);
+            assert!(r.cons.iter().all(|c| c.problem.as_deref().is_none_or(|p| p.starts_with("redundant"))), "{what}: {:?}", r.cons.iter().filter(|c| c.problem.is_some()).collect::<Vec<_>>());
+            // every corner but the cut one is still a vertex of the hexagon
+            let far = r.ents.iter().filter(|e| e.ty == "line").flat_map(|e| e.points.values()).filter(|p| (p[0].hypot(p[1]) - 20.0).abs() < 1e-4).count();
+            assert!(far >= 8, "{what}: {far}");
+        }
+    }
+
+    #[test]
+    fn patterns_follow_their_originals() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let c = m.add(&json!({"type": "circle", "center": [5, 0], "d": 4})).unwrap();
+        let made = m.pattern_linear(&c, 3, [10.0, 0.0]).unwrap();
+        assert_eq!(made.len(), 2);
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        assert!((r.ent(&made[1]).unwrap().points["c"][0] - 25.0).abs() < 1e-6);
+        let l = m.add(&json!({"type": "line", "a": [10, 0], "b": [20, 0]})).unwrap();
+        let made = m.pattern_circular(&l, 4, 360.0, "o").unwrap();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        let p = r.ent(&made[0]).unwrap().points["a"];
+        assert!(p[0].abs() < 1e-5 && (p[1] - 10.0).abs() < 1e-5, "{p:?}");
+        // the first copy shows its offsets, the rest do not
+        assert_eq!(m.cons.iter().filter(|c| c.1["hidden"] == true).count() > 0, true);
+    }
+
+    #[test]
+    fn a_spline_encloses_what_it_draws() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        m.add(&json!({"type": "spline", "pts": [[0, 0], [10, 8], [20, 0], [10, -8]], "closed": true})).unwrap();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        assert!(matches!(r.ents[0].curves[0], Curve::Bspline { .. }));
+        // and it can be repeated
+        let made = m.pattern_linear(&["e1".to_string()], 2, [30.0, 0.0]).unwrap();
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved, "{:?}", r.errors);
+        assert!((r.ent(&made[0]).unwrap().points["p0"][0] - 30.0).abs() < 1e-6);
     }
 
     #[test]

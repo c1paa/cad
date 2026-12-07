@@ -3,12 +3,12 @@
 import { signal, useSignal, useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
-import { finishSketch, hint, vp } from "./commands";
+import { finishSketch, hint, sketchBox, vp } from "./commands";
 import { t } from "./i18n";
 import * as S from "./store";
 import { camTick } from "./viewport";
+import { addp, AXIS_X, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, liveOf, meetRays, mulp, NEED, polar, r3, type P, type Ray, splinePath, sub, type Typed, unit } from "./sketchmath";
 
-type P = [number, number];
 export const skSel = signal<string[]>([]);
 const live = signal<any>(null); // solved state while dragging
 const boxSel = signal<{ a: [number, number]; b: [number, number] } | null>(null); // a selection box, in pixels of the view
@@ -16,12 +16,19 @@ const pts = signal<P[]>([]); // clicks of the running tool
 const snaps = signal<any[]>([]);
 const cur = signal<{ p: P; snap: any } | null>(null);
 const editing = signal<{ id: string | null; x: number; y: number; make?: any; value: string } | null>(null);
+/** Numbers typed while a shape is drawn: field -> text, and which field the next digit goes to. */
+const typed = signal<{ v: Record<string, string>; i: number }>({ v: {}, i: 0 });
+const polySides = signal(6), patCount = signal(3), ringCount = signal(6);
+/** A dimension that is being dragged to a new place. */
+const dimDrag = signal<{ id: string; at: P } | null>(null);
 
 const view = () => live.value ?? (S.sketching.value && (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[S.sketching.value.id]);
 const frame = () => (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[S.sketching.value!.id]?.frame;
-const dist = (a: P, b: P) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const r3 = (v: number) => +v.toFixed(3);
 const R = (p: P): P => [r3(p[0]), r3(p[1])];
+const nums = (): Typed => Object.fromEntries(Object.entries(typed.value.v).map(([k, s]) => [k, s === "" || s === "-" || s === "." || isNaN(+s) ? undefined : +s]));
+const sidesNow = () => { const n = nums().n; return n != null && n >= 3 && n <= 64 ? Math.round(n) : polySides.value; };
+const countNow = (tool: string) => { const n = nums().count; return n != null && n >= 2 && n <= 200 ? Math.round(n) : tool === "patl" ? patCount.value : ringCount.value; };
+const noTyping = () => { typed.value = { v: {}, i: 0 }; };
 
 export async function edit(args: any, label?: string, quiet = false) {
   const r = await S.run("sketch_edit", { sketch: S.sketching.value!.id, label, ...args }, quiet);
@@ -61,13 +68,27 @@ const CONS: Record<string, { n: number; curves?: boolean; hint: string }> = {
   fix: { n: 1, hint: "Pick what to fix" },
 };
 export const isConstraintTool = (tool: string) => tool in CONS;
+const HINTS: Record<string, string[]> = {
+  line: ["Pick the first point", "Pick the next point, Esc to stop"], rect: ["Pick the first corner", "Pick the opposite corner"], crect: ["Pick the centre", "Pick a corner"],
+  rect3: ["Pick the first corner", "Pick the second corner of the side", "Pick the width"], circle: ["Pick the centre", "Pick a point on it"], circle2: ["Pick one end of the diameter", "Pick the other end"],
+  circle3: ["Pick the first point", "Pick the second point", "Pick the third point"], arc: ["Pick the first point", "Pick the end", "Pick a point in between"], arcc: ["Pick the centre", "Pick the start", "Pick the end"],
+  polygon: ["Pick the centre", "Pick a corner: the mouse turns the polygon"], polygonf: ["Pick the centre", "Pick the middle of a side: the mouse turns the polygon"],
+  slot: ["Pick the first centre", "Pick the second centre", "Pick the width"], cslot: ["Pick the centre", "Pick an end", "Pick the width"], spline: ["Pick the first point", "Click on, Enter or double-click to finish"],
+  spoint: ["Pick where it goes"], text: ["Pick where it goes"], sfillet: ["Pick two lines that share a corner"], schamfer: ["Pick two lines that share a corner"], extend: ["Click a line near the end to lengthen"],
+  trim: ["Click the piece to remove"], project: ["Pick an edge of the model"], dimension: ["Select geometry to dimension"],
+  patl: ["Pick where the row starts", "Pick the distance between copies, Enter to repeat"], patc: ["Pick the centre: a point or the origin", "Click or press Enter to repeat"],
+};
+function stageHint(tool: string, n: number) {
+  const h = HINTS[tool]?.[Math.min(n, (HINTS[tool]?.length ?? 1) - 1)];
+  return h ? t(h) + (fieldsOf(tool, n).length ? "  ·  " + t("type a size, Tab for the next") : "") : "";
+}
 export function setTool(tool: string) {
+  if (tool.startsWith("pat") && !entsOf(skSel.value).length) { S.toast(t("Select what to repeat, then choose the pattern")); tool = "select"; }
   S.sketching.value = { ...S.sketching.value!, tool };
-  pts.value = []; snaps.value = []; boxSel.value = null;
+  pts.value = []; snaps.value = []; boxSel.value = null; noTyping();
   if (CONS[tool]) { hint.value = t(CONS[tool].hint); return; } // what is selected stays: it is the first pick
-  const H: any = { line: "Pick the first point", rect: "Pick the first corner", crect: "Pick the centre", circle: "Pick the centre", arc: "Pick the first point", polygon: "Pick the centre", slot: "Pick the first point", spline: "Pick the first point", spoint: "Pick where it goes", text: "Pick where it goes", sfillet: "Pick two lines that share a corner", schamfer: "Pick two lines that share a corner", extend: "Click a line near the end to lengthen", trim: "Click the piece to remove", project: "Pick an edge of the model", dimension: "Select geometry to dimension" };
-  hint.value = H[tool] ? t(H[tool]) : "";
-  if (tool !== "select") skSel.value = [];
+  hint.value = stageHint(tool, 0);
+  if (tool !== "select" && !tool.startsWith("pat")) skSel.value = [];
 }
 
 /** Applies a constraint to what is selected. */
@@ -104,7 +125,7 @@ function constraintsFor(v: any, type: string, s: string[]): any[] {
 const ptOf = (v: any, r: string): P => { if (r === "o") return [0, 0]; const [id, k] = r.split("."); const e = v.entities.find((x: any) => x.id === id); return e?.points[k ?? "p"] ?? e?.points.c ?? [0, 0]; };
 const hv = (v: any, s: string[]) => { const a = ptOf(v, s[0]), b = ptOf(v, s[1]); return { type: Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]) ? "horizontal" : "vertical" }; };
 
-/** Dimension that fits the selection best. */
+/** Dimension that fits the selection best. `at` is where the pointer is: it decides which way to measure. */
 function dimensionFor(v: any, s: string[], at: P): any | null {
   const e = (id: string) => v.entities.find((x: any) => x.id === id);
   const isPt = (r: string) => r === "o" || r.includes(".") || e(r)?.type === "point";
@@ -121,7 +142,8 @@ function dimensionFor(v: any, s: string[], at: P): any | null {
     if (a?.type === "line" && b?.type === "line") {
       const u = dir(a), w = dir(b), cr = Math.abs(u[0] * w[1] - u[1] * w[0]);
       if (cr < 0.01) return { type: "distance", of: s, value: r3(side(b.points.a, a)) };
-      return { type: "angle", of: s, value: r3((Math.acos(Math.max(-1, Math.min(1, Math.abs(u[0] * w[0] + u[1] * w[1])))) * 180) / Math.PI) };
+      const sec = angleSector({ p: a.points.a, d: u }, { p: b.points.a, d: w }, at);
+      return { type: "angle", of: s, value: r3(sec ? sec.deg : (Math.acos(Math.max(-1, Math.min(1, Math.abs(u[0] * w[0] + u[1] * w[1])))) * 180) / Math.PI) };
     }
     const l = a?.type === "line" ? a : b?.type === "line" ? b : null, o = l === a ? s[1] : s[0];
     if (l) return { type: "distance", of: [isPt(o) ? o : o + ".c", l.id], value: r3(side(ptOf(v, isPt(o) ? o : o + ".c"), l)) };
@@ -166,17 +188,22 @@ function near(p: P, tol: number, skip?: string, curves = false): any {
   return best;
 }
 
+const rayOf = (l: any): Ray => ({ p: l.points.a, d: dir(l) });
+/** The place of the pointer in the plane of the sketch, from an event on the sketch layer. */
+function toPlane(e: { clientX: number; clientY: number }, svg: SVGSVGElement): P {
+  const r = svg.getBoundingClientRect(), f = frame(), w = vp.value;
+  return f && w ? w.onPlane(f, e.clientX - r.left, e.clientY - r.top) ?? [0, 0] : [0, 0];
+}
+
 export function SketchLayer() {
-  const svg = useRef<SVGSVGElement>(null), down = useRef<any>(null), space = useSignal(false);
+  const svg = useRef<SVGSVGElement>(null), down = useRef<any>(null), space = useSignal(false), act = useRef<any>({});
   useEffect(() => {
     const f = frame(), v = vp.value;
     if (!f || !v) return;
     v.gridFrame = f;
-    const b = new (v.box.constructor as any)();
-    for (const e of view()?.entities ?? []) for (const l of e.lines) for (const q of l) b.expandByPoint({ x: f.o[0] + f.x[0] * q[0] + f.y[0] * q[1], y: f.o[1] + f.x[1] * q[0] + f.y[1] * q[1], z: f.o[2] + f.x[2] * q[0] + f.y[2] * q[1] });
-    v.lookAt(f, true, b.isEmpty() ? v.box : b);
+    v.lookAt(f, true, sketchBox(v, S.sketching.value!.id));
     setTool(S.sketching.value!.tool);
-    return () => { v.gridFrame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; v.invalidate(); skSel.value = []; live.value = null; pts.value = []; editing.value = null; };
+    return () => { v.gridFrame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }; v.invalidate(); skSel.value = []; live.value = null; pts.value = []; editing.value = null; noTyping(); dimDrag.value = null; hint.value = ""; };
   }, []);
   // any change of the document (undo and redo too, or someone else's work) shows at once, also in an earlier sketch
   const seen = useRef<any>(null);
@@ -185,7 +212,7 @@ export function SketchLayer() {
   const k = S.sketching.value, v = view(), f = frame(), w = vp.value;
   if (!k || !v || !f || !w) return null;
   const at = (p: P): P => w.project([0, 1, 2].map(i => f.o[i] + f.x[i] * p[0] + f.y[i] * p[1]) as any);
-  const tool = k.tool, cons = CONS[tool], draw = !cons && !["select", "dimension", "trim", "extend", "sfillet", "schamfer", "project"].includes(tool);
+  const tool = k.tool, cons = CONS[tool], draw = !cons && DRAW.includes(tool);
   const xy = (e: MouseEvent): P => { const r = svg.current!.getBoundingClientRect(); return w.onPlane(f, e.clientX - r.left, e.clientY - r.top) ?? [0, 0]; };
   const path = (l: P[]) => l.map((p, i) => { const q = at(p); return (i ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("");
   const tol = 9 * w.scale;
@@ -197,21 +224,28 @@ export function SketchLayer() {
     const l = pts.value[pts.value.length - 1], q = R(p);
     const g = Math.pow(10, Math.floor(Math.log10(w.half / 4))) / 2; // half a grid step
     const round: P = [r3(Math.round(p[0] / g) * g), r3(Math.round(p[1] / g) * g)];
-    if (l && ["line", "spline"].includes(tool)) {
+    if (l && tool === "line") {
       const dx = Math.abs(p[0] - l[0]), dy = Math.abs(p[1] - l[1]);
       if (dy < dx * 0.045 || dy < tol * 0.5) return { p: [round[0], l[1]], snap: { hv: "horizontal" } };
       if (dx < dy * 0.045 || dx < tol * 0.5) return { p: [l[0], round[1]], snap: { hv: "vertical" } };
     }
-    return { p: dist(round, p) < tol * 0.8 ? round : q, snap: null };
+    // a spline follows the pointer smoothly: stepping to a grid would make the whole curve jump
+    return { p: tool !== "spline" && dist(round, p) < tol * 0.8 ? round : q, snap: null };
   };
   const cst = k.construction ? { construction: true } : {};
-  const tie = (ref: string, s: any) => (s?.ref ? [{ type: "coincident", of: [ref, s.ref] }] : []);
+  const opts = (alt = false) => ({ sides: sidesNow(), count: countNow(tool), ty: nums(), alt, sel: entsOf(skSel.value), ents: v.entities });
+  /** The points of the shape so far with the pointer last: typed numbers decide where that last point lies. */
+  const placed = (c: { p: P; snap: any }) => {
+    const l = pts.value, p = l.length ? eff(tool, l, c.p, nums()) : c.p;
+    return { q: [...l, p], sn: [...snaps.value, p === c.p ? c.snap : null] };
+  };
 
-  async function click(e: MouseEvent) {
-    const c = snapTo(e), l = [...pts.value, c.p], sn = [...snaps.value, c.snap];
-    const keep = () => { pts.value = l; snaps.value = sn; };
+  /** A click, or Enter: the next point, or the finished shape. */
+  async function finish(c: { p: P; snap: any }, alt = false) {
+    const { q, sn } = placed(c), n = q.length;
+    const keep = () => { pts.value = q; snaps.value = sn; noTyping(); hint.value = stageHint(tool, n); };
     const done = async (shape: any, link?: (ids: string[]) => any[]) => {
-      pts.value = []; snaps.value = [];
+      pts.value = []; snaps.value = []; noTyping();
       // the shape and what ties it to its neighbours are one change, so that one undo takes back both;
       // $1.n names the n-th entity the shape makes
       const q = link ? link(Array.from({ length: 64 }, (_, i) => `$1.${i + 1}`)) : [], label = t("Draw") + ": " + shape.type, add = [{ ...shape, ...cst }];
@@ -219,48 +253,37 @@ export function SketchLayer() {
       if (!r) r = await edit({ add }, label);
       return r?.added?.[0] as string[] | undefined;
     };
-    const n = l.length;
+    const first = () => { hint.value = stageHint(tool, 0); };
+    if (tool === "spline") { if (n > 3 && !typed.value.v.x && dist(c.p, pts.value[0]) < tol && pts.value.length > 2) return finishSpline(true); keep(); hint.value = t(HINTS.spline[1]); return; }
+    if (tool === "spoint") { await done({ type: "point", p: c.p, dims: false }, ids => (c.snap?.ref ? [{ type: "coincident", of: [ids[0], c.snap.ref] }] : [])); return first(); }
+    if (tool === "text") { const p = c.p, size = r3(w!.half / 10); S.dialog.value = { kind: "ask", title: t("Text"), label: t("Text"), value: "", ok: async (x: string) => { if (x) await done({ type: "text", text: x, at: p, size }); } }; return; }
+    if (n < NEED[tool]) { if (tool === "line" && dist(q[0], q[n - 1]) < 1e-6 && n > 1) return; return keep(); }
+    const b = build(tool, q, sn, opts(alt));
+    if (b?.pattern) {
+      const p = b.pattern;
+      if (p.kind === "circular" && !p.center) { S.toast(t("Pick a point or the origin as the centre")); pts.value = []; snaps.value = []; return; }
+      if (p.kind === "linear") patCount.value = p.count; else ringCount.value = p.count;
+      pts.value = []; snaps.value = []; noTyping();
+      if (await edit({ pattern: p }, t("Pattern"))) { skSel.value = []; setTool("select"); }
+      return;
+    }
+    if (!b?.shape) return;
+    if (tool === "polygon" || tool === "polygonf") polySides.value = opts().sides;
+    const ids = await done(b.shape, b.link);
     if (tool === "line") {
-      if (n === 1) { hint.value = t("Pick the next point, Esc to stop"); return keep(); }
-      if (dist(l[0], l[1]) < 1e-6) return;
-      const ids = await done({ type: "line", a: l[0], b: l[1] }, ids => [...tie(ids[0] + ".a", sn[0]), ...tie(ids[0] + ".b", sn[1]), ...(sn[1]?.hv ? [{ type: sn[1].hv, of: [ids[0]] }] : [])]);
-      if (ids && !(sn[1]?.pt)) { pts.value = [l[1]]; snaps.value = [{ ref: ids[0] + ".b", pt: true }]; } else hint.value = t("Pick the first point");
-    } else if (tool === "rect" || tool === "crect") {
-      if (n === 1) { hint.value = t("Pick the opposite corner"); return keep(); }
-      const [a, b] = l, m = tool === "crect" ? 2 : 1, wd = Math.abs(b[0] - a[0]) * m, h = Math.abs(b[1] - a[1]) * m;
-      if (wd < 1e-6 || h < 1e-6) return;
-      await done(tool === "crect" ? { type: "rect", center: a, w: r3(wd), h: r3(h), dims: e.altKey } : { type: "rect", corner: [Math.min(a[0], b[0]), Math.min(a[1], b[1])], w: r3(wd), h: r3(h), dims: e.altKey }, ids => {
-        if (tool === "crect") return sn[0]?.ref === "o" ? [{ type: "symmetric", of: [ids[3], ids[1], "y"] }, { type: "symmetric", of: [ids[0], ids[2], "x"] }] : [];
-        const q = (p: P) => { const left = Math.abs(p[0] - Math.min(a[0], b[0])) < 1e-9, low = Math.abs(p[1] - Math.min(a[1], b[1])) < 1e-9; return ids[low ? (left ? 0 : 1) : left ? 3 : 2] + ".a"; };
-        return [...tie(q(a), sn[0]?.pt ? sn[0] : null), ...tie(q(b), sn[1]?.pt ? sn[1] : null)];
-      });
-      hint.value = t(tool === "rect" ? "Pick the first corner" : "Pick the centre");
-    } else if (tool === "circle" || tool === "polygon") {
-      if (n === 1) { hint.value = t("Pick a point on it"); return keep(); }
-      const r = dist(l[0], l[1]);
-      if (r < 1e-6) return;
-      if (tool === "circle") await done({ type: "circle", center: l[0], d: r3(2 * r), dims: false }, ids => [...tie(ids[0] + ".c", sn[0]), ...(sn[1]?.ref && sn[1].pt && sn[1].ref !== "o" ? [{ type: "coincident", of: [sn[1].ref, ids[0]] }] : [])]);
-      else S.dialog.value = { kind: "ask", title: t("Polygon"), label: t("Number of sides"), value: "6", ok: async (v: string) => { const s = Math.round(+v); if (s >= 3) await done({ type: "polygon", center: l[0], n: s, d: r3(2 * r), dims: false }, ids => tie(ids[s] + ".c", sn[0])); } };
-      hint.value = t("Pick the centre");
-    } else if (tool === "arc") {
-      if (n === 1) { hint.value = t("Pick the end"); return keep(); }
-      if (n === 2) { hint.value = t("Pick a point in between"); return keep(); }
-      await done({ type: "arc", a: l[0], b: l[1], mid: l[2] }, ids => {
-        // the arc is stored counter-clockwise: find out which end is which
-        const cr = (l[2][0] - l[0][0]) * (l[1][1] - l[0][1]) - (l[2][1] - l[0][1]) * (l[1][0] - l[0][0]), [p, q] = cr > 0 ? [".a", ".b"] : [".b", ".a"];
-        return [...tie(ids[0] + p, sn[0]), ...tie(ids[0] + q, sn[1])];
-      });
-      hint.value = t("Pick the first point");
-    } else if (tool === "slot") {
-      if (n < 3) { hint.value = t(n === 1 ? "Pick the end" : "Pick the width"); return keep(); }
-      const wd = 2 * segDist(l[2], l[0], l[1])[0];
-      if (wd > 1e-6) await done({ type: "slot", a: l[0], b: l[1], w: r3(wd), dims: false }, ids => [...tie(ids[3] + ".c", sn[0]), ...tie(ids[1] + ".c", sn[1])]);
-      hint.value = t("Pick the first point");
-    } else if (tool === "spline") { keep(); hint.value = t("Enter to finish"); }
-    else if (tool === "spoint") await done({ type: "point", p: c.p, dims: false }, ids => tie(ids[0], c.snap));
-    else if (tool === "text") { const at = c.p, size = r3(w!.half / 10); S.dialog.value = { kind: "ask", title: t("Text"), label: t("Text"), value: "", ok: async (x: string) => { if (x) await done({ type: "text", text: x, at, size }); } }; }
+      // lines go on from where the last one ended, unless that was an existing point
+      if (ids && !sn[n - 1]?.pt) { pts.value = [q[n - 1]]; snaps.value = [{ ref: ids[0] + ".b", pt: true }]; hint.value = stageHint(tool, 1); } else first();
+    } else first();
   }
-  const finishSpline = async () => { if (pts.value.length > 1) { const l = pts.value; pts.value = []; snaps.value = []; const closed = dist(l[0], l[l.length - 1]) < tol && l.length > 3; await edit({ add: [{ type: "spline", pts: closed ? l.slice(0, -1) : l, closed, ...cst }] }, t("Spline")); } };
+  const finishSpline = async (closed = false) => {
+    const l = pts.value.filter((p, i) => !i || dist(p, pts.value[i - 1]) > 1e-9);
+    if (l.length < 2) return;
+    pts.value = []; snaps.value = []; noTyping();
+    const cl = closed || (dist(l[0], l[l.length - 1]) < tol && l.length > 3);
+    await edit({ add: [{ type: "spline", pts: cl && dist(l[0], l[l.length - 1]) < tol ? l.slice(0, -1) : l, closed: cl, ...cst }] }, t("Spline"));
+    hint.value = stageHint("spline", 0);
+  };
+  act.current = { finish, finishSpline, cur: () => cur.value };
 
   async function askDim(d: any, p: P) {
     const q = at(p);
@@ -313,7 +336,7 @@ export function SketchLayer() {
     if (d.box && d.moved) { const b = boxSel.value; boxSel.value = null; if (b) selectInBox(b, e.shiftKey || e.metaKey || e.ctrlKey); return; }
     if (d.moved) { if (d.last) await dropDrag(d.last); return; }
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
-    if (draw) return click(e);
+    if (draw) return finish(snapTo(e), e.altKey);
     const s = d.s, p = xy(e);
     if (tool === "select") { skSel.value = !s ? [] : e.shiftKey || e.metaKey || skSel.value.length ? (skSel.value.includes(s.ref) ? skSel.value.filter(x => x !== s.ref) : [...skSel.value, s.ref]) : [s.ref]; return; }
     if (cons) {
@@ -328,8 +351,11 @@ export function SketchLayer() {
       return;
     }
     if (tool === "dimension") {
-      if (s && !skSel.value.includes(s.ref) && skSel.value.length < 2) { skSel.value = [...skSel.value, s.ref]; hint.value = t("Pick where it goes"); return; }
-      const dm = dimensionFor(v, skSel.value, p);
+      const sel = skSel.value, first = sel.length ? v.entities.find((x: any) => x.id === sel[0].split(".")[0]) : null;
+      // another thing than the one already chosen (or its own ends) is the second half of the dimension
+      const more = s && !sel.includes(s.ref) && sel.length < 2 && (!sel.length || !first || first.type === "point" || sel[0].includes(".") || !(s.ref === first.id || s.ref.split(".")[0] === first.id));
+      if (more) { skSel.value = [...sel, s.ref]; hint.value = t("Move to where it goes, click to place"); return; }
+      const dm = dimensionFor(v, sel, p);
       if (dm) await askDim(dm, p); else if (!s) skSel.value = [];
       return;
     }
@@ -409,8 +435,30 @@ export function SketchLayer() {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches?.("input, textarea, select")) return;
       if (S.menu.value) return;
-      if (e.key === "Escape") { if (pts.value.length) { pts.value = []; snaps.value = []; setTool(S.sketching.value!.tool); } else if (S.sketching.value!.tool !== "select") setTool("select"); else if (skSel.value.length) skSel.value = []; else finishSketch(); e.stopPropagation(); }
-      else if (e.key === "Enter" && pts.value.length && S.sketching.value!.tool === "spline") finishSpline();
+      const tl = S.sketching.value!.tool, fl = fieldsOf(tl, pts.value.length), plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+      if (e.key === "Escape") {
+        if (typed.value.v && Object.keys(typed.value.v).length) noTyping();
+        else if (pts.value.length) { pts.value = []; snaps.value = []; setTool(S.sketching.value!.tool); }
+        else if (tl === "dimension" && skSel.value.length) skSel.value = [];
+        else if (S.sketching.value!.tool !== "select") setTool("select"); else if (skSel.value.length) skSel.value = []; else finishSketch();
+        e.stopPropagation(); return;
+      }
+      if (fl.length && plain && tl !== "spline") {
+        const ty = typed.value, i = Math.min(ty.i, fl.length - 1), name = fl[i][0];
+        if (/^[0-9.\-]$/.test(e.key)) { typed.value = { ...ty, i, v: { ...ty.v, [name]: (ty.v[name] ?? "") + e.key } }; e.preventDefault(); e.stopPropagation(); return; }
+        if (e.key === "Backspace" && ty.v[name] != null) { const s = ty.v[name].slice(0, -1), v2 = { ...ty.v }; if (s) v2[name] = s; else delete v2[name]; typed.value = { ...ty, v: v2 }; e.preventDefault(); e.stopPropagation(); return; }
+        if (e.key === "Tab") { typed.value = { ...ty, i: (i + (e.shiftKey ? -1 : 1) + fl.length) % fl.length }; e.preventDefault(); e.stopPropagation(); return; }
+        if (e.key === "Enter" && act.current.cur()) { act.current.finish(act.current.cur()); e.preventDefault(); e.stopPropagation(); return; }
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && fl.some(x => x[0] === "n" || x[0] === "count")) {
+          const d = e.key === "ArrowUp" ? 1 : -1, v2 = { ...ty.v };
+          delete v2.n; delete v2.count;
+          if (tl.startsWith("polygon")) polySides.value = Math.max(3, Math.min(64, sidesNow() + d));
+          else if (tl === "patl") patCount.value = Math.max(2, Math.min(200, countNow(tl) + d)); else ringCount.value = Math.max(2, Math.min(200, countNow(tl) + d));
+          typed.value = { ...ty, v: v2 }; e.preventDefault(); e.stopPropagation(); return;
+        }
+      }
+      if (e.key === "Enter" && pts.value.length && tl === "spline") act.current.finishSpline();
+      else if (e.key === "Enter" && pts.value.length && DRAW.includes(tl) && act.current.cur()) act.current.finish(act.current.cur());
       else if ((e.key === "Delete" || e.key === "Backspace") && skSel.value.length) { const l = skSel.value.map(x => x.split(".")[0]); skSel.value = []; edit({ remove: [...new Set(l)].filter(x => x !== "o") }, t("Delete")); e.stopPropagation(); }
       else if (e.key === "x" && !e.metaKey) toggleConstruction();
     };
@@ -424,31 +472,35 @@ export function SketchLayer() {
   const C = { def: "var(--text)", free: "var(--blue)", cst: "#8f98a8", ext: "#9a5fd0", sel: "#ff8a1f", hov: "#5aa9ff" };
   const hovRef = tool !== "select" && draw ? null : cur.value?.snap?.ref;
   const rub = () => {
-    const l = pts.value, c = cur.value?.p;
+    const c = cur.value;
     if (!c || !draw) return null;
-    const a = l[0], o: any[] = [];
-    if (a && tool === "line") o.push(path([a, c]));
-    if (a && tool === "rect") o.push(path([a, [c[0], a[1]], c, [a[0], c[1]], a]));
-    if (a && tool === "crect") { const x = Math.abs(c[0] - a[0]), y = Math.abs(c[1] - a[1]); o.push(path([[a[0] - x, a[1] - y], [a[0] + x, a[1] - y], [a[0] + x, a[1] + y], [a[0] - x, a[1] + y], [a[0] - x, a[1] - y]])); }
-    if (a && (tool === "circle" || tool === "polygon")) { const r = dist(a, c), n = tool === "circle" ? 64 : 6; o.push(path(Array.from({ length: n + 1 }, (_, i) => [a[0] + r * Math.cos((i / n) * 2 * Math.PI), a[1] + r * Math.sin((i / n) * 2 * Math.PI)] as P))); }
-    if (tool === "arc" && l.length === 1) o.push(path([a, c]));
-    if (tool === "arc" && l.length === 2) o.push(path([a, c, l[1]]));
-    if (tool === "slot" && l.length === 1) o.push(path([a, c]));
-    if (tool === "slot" && l.length === 2) { const r = segDist(c, a, l[1])[0], b = l[1], d = dist(a, b) || 1, n: P = [(-(b[1] - a[1]) / d) * r, ((b[0] - a[0]) / d) * r]; o.push(path([[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]]]), path([[a[0] - n[0], a[1] - n[1]], [b[0] - n[0], b[1] - n[1]]])); }
-    if (tool === "spline" && l.length) o.push(path([...l, c]));
-    const q = at(c);
-    let label = "";
-    if (a) { const d = dist(l[l.length - 1], c); label = tool === "rect" || tool === "crect" ? `${r3(Math.abs(c[0] - a[0]) * (tool === "crect" ? 2 : 1))} × ${r3(Math.abs(c[1] - a[1]) * (tool === "crect" ? 2 : 1))}` : tool === "circle" ? `⌀${r3(2 * d)}` : String(r3(d)); }
-    return (
-      <g>
-        {o.map(d => <path d={d} fill="none" stroke="var(--accent)" stroke-width="1.6" />)}
-        {cur.value?.snap?.ref ? <rect x={q[0] - 5} y={q[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={q[0]} cy={q[1]} r="2.5" fill={C.sel} />}
-        {cur.value?.snap?.hv && <text x={q[0] + 10} y={q[1] + 18} fill={C.sel}>{cur.value.snap.hv === "horizontal" ? "—" : "|"}</text>}
-        {label && <text x={q[0] + 12} y={q[1] - 10} fill="var(--text)">{label}</text>}
-      </g>
-    );
+    const { q, sn } = placed(c), end = q[q.length - 1], n = pts.value.length, o = opts();
+    const b = tool === "spline" ? { paths: [splinePath(q, false)], label: "" } : build(tool, q, sn, o), p = at(end);
+    const fl = fieldsOf(tool, n), lv = fl.length ? liveOf(tool, q, o.sides, o.count) : {};
+    const hasSnap = (sn[sn.length - 1] ?? c.snap)?.ref;
+    return {
+      svg: (
+        <g>
+          {b?.guides?.map(g => <path d={path(g)} fill="none" stroke={C.sel} stroke-width="1" stroke-opacity=".55" stroke-dasharray="5 4" />)}
+          {b?.paths.map(d => <path d={path(d)} fill="none" stroke={C.sel} stroke-width="1.8" stroke-linejoin="round" />)}
+          {pts.value.map(a => { const z = at(a); return <circle cx={z[0]} cy={z[1]} r="3" fill={C.sel} />; })}
+          {hasSnap ? <rect x={p[0] - 5} y={p[1] - 5} width="10" height="10" fill="none" stroke={C.sel} stroke-width="1.5" /> : <circle cx={p[0]} cy={p[1]} r="2.5" fill={C.sel} />}
+          {c.snap?.hv && <text x={p[0] + 10} y={p[1] + 18} fill={C.sel}>{c.snap.hv === "horizontal" ? "—" : "|"}</text>}
+          {!fl.length && b?.label && <text x={p[0] + 12} y={p[1] - 10} fill="var(--text)">{b.label}</text>}
+        </g>
+      ),
+      html: fl.length > 0 && (
+        <div class="skfields" style={{ left: p[0] + 16 + "px", top: p[1] + 14 + "px" }}>
+          {fl.map(([name, label], i) => { const tv = typed.value.v[name], on = Math.min(typed.value.i, fl.length - 1) === i; return <div class={"skf" + (on ? " on" : "")}><span>{t(label)}</span><b class={tv != null ? "typed" : ""}>{tv ?? (lv[name] != null ? String(lv[name]) : "")}{on && <i />}</b></div>; })}
+        </div>
+      ),
+    };
   };
   const o = at([0, 0]), ax = at([w.half * 4, 0]), ay = at([0, w.half * 4]);
+  // the dimension that the pointer carries until it is put down
+  // where the labels were put: the model does not recompute for it, so the places are read from what is stored
+  const places = new Map<string, P>(((S.comp.value?.features.find(x => x.id === k.id) as any)?.constraints ?? []).filter((x: any) => x[1]?.at).map((x: any) => [x[0], x[1].at]));
+  const rubber = rub(), sel = skSel.value, ghost = tool === "dimension" && !editing.value && sel.length && cur.value ? dimensionFor(v, sel, cur.value.p) : null;
   return (
     <>
       <svg class="sk" ref={svg} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDblClick={() => tool === "spline" && finishSpline()} style={{ cursor: draw || tool === "dimension" ? "crosshair" : "default" }}>
@@ -464,10 +516,13 @@ export function SketchLayer() {
         })}
         {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
-        {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} />)}
-        {rub()}
+        {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} places={places} />)}
+        {ghost && cur.value && <Dim c={{ id: "ghost", ...ghost, at: R(cur.value.p) }} v={v} at={at} scale={w.scale} ghost />}
+        {tool === "dimension" && sel.filter(r => r.includes(".") || r === "o" || v.entities.find((x: any) => x.id === r)?.type === "point").map(r => { const q = at(ptOf(v, r)); return <circle cx={q[0]} cy={q[1]} r="5.5" fill="none" stroke={C.sel} stroke-width="2" />; })}
+        {rubber?.svg}
         {boxSel.value && (() => { const b = boxSel.value!, cross = b.b[0] < b.a[0]; return <rect x={Math.min(b.a[0], b.b[0])} y={Math.min(b.a[1], b.b[1])} width={Math.abs(b.b[0] - b.a[0])} height={Math.abs(b.b[1] - b.a[1])} fill={cross ? "var(--ok)" : "var(--blue)"} fill-opacity=".1" stroke={cross ? "var(--ok)" : "var(--blue)"} stroke-width="1.5" stroke-dasharray={cross ? "6 4" : undefined} />; })()}
       </svg>
+      {rubber?.html}
       {editing.value && <DimInput />}
       {space.value}
     </>
@@ -476,11 +531,38 @@ export function SketchLayer() {
 
 const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓" };
 
-function Dim({ c, v, at, scale }: { c: any; v: any; at: (p: P) => P; scale: number }) {
+// ---- dimensions: drawn as on a drawing, with extension lines and arrows, and dragged to where they read best
+let dimGrab: { id: string; x: number; y: number; moved: boolean } | null = null;
+function dimDown(ev: PointerEvent, c: any) {
+  if (ev.button !== 0) return;
+  ev.stopPropagation();
+  skSel.value = [c.id];
+  (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
+  dimGrab = { id: c.id, x: ev.clientX, y: ev.clientY, moved: false };
+}
+function dimMove(ev: PointerEvent) {
+  const g = dimGrab;
+  if (!g) return;
+  if (!g.moved && Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < 4) return;
+  g.moved = true;
+  const svg = (ev.currentTarget as SVGElement).ownerSVGElement;
+  if (svg) dimDrag.value = { id: g.id, at: toPlane(ev, svg) };
+}
+async function dimUp(ev: PointerEvent) {
+  const g = dimGrab;
+  dimGrab = null;
+  if (!g) return;
+  ev.stopPropagation();
+  const d = dimDrag.value;
+  if (g.moved && d) await edit({ set: { [g.id]: { at: R(d.at) } } }, t("Move dimension"));
+  dimDrag.value = null;
+}
+
+function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean; places?: Map<string, P> }) {
   const e = (id: string) => v.entities.find((x: any) => x.id === id), bad = c.problem && !c.problem.startsWith("redundant");
   const col = bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
   const of: string[] = c.of, en = of.map(x => e(x.split(".")[0]));
-  if (of.some((x, i) => x !== "o" && x !== "x" && x !== "y" && !en[i])) return null;
+  if (c.hidden || of.some((x, i) => x !== "o" && x !== "x" && x !== "y" && !en[i])) return null;
   const mid = (r: string): P => { const x = e(r); if (!x || r.includes(".") || r === "o") return ptOf(v, r); if (x.type === "line") return [(x.points.a[0] + x.points.b[0]) / 2, (x.points.a[1] + x.points.b[1]) / 2]; return x.lines[0]?.[Math.floor(x.lines[0].length / 5)] ?? x.points.c ?? ptOf(v, r); };
   const isDim = ["distance", "distance_x", "distance_y", "radius", "diameter", "angle"].includes(c.type);
   if (!isDim) {
@@ -488,15 +570,29 @@ function Dim({ c, v, at, scale }: { c: any; v: any; at: (p: P) => P; scale: numb
     if (!g) return null;
     return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity=".75" style={{ fontSize: "11px", cursor: "pointer", pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
+  const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
   const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
-  const txt = expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + val + (c.type === "angle" ? "°" : "");
-  let a: P, b: P, lab: P, ext: P[][] = [];
   const off = 26 * scale;
+  let segs: P[][] = [], ext: P[][] = [], arrows: [P, P][] = [], lab: P, shown = val;
   if (c.type === "radius" || c.type === "diameter") {
-    const x = en[0], ctr: P = x.points.c, r = dist(x.lines[0][0], ctr), m: P = c.at ?? [ctr[0] + (r + off) * 0.72, ctr[1] + (r + off) * 0.72], d = dist(ctr, m) || 1;
-    a = [ctr[0] + ((m[0] - ctr[0]) / d) * r, ctr[1] + ((m[1] - ctr[1]) / d) * r]; b = m; lab = m;
-  } else if (c.type === "angle") { lab = c.at ?? [mid(of[0])[0] + off * 0.6, mid(of[0])[1] + off * 0.6]; a = mid(of[0]); b = lab; }
-  else {
+    const x = en[0], ctr: P = x.points.c, r = dist(x.lines[0][0], ctr), m: P = here ?? [ctr[0] + (r + off) * 0.72, ctr[1] + (r + off) * 0.72];
+    const u = unit(sub(m, ctr)), out = dist(ctr, m) > r, edge = addp(ctr, mulp(u, r));
+    if (c.type === "diameter") { const far = sub(ctr, mulp(u, r)); segs = [[far, out ? m : edge]]; arrows = [[edge, far], [far, edge]]; }
+    else { segs = [[ctr, out ? m : edge]]; arrows = [[edge, ctr]]; }
+    lab = m;
+  } else if (c.type === "angle") {
+    const ray = (r: string): Ray | null => (r === "x" ? AXIS_X : en[of.indexOf(r)]?.type === "line" ? rayOf(en[of.indexOf(r)]) : null);
+    const a = ray(of[0]), b = of[1] ? ray(of[1]) : AXIS_X, V = a && b ? meetRays(a, b) : null;
+    if (a && b && V) {
+      const bis = unit(addp(a.d, mulp(b.d, a.d[0] * b.d[0] + a.d[1] * b.d[1] >= 0 ? 1 : -1))), rho0 = Math.max(off * 1.6, 12 * scale);
+      const place: P = here ?? addp(V, mulp(bis, rho0)), sec = angleSector(a, b, place)!, rho = Math.max(dist(V, place), 10 * scale);
+      const arc = arcPts(V, rho, sec.t0, sec.t1, 28);
+      segs = [arc]; arrows = [[arc[0], arc[3]], [arc[28], arc[25]]]; lab = here ?? polar(V, rho, (sec.t0 + sec.t1) / 2);
+      // the lines are carried to the arc where they stop short of it
+      ext = [sec.t0, sec.t1].map(t0 => [V, polar(V, rho, t0)] as P[]).filter(l => !of.every(r => { const x = e(r); return x && x.lines[0] && x.lines[0].some((q: P) => dist(q, l[1]) < rho * 0.05 || dist(V, q) > rho * 0.9); }));
+      if (ghost) shown = String(r3(sec.deg));
+    } else { lab = here ?? [mid(of[0])[0] + off * 0.6, mid(of[0])[1] + off * 0.6]; segs = [[mid(of[0]), lab]]; }
+  } else {
     const L = of.map((r, i) => (r === "x" || r === "y" ? null : !r.includes(".") && en[i]?.type === "line" ? en[i] : null));
     let p: P, q: P;
     if (of.length === 1 && L[0]) { p = L[0].points.a; q = L[0].points.b; }
@@ -510,17 +606,28 @@ function Dim({ c, v, at, scale }: { c: any; v: any; at: (p: P) => P; scale: numb
     // default place: outwards from the middle of the drawing
     const all = v.entities.flatMap((x: any) => x.lines.flat()), cx = all.reduce((s: number, z: P) => s + z[0], 0) / (all.length || 1), cy = all.reduce((s: number, z: P) => s + z[1], 0) / (all.length || 1);
     const sg = (m[0] - cx) * n[0] + (m[1] - cy) * n[1] >= 0 ? 1 : -1;
-    const h = c.at ? (c.at[0] - m[0]) * n[0] + (c.at[1] - m[1]) * n[1] : sg * off;
+    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * off;
     const pr = (z: P): P => { const k = h - ((z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]); return [z[0] + n[0] * k, z[1] + n[1] * k]; };
-    a = pr(p); b = pr(q); ext = [[p, a], [q, b]]; lab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const a = pr(p), b = pr(q), A = at(a), B = at(b), tight = Math.hypot(A[0] - B[0], A[1] - B[1]) < 34, u = unit(sub(b, a)), k = 13 * scale;
+    // room for the arrows: inside the extension lines, or outside pointing in when it is tight
+    if (tight) { segs = [[sub(a, mulp(u, 2 * k)), addp(b, mulp(u, 2 * k))]]; arrows = [[a, sub(a, mulp(u, k))], [b, addp(b, mulp(u, k))]]; }
+    else { segs = [[a, b]]; arrows = [[a, b], [b, a]]; }
+    ext = [[p, a], [q, b]].map(([s, z]) => [s, addp(z, mulp(unit(sub(z, s)), 3 * scale))] as P[]);
+    lab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   }
-  const A = at(a), B = at(b), Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, k = on ? "#ff8a1f" : col;
+  const txt = expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" ? "°" : "");
+  const Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, kc = ghost ? "var(--accent)" : on ? "#ff8a1f" : col;
+  const arrow = ([tip, from]: [P, P]) => {
+    const T = at(tip), F = at(from), d = Math.hypot(T[0] - F[0], T[1] - F[1]) || 1, ux = (T[0] - F[0]) / d, uy = (T[1] - F[1]) / d, L = 9.5, Wd = 3.2;
+    return <path d={`M${T[0]} ${T[1]}L${T[0] - ux * L - uy * Wd} ${T[1] - uy * L + ux * Wd}L${T[0] - ux * L + uy * Wd} ${T[1] - uy * L - ux * Wd}Z`} fill={kc} fill-opacity=".9" />;
+  };
   return (
-    <g class="dim" style={{ pointerEvents: "auto" }} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }} onDblClick={() => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
-      {ext.map(l => { const p = at(l[0]), q = at(l[1]); return <path d={`M${p}L${q}`} stroke={k} stroke-opacity=".4" />; })}
-      <path d={`M${A}L${B}`} stroke={k} stroke-opacity=".8" />
-      <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={k} stroke-opacity={on ? 1 : 0.25} />
-      <text x={Q[0]} y={Q[1] + 4.2} text-anchor="middle" fill={k}>{txt}</text>
+    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
+      {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" />)}
+      {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" fill="none" /></>)}
+      {arrows.map(arrow)}
+      <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost ? 1 : 0.25} />
+      <text x={Q[0]} y={Q[1] + 4.2} text-anchor="middle" fill={kc}>{txt}</text>
     </g>
   );
 }
@@ -531,7 +638,9 @@ function DimInput() {
   const ok = async () => {
     const t0 = r.current!.value.trim(), v = isNaN(+t0) ? t0 : +t0;
     if (t0 === "") { editing.value = null; return; }
-    const x = e.id ? await edit({ set: { [e.id]: { value: v } } }, t("Dimension")) : await edit({ constrain: [{ ...e.make, value: v }] }, t("Dimension"));
+    let x = e.id ? await edit({ set: { [e.id]: { value: v } } }, t("Dimension")) : await edit({ constrain: [{ ...e.make, value: v }] }, t("Dimension"), true);
+    // what is held already can still be measured: as a reference dimension, which shows the size and does not drive it
+    if (!x && !e.id) { x = await edit({ constrain: [{ ...e.make, driven: true }] }, t("Dimension")); if (x) S.toast(t("That size is fixed already: shown as a reference")); }
     if (x) { editing.value = null; skSel.value = []; hint.value = S.sketching.value?.tool === "dimension" ? t("Select geometry to dimension") : ""; }
   };
   return <input ref={r} class="dimin" style={{ left: e.x + "px", top: e.y + "px" }} defaultValue={e.value} onKeyDown={x => { x.stopPropagation(); if (x.key === "Enter") ok(); if (x.key === "Escape") editing.value = null; }} />;

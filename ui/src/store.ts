@@ -41,6 +41,8 @@ export const same = (a: Sel, b: Sel) => a.kind === b.kind && a.ref === b.ref && 
 
 export const app = signal<any>(null);
 export const online = signal(true);
+/** the start page shown over the open documents, from the house tab */
+export const home = signal(false);
 export const docs = signal<{ id: string; name: string; file: string | null }[]>([]);
 export const docId = signal<string | null>(null);
 export const doc = signal<Doc | null>(null);
@@ -133,7 +135,7 @@ export async function loadState() {
 }
 export function show(id: string) {
   batch(() => {
-    docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0; explodeView.value = null;
+    home.value = false; docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0; explodeView.value = null;
   });
   localStorage.setItem("doc", id);
   refresh();

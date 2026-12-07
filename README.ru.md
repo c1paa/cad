@@ -63,6 +63,14 @@ claude mcp add --scope user tenon -- /Applications/Tenon.app/Contents/MacOS/teno
 «сделай настенный кронштейн под трубу 40 мм на двух винтах M5». Агент работает в том документе, который открыт перед вами. Если окно закрыто,
 движок сам запустится в фоне.
 
+**Профили.** Чтобы список инструментов был коротким (и агент тратил меньше токенов до начала работы), клиент по умолчанию видит только инструменты `model`: документы, параметры, эскизы, операции, `describe`, `require`, `check`, `query`, `batch`, экспорт. Остальное доступно через `more`, а в список его можно добавить профилем: `assembly`, `sketch`, `render`, `sheet`, `cam`, `strength`, `drawing`, `team`, `import` или `all`. Профили перечисляются через запятую:
+
+```
+claude mcp add --scope user tenon -- /Applications/Tenon.app/Contents/MacOS/tenon mcp --profile model,assembly,render
+```
+
+По HTTP: `http://127.0.0.1:7717/mcp?profile=model,cam`. То же делает переменная окружения `TENON_MCP_PROFILE`.
+
 Сборку можно описать и скриптом. [examples/planetary_gearbox.js](examples/planetary_gearbox.js) строит редуктор 4:1 из 13 деталей для шагового
 мотора и вращает его одним параметром:
 
