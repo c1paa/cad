@@ -6,7 +6,7 @@ import * as api from "./api";
 import * as C from "./commands";
 import { Icon } from "./icons";
 import { lang, setLang, t } from "./i18n";
-import { constrain, defineSketch, mirrorSel, offsetSel, setTool, toggleConstruction } from "./sketcher";
+import { constrain, defineSketch, mirrorSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
 import * as Keys from "./keys";
 import * as Lesson from "./lesson";
 import * as S from "./store";
@@ -628,6 +628,9 @@ function Stat() {
   if (sk) {
     const v = (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[sk.id];
     if (v) out.push(v.errors.length ? <span style={{ color: "var(--err)" }} title={v.errors.join("\n")}>{t("Sketch has errors")}</span> : v.dof ? <span><b>{v.dof}</b> {t("degrees of freedom")} <button class="chip" style={{ display: "inline-flex", color: "var(--accent)" }} title={t("Adds coincidences, horizontal and vertical lines, sizes and positions that hold now")} onClick={defineSketch}>{t("Define fully")}</button></span> : <span style={{ color: "var(--ok)" }}>{t("Fully defined")}</span>);
+    // constraints that only repeat others: one click takes them out
+    const red = v ? (v.suggest ?? []).filter(id => v.constraints.find((c: any) => c.id === id)?.problem?.startsWith("redundant")) : [];
+    if (red.length) out.push(<button class="chip" style={{ display: "inline-flex", color: "var(--warn)" }} title={t("Removes the constraints that only repeat others") + ": " + red.join(", ")} onClick={removeRedundant}>{t("Remove redundant")} ({red.length})</button>);
   } else if (s.length === 1) {
     const x = s[0], i = x.info;
     if (x.kind === "face" && i) out.push(<b>{x.ref}</b>, <span>{num(i.a)} mm²</span>, i.r && <span>R {num(i.r)}</span>);

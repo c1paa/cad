@@ -351,3 +351,90 @@ fn library_parts_build() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+// --- history keys and signatures of references (decisions/0019)
+
+/// The side edges of an extruded "D" both lie between f2.e1 and f2.e2; their #1/#2 numbers follow position.
+fn d_part(h: &str) -> T {
+    let mut t = T::new(&[("h", h)]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [
+        {"type": "line", "a": [0, 0], "b": [20, "h"]},
+        {"type": "arc", "c": [10, "h/2"], "a": [20, "h"], "b": [0, 0]}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 5}));
+    t
+}
+
+fn fillet_x(t: &mut T) -> f64 {
+    let r = t.ok();
+    let topo = r.state.topo(0);
+    topo.faces.iter().find(|f| f.name.starts_with("f3.")).unwrap().center.x
+}
+
+#[test]
+fn a_history_key_tells_apart_edges_between_the_same_faces() {
+    let mut t = d_part("5");
+    let r = t.ok();
+    let topo = r.state.topo(0);
+    let start = topo.edges.iter().find(|e| e.hist.as_deref() == Some("f2.e1.a")).unwrap();
+    assert!(start.mid.x.abs() < 1e-6, "{start:?}");
+    assert_eq!(start.name, "f2.e1|f2.e2#1");
+    t.add("fillet", json!({"edges": [{"ref": "f2.e1|f2.e2#1", "hist": "f2.e1.a"}], "r": 1}));
+    assert!(fillet_x(&mut t) < 2.0);
+    // the line now runs downwards: the edge at the origin becomes #2, the history key still finds it
+    t.set("v0", "expr", json!("-5"));
+    assert!(fillet_x(&mut t) < 2.0);
+    let mut t = d_part("-5");
+    let r = t.ok();
+    assert_eq!(r.state.topo(0).edges.iter().find(|e| e.hist.as_deref() == Some("f2.e1.b")).map(|e| e.name.clone()), Some("f2.e1|f2.e2#1".into()));
+    // the history key alone names the edge too
+    t.add("fillet", json!({"edges": ["f2.e1.a"], "r": 1}));
+    assert!(fillet_x(&mut t) < 2.0);
+}
+
+#[test]
+fn a_signature_picks_between_equal_names() {
+    let mut t = d_part("-5");
+    t.add("fillet", json!({"edges": [{"ref": "f2.e1|f2.e2#1", "sig": {"c": [0, 0, 2.5], "dir": [0, 0, 1], "len": 5}}], "r": 1}));
+    assert!(fillet_x(&mut t) < 2.0);
+}
+
+#[test]
+fn a_lost_edge_is_an_error_that_says_where_it_was() {
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 30}]}));
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "circle", "center": [0, 0], "d": 20}]}));
+    t.add("extrude", json!({"profile": "f1", "distance": 10}));
+    let r = t.ok();
+    let e = r.state.topo(0).edges.iter().find(|e| e.name == "f3.e2|f3.end").unwrap().clone();
+    let sig = json!({"c": [e.mid.x, e.mid.y, e.mid.z], "dir": [0, 1, 0], "len": e.length});
+    let f = t.add("chamfer", json!({"edges": [{"ref": "f3.e2|f3.end", "sig": sig}], "d": 1}));
+    t.ok();
+    // the extrusion now takes the circle: there is no such edge, nothing like it, and the chamfer is not built
+    t.set("f3", "p.profile", json!("f2"));
+    let r = t.raw();
+    let s = r.status.iter().find(|s| s.id == f).unwrap();
+    assert_eq!(s.state, "error");
+    assert_eq!(s.messages[0], format!("chamfer {f}: edge f3.e2|f3.end is lost (last at [40, 15, 10]); nearest: f3.e1|f3.end. Set edges to the right one."));
+    // an old reference without a signature keeps the old message
+    t.set(&f, "p.edges", json!(["f3.e2|f3.end"]));
+    let r = t.raw();
+    let s = r.status.iter().find(|s| s.id == f).unwrap();
+    assert!(s.messages[0].starts_with("no edge 'f3.e2|f3.end'"), "{:?}", s.messages);
+}
+
+#[test]
+fn an_edge_found_by_its_signature_moves_with_a_warning() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 30, 10]}));
+    let r = t.ok();
+    let e = r.state.topo(0).edges.iter().find(|e| e.name == "f1.right|f1.top").unwrap().clone();
+    let sig = json!({"c": [e.mid.x, e.mid.y, e.mid.z], "dir": [0, 1, 0], "len": e.length});
+    // a name that no longer exists, with the signature of the edge that is there
+    let f = t.add("fillet", json!({"edges": [{"ref": "f9.e2|f9.end", "sig": sig}], "r": 2}));
+    let r = t.ok();
+    let s = r.status.iter().find(|s| s.id == f).unwrap();
+    assert_eq!(s.state, "warning");
+    assert!(s.messages[0].contains("took f1.right|f1.top by its last position"), "{:?}", s.messages);
+    assert_eq!(s.pins.len(), 1);
+    assert_eq!(s.pins[0].r, "f9.e2|f9.end");
+}

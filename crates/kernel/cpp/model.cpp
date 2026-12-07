@@ -93,15 +93,28 @@ static std::vector<std::pair<TopoDS_Shape, std::string>> ordered(const TnShape& 
 }
 static void bind_once(NameMap& m, const TopoDS_Shape& s, const std::string& n) { if (!m.IsBound(s)) m.Bind(s, n); }
 
-// copy names of surviving faces through Modified()
-template <class H> static void carry(const TnShape& in, H& h, const ShapeMap& alive, NameMap& out) {
-  for (auto& p : ordered(in)) {
-    const ShapeList& l = h.Modified(p.first);
-    if (!l.IsEmpty()) { for (ShapeList::Iterator it(l); it.More(); it.Next()) if (alive.Contains(it.Value())) bind_once(out, it.Value(), p.second); }
-    else if (alive.Contains(p.first)) bind_once(out, p.first, p.second);
-  }
+// named sub-shapes of one kind, sorted by name so that the smallest name wins when two meet
+static std::vector<std::pair<TopoDS_Shape, std::string>> named_of(const TnShape& t, TopAbs_ShapeEnum k) {
+  std::vector<std::pair<TopoDS_Shape, std::string>> r;
+  for (NameMap::Iterator it(t.names); it.More(); it.Next()) if (!it.Key().IsNull() && it.Key().ShapeType() == k) r.push_back({it.Key(), it.Value()});
+  std::stable_sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.second < b.second; });
+  return r;
 }
-static ShapeMap alive_of(const TopoDS_Shape& s) { ShapeMap m; TopExp::MapShapes(s, TopAbs_FACE, m); TopExp::MapShapes(s, TopAbs_EDGE, m); return m; }
+
+// copy names of surviving faces through Modified(); history keys of edges and vertices (decisions/0019) go the same way
+template <class H> static void carry(const TnShape& in, H& h, const ShapeMap& alive, NameMap& out) {
+  auto one = [&](const TopoDS_Shape& s, const std::string& n) {
+    const ShapeList& l = h.Modified(s);
+    if (!l.IsEmpty()) { for (ShapeList::Iterator it(l); it.More(); it.Next()) if (alive.Contains(it.Value())) bind_once(out, it.Value(), n); }
+    else if (alive.Contains(s)) bind_once(out, s, n);
+  };
+  for (auto& p : ordered(in)) one(p.first, p.second);
+  for (auto k : {TopAbs_EDGE, TopAbs_VERTEX})
+    for (auto& p : named_of(in, k)) {
+      try { one(p.first, p.second); } catch (...) {}
+    }
+}
+static ShapeMap alive_of(const TopoDS_Shape& s) { ShapeMap m; TopExp::MapShapes(s, TopAbs_FACE, m); TopExp::MapShapes(s, TopAbs_EDGE, m); TopExp::MapShapes(s, TopAbs_VERTEX, m); return m; }
 
 static TnShape* finish(TnShape* r, const char* prefix) { tn_name_rest(r, prefix ? prefix : "x"); return r; }
 
@@ -210,6 +223,31 @@ static bool split_curves(const std::vector<Curve>& cs, const char* const* names,
   return true;
 }
 
+// Names the vertices of a profile after the sketch curves that end there: "e3.a" is the start of e3, "e3.b" its end
+// (decisions/0019). Where several curves end, the smallest name wins; a crossing that is no curve's end is "e1+e2".
+static void name_vertices(const std::vector<Curve>& cs, const char* const* names, const TopoDS_Shape& s, const NameMap& en, NameMap& nm) {
+  struct End { gp_Pnt p; std::string n; };
+  std::vector<End> ends;
+  for (auto& c : cs) {
+    BRepAdaptor_Curve a(c.e);
+    std::string n = names[c.name];
+    ends.push_back({a.Value(a.FirstParameter()), n + ".a"});
+    ends.push_back({a.Value(a.LastParameter()), n + ".b"});
+  }
+  AncMap anc; TopExp::MapShapesAndAncestors(s, TopAbs_VERTEX, TopAbs_EDGE, anc);
+  for (int i = 1; i <= anc.Extent(); i++) {
+    gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(anc.FindKey(i)));
+    std::string best;
+    for (auto& e : ends) if (e.p.Distance(p) < 1e-5 && (best.empty() || e.n < best)) best = e.n;
+    if (best.empty()) {
+      std::set<std::string> on;
+      for (ShapeList::Iterator it(anc(i)); it.More(); it.Next()) if (en.IsBound(it.Value())) on.insert(en.Find(it.Value()));
+      for (auto& x : on) { if (!best.empty()) best += "+"; best += x; }
+    }
+    if (!best.empty()) bind_once(nm, anc.FindKey(i), best);
+  }
+}
+
 static void to2d(const gp_Ax3& f, const gp_Pnt& p, double& x, double& y) {
   gp_Vec v(f.Location(), p);
   x = v * gp_Vec(f.XDirection()); y = v * gp_Vec(f.YDirection());
@@ -290,6 +328,8 @@ TnShape* tn_regions(const double plane[12], const double* buf, int n, const char
       o += "]}";
       for (TopExp_Explorer ee(rs[i].f, TopAbs_EDGE); ee.More(); ee.Next()) if (nm.IsBound(ee.Current())) bind_once(r->names, ee.Current(), nm.Find(ee.Current()));
     }
+    NameMap vn; name_vertices(cs, names, r->s, nm, vn);
+    for (NameMap::Iterator it(vn); it.More(); it.Next()) bind_once(r->names, it.Key(), it.Value());
   }
   o += "]";
   if (info) *info = tn_dup(o);
@@ -310,6 +350,8 @@ TnShape* tn_wires(const double plane[12], const double* buf, int n, const char* 
   if (wires.IsNull()) TN_FAIL("the sketch curves do not form a path");
   TnShape* r = new TnShape;
   r->s = wires; r->names = nm;
+  NameMap vn; name_vertices(cs, names, wires, nm, vn);
+  for (NameMap::Iterator it(vn); it.More(); it.Next()) bind_once(r->names, it.Key(), it.Value());
   return r;
   TN_CATCH(nullptr)
 }
@@ -430,6 +472,26 @@ static void name_generated(BRepBuilderAPI_MakeShape& mk, const TnShape& profile,
   }
 }
 
+// Edges swept out by a named profile vertex get the history key "<prefix>.<vertex>", their ends
+// "<prefix>.<vertex>@start" (where the profile was) and "@end" (decisions/0019).
+static void name_vertex_edges(BRepBuilderAPI_MakeShape& mk, const TnShape& profile, const TopoDS_Shape* only, const std::string& prefix, const ShapeMap& alive, NameMap& out) {
+  ShapeMap in;
+  if (only) TopExp::MapShapes(*only, TopAbs_VERTEX, in);
+  for (auto& p : named_of(profile, TopAbs_VERTEX)) {
+    if (only && !in.Contains(p.first)) continue;
+    const ShapeList* l = nullptr;
+    try { l = &mk.Generated(p.first); } catch (...) { continue; }
+    gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(p.first));
+    for (ShapeList::Iterator it(*l); it.More(); it.Next()) {
+      if (it.Value().ShapeType() != TopAbs_EDGE || !alive.Contains(it.Value()) || BRep_Tool::Degenerated(TopoDS::Edge(it.Value()))) continue;
+      std::string n = prefix + "." + p.second;
+      bind_once(out, it.Value(), n);
+      for (TopExp_Explorer ve(it.Value(), TopAbs_VERTEX); ve.More(); ve.Next())
+        bind_once(out, ve.Current(), n + (BRep_Tool::Pnt(TopoDS::Vertex(ve.Current())).Distance(at) < 1e-6 ? "@start" : "@end"));
+    }
+  }
+}
+
 TnShape* tn_prism(const TnShape* t, const double v[3], const char* prefix) {
   TN_TRY
   gp_Vec vec(v[0], v[1], v[2]);
@@ -445,6 +507,7 @@ TnShape* tn_prism(const TnShape* t, const double v[3], const char* prefix) {
   }
   // with Copy=true the generator is copied, so map profile edges to the copied ones by order
   name_generated(mk, *t, px, al, r->names);
+  name_vertex_edges(mk, *t, nullptr, px, al, r->names);
   return finish(r, prefix);
   TN_CATCH(nullptr)
 }
@@ -460,7 +523,7 @@ TnShape* tn_prism_taper(const TnShape* t, const double v[3], double angle, const
   BRepAdaptor_Surface sa(start);
   BRepOffsetAPI_DraftAngle d(base->s);
   for (auto& p : ordered(*base)) {
-    if (p.second == px + ".start" || p.second == px + ".end") continue;
+    if (p.first.ShapeType() != TopAbs_FACE || p.second == px + ".start" || p.second == px + ".end") continue;
     d.Add(TopoDS::Face(p.first), gp_Dir(vec), angle, sa.Plane());
     if (!d.AddDone()) break;
   }
@@ -501,7 +564,9 @@ TnShape* tn_revolve(const TnShape* t, const double o[3], const double d[3], doub
     bind_once(r->names, mk.FirstShape(ex.Current()), px + ".start");
     bind_once(r->names, mk.LastShape(ex.Current()), px + ".end");
   }
-  name_generated(mk, *t, px, alive_of(r->s), r->names);
+  ShapeMap al = alive_of(r->s);
+  name_generated(mk, *t, px, al, r->names);
+  name_vertex_edges(mk, *t, nullptr, px, al, r->names);
   TopExp_Explorer so(r->s, TopAbs_SOLID);
   if (so.More()) BRepLib::OrientClosedSolid(const_cast<TopoDS_Solid&>(TopoDS::Solid(so.Current())));
   return finish(r, prefix);
@@ -532,6 +597,7 @@ TnShape* tn_sweep(const TnShape* t, const TnShape* spine, int mode, const char* 
       const ShapeList& l = mk.Generated(ee.Current());
       for (ShapeList::Iterator it(l); it.More(); it.Next()) for (TopExp_Explorer fe(it.Value(), TopAbs_FACE); fe.More(); fe.Next()) if (al.Contains(fe.Current())) bind_once(r->names, fe.Current(), p2 + "." + t->names.Find(ee.Current()));
     }
+    name_vertex_edges(mk, *t, &w, p2, al, r->names);
     for (TopExp_Explorer fe(mk.FirstShape(), TopAbs_FACE); fe.More(); fe.Next()) bind_once(r->names, fe.Current(), p2 + ".start");
     for (TopExp_Explorer fe(mk.LastShape(), TopAbs_FACE); fe.More(); fe.Next()) bind_once(r->names, fe.Current(), p2 + ".end");
     if (volume(r->s) < 0) r->s.Reverse();
@@ -980,7 +1046,7 @@ TnShape* tn_transform(const TnShape* t, const double m[12], int copy) {
     for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) g.SetValue(i + 1, j + 1, m[i * 4 + j]);
     r->s = BRepBuilderAPI_GTransform(t->s, g, true).Shape();
   }
-  for (auto k : {TopAbs_FACE, TopAbs_EDGE}) {
+  for (auto k : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
     ShapeMap x, y; TopExp::MapShapes(t->s, k, x); TopExp::MapShapes(r->s, k, y);
     if (x.Extent() == y.Extent()) for (int i = 1; i <= x.Extent(); i++) if (t->names.IsBound(x(i))) r->names.Bind(y(i), t->names.Find(x(i)));
   }

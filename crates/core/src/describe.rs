@@ -168,11 +168,18 @@ fn value(v: &Value, snap: &Snap, c: &Component) -> Option<String> {
             _ => "…".into(),
         }),
         Value::Bool(b) => Some(b.to_string()),
-        Value::Array(a) if a.len() <= 3 && a.iter().all(|x| x.is_number() || x.is_string()) => Some(format!("[{}]", a.iter().filter_map(|x| value(x, snap, c)).collect::<Vec<_>>().join(","))),
+        // a reference with its history key and signature reads as its name
+        Value::Object(o) if o.get("ref").is_some_and(|r| r.is_string()) => value(&o["ref"], snap, c),
+        Value::Array(a) if a.len() <= 3 && a.iter().all(|x| x.is_number() || x.is_string() || x.get("ref").is_some_and(|r| r.is_string())) => Some(format!("[{}]", a.iter().filter_map(|x| value(x, snap, c)).collect::<Vec<_>>().join(","))),
         Value::Array(a) => Some(format!("{} items", a.len())),
         Value::Object(_) => Some("{…}".into()),
         Value::Null => None,
     }
+}
+
+/// A message about a named reference that was found elsewhere or is lost (decisions/0019).
+pub fn is_ref_note(m: &str) -> bool {
+    m.contains(" was not found by name; took ") || m.contains(" is lost (last at ")
 }
 
 fn step(f: &Feature, snap: &Snap, c: &Component) -> String {
@@ -191,6 +198,10 @@ fn step(f: &Feature, snap: &Snap, c: &Component) -> String {
     }
     if let Some(st) = snap.results.get(&c.id).and_then(|r| r.status.iter().find(|s| s.id == f.id)).filter(|s| !s.messages.is_empty()) {
         let _ = write!(s, " {}: {}", st.state.to_uppercase(), st.messages[0]);
+        // references that moved to another element are worth seeing even after other warnings
+        for m in st.messages.iter().skip(1).filter(|m| is_ref_note(m)) {
+            let _ = write!(s, "; {m}");
+        }
     }
     s
 }

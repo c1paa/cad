@@ -114,6 +114,13 @@ pub fn sketch_info(st: &State, id: &str) -> Value {
     if !odd.is_empty() {
         o["constraint_problems"] = json!(odd);
     }
+    if !s.groups.is_empty() {
+        o["groups"] = json!(s.groups);
+    }
+    if !s.suggest.is_empty() {
+        o["suggest"] = json!(s.suggest);
+        o["suggest_hint"] = json!("'groups' are constraints that depend on each other; remove the ids in 'suggest': sketch_edit {remove_redundant: true} removes the redundant ones, a conflicting one needs 'remove' or a changed value");
+    }
     if s.dof > 0 {
         o["free_entities"] = json!(s.ents.iter().filter(|e| !e.fixed).map(|e| e.id.clone()).take(30).collect::<Vec<_>>());
     }
@@ -292,7 +299,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     }
     c.may_edit(&d, &f0.comp)?;
     let st = c.e.state_at(&d, &f0.comp, &f0.id, true)?.state;
-    let ((made, cids), snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("edit {}", f0.name)), c.by(), |_, v| {
+    let ((made, cids, dropped), snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("{} {}", if a["remove_redundant"] == true { "remove redundant constraints in" } else { "edit" }, f0.name)), c.by(), |_, v| {
         let f = v.feature(&f0.id, None)?;
         let sc = v.scope();
         let (mut ents, mut cons) = (f.ents.clone(), f.cons.clone());
@@ -327,6 +334,26 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
                     }
                 }
             }
+        }
+        // the constraints the solver suggests removing, when they only repeat others
+        let mut dropped: Vec<String> = vec![];
+        if a["remove_redundant"] == true {
+            let r0 = solve_for(&st, &p, &sc, &ents, &cons, None)?;
+            let mut clash = vec![];
+            for id in &r0.suggest {
+                match r0.cons.iter().find(|c| c.id == *id).and_then(|c| c.problem.as_deref()) {
+                    Some(x) if x.starts_with("redundant") => dropped.push(id.clone()),
+                    Some(x) => clash.push(format!("{id}: {x}")),
+                    None => {}
+                }
+            }
+            if !clash.is_empty() {
+                return Err(format!(
+                    "remove_redundant removes only redundant constraints, nothing was changed; these conflict and need your choice: {}. Remove one with sketch_edit {{remove: [id]}} or change a value with 'set'",
+                    clash.join("; ")
+                ));
+            }
+            cons.retain(|c| !dropped.contains(&c.0));
         }
         let mut m = Maker::new(ents, cons, &sc, "");
         if let Some(x) = a["sides"].as_object() {
@@ -402,7 +429,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             sets.push(set(&f.id, &format!("c.{k}"), Value::Null));
         }
         store_sketch(&mut sets, &f.id, &m.ents, &m.cons, &r);
-        Ok((sets, (m.made.clone(), cids)))
+        Ok((sets, (m.made.clone(), cids, dropped)))
     })?;
     let _: Option<Tx> = tx;
     let r = snap.result(&f0.comp)?;
@@ -412,6 +439,9 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     }
     if !cids.is_empty() {
         o["constraints"] = json!(cids);
+    }
+    if a["remove_redundant"] == true {
+        o["removed"] = json!(dropped);
     }
     if let Value::Object(m) = sketch_info(&r.state, &f0.id) {
         m.into_iter().for_each(|(k, v)| o[k] = v);
@@ -754,7 +784,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "sketch_edit", group: "modelling",
         doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round or cut corners, trim and extend lines, mirror or offset entities, or drag a point. Everything is solved together; when that fails nothing changes.",
-        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'; in 'of', $1 is the first entity of the first shape added in this same call, $1.2 its second, $1.a or $1.2.b a point, so a shape and its constraints are one change and one undo step"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"chamfer":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], d:2, d2}]: cuts a corner with a line"},"extend":{"description":"{entity:\"e1\", at:[x,y]}: lengthens the line from the end near 'at' to the next curve"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}; point \"g:<shape>\" moves a whole slot, polygon or rectangle by to:[dx,dy]"},"sides":{"type":"object","description":"{shape:\"g3\", n:8}: a polygon gets another number of sides, keeping its centre, size and the direction of its first side"},"define":{"type":"boolean","description":"add the constraints and dimensions that fix what is still free, without moving anything: coincident ends, horizontal and vertical lines, sizes, positions from the origin"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"pattern":{"type":"object","description":"{kind:linear|circular, entities:[ids], count, dx, dy (spacing of linear) | angle (360 spreads round), center (point id or o)}: copies of lines, arcs, circles and points that follow the originals"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; a closed outline grows for a positive distance"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"}}"#,
+        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'; in 'of', $1 is the first entity of the first shape added in this same call, $1.2 its second, $1.a or $1.2.b a point, so a shape and its constraints are one change and one undo step"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"chamfer":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], d:2, d2}]: cuts a corner with a line"},"extend":{"description":"{entity:\"e1\", at:[x,y]}: lengthens the line from the end near 'at' to the next curve"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}; point \"g:<shape>\" moves a whole slot, polygon or rectangle by to:[dx,dy]"},"sides":{"type":"object","description":"{shape:\"g3\", n:8}: a polygon gets another number of sides, keeping its centre, size and the direction of its first side"},"define":{"type":"boolean","description":"add the constraints and dimensions that fix what is still free, without moving anything: coincident ends, horizontal and vertical lines, sizes, positions from the origin"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"pattern":{"type":"object","description":"{kind:linear|circular, entities:[ids], count, dx, dy (spacing of linear) | angle (360 spreads round), center (point id or o)}: copies of lines, arcs, circles and points that follow the originals"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; a closed outline grows for a positive distance"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"},"remove_redundant":{"type":"boolean","description":"remove the constraints listed in 'suggest' that are redundant (they repeat others, problem starts with 'redundant:'); nothing moves and the freedom stays the same; refused with an explanation when a suggested one conflicts instead"}}"#,
         required: &["sketch"], read: false, run: sketch_edit,
     },
     Tool { name: "sketch_get", group: "modelling", doc: "Everything in a sketch: entities, constraints, coordinate frame, regions, freedom.", props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"}}"#, required: &["sketch"], read: true, run: sketch_get },

@@ -198,8 +198,10 @@ export interface Built {
   label?: string;
 }
 export interface BuildOpts { sides: number; count: number; ty: Typed; alt: boolean; sel: string[]; ents: any[] }
-const tie = (ref: string, s: any) => (s?.ref ? [{ type: "coincident", of: [ref, s.ref] }] : []);
-const onCircle = (id: string, ss: any[]) => ss.filter(s => s?.ref && s.pt && s.ref !== "o").map(s => ({ type: "coincident", of: [s.ref, id] }));
+/** Ties a new point to what it was snapped to: a point or a curve (coincident) or the middle of a line (midpoint).
+ * The middle of an arc only keeps the point on the arc: the solver has no midpoint of an arc yet. */
+const tie = (ref: string, s: any) => (s?.mid === "line" ? [{ type: "midpoint", of: [ref, s.ref] }] : s?.ref ? [{ type: "coincident", of: [ref, s.ref] }] : []);
+const onCircle = (id: string, ss: any[]) => ss.filter(s => s?.ref && s.pt && !s.mid && s.ref !== "o").map(s => ({ type: "coincident", of: [s.ref, id] }));
 const rectPath = (c: P[]): P[] => [...c, c[0]];
 
 /** The direction a curve has when it leaves through its end `ref` (e3.b: on from the end of a line). */
@@ -210,6 +212,65 @@ export function leaving(ents: any[], ref: string): P | null {
   if (e.type === "line") { const d = k === "b" ? sub(p.b, p.a) : sub(p.a, p.b); return Math.hypot(d[0], d[1]) < 1e-9 ? null : unit(d); }
   if (e.type === "arc") { const r = sub(p[k], p.c), t: P = [-r[1], r[0]]; return unit(k === "b" ? t : mulp(t, -1)); }
   return null;
+}
+
+// ---- snaps while drawing (decisions/0016): pure geometry, the sketcher decides when to use them
+/** How close to a tangent the pointer has to point for the shape to go on tangentially, in degrees. */
+export const TANGENT_TOL = 8;
+/** How close to an axis a line has to be to become horizontal or vertical, in degrees. */
+export const HV_TOL = 3;
+/** The step of the direction with Shift held, in degrees. */
+export const ANGLE_STEP = 15;
+/** The angle between two directions, 0 to 180 degrees. */
+export const angleBetween = (u: P, v: P) => { const a = unit(u), b = unit(v); return deg(Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1])))); };
+/** The middle of a line or of an arc along its curve, or null for other entities. Arcs run counter-clockwise from a to b. */
+export function midOf(e: any): P | null {
+  const p = e?.points;
+  if (!p) return null;
+  if (e.type === "line") return mulp(addp(p.a, p.b), 0.5);
+  if (e.type === "arc") {
+    const r = dist(p.c, p.a), t0 = Math.atan2(p.a[1] - p.c[1], p.a[0] - p.c[0]);
+    let t1 = Math.atan2(p.b[1] - p.c[1], p.b[0] - p.c[0]);
+    while (t1 <= t0 + 1e-12) t1 += 2 * Math.PI;
+    return polar(p.c, r, (t0 + t1) / 2);
+  }
+  return null;
+}
+/** The pointer laid onto the ray from `a` along `d` when it points within `tol` degrees of it, else null. */
+export function alongTangent(a: P, d: P, c: P, tol = TANGENT_TOL): P | null {
+  const v = sub(c, a), len = v[0] * d[0] + v[1] * d[1];
+  if (Math.hypot(v[0], v[1]) < 1e-9 || angleBetween(v, d) > tol) return null;
+  return addp(a, mulp(unit(d), len));
+}
+/** The direction from `a` to the pointer rounded to `step` degrees, at the same distance; `hv` when it lands on an axis. */
+export function stepAngle(a: P, c: P, step = ANGLE_STEP): { p: P; deg: number; hv?: "horizontal" | "vertical" } {
+  const v = sub(c, a), len = Math.hypot(v[0], v[1]), g = Math.round(deg(Math.atan2(v[1], v[0])) / step) * step, k = ((g % 180) + 180) % 180;
+  const t = rad(g), p: P = [a[0] + len * Math.cos(t), a[1] + len * Math.sin(t)];
+  // land exactly on the axis, without the last bits that cos and sin leave
+  if (k === 0) p[1] = a[1]; else if (k === 90) p[0] = a[0];
+  return { p, deg: norm180(g), ...(k === 0 ? { hv: "horizontal" as const } : k === 90 ? { hv: "vertical" as const } : {}) };
+}
+/** Horizontal or vertical when the segment a→c lies within `tol` degrees of an axis. */
+export function nearAxis(a: P, c: P, tol = HV_TOL): "horizontal" | "vertical" | null {
+  const dx = Math.abs(c[0] - a[0]), dy = Math.abs(c[1] - a[1]);
+  if (dx < 1e-12 && dy < 1e-12) return null;
+  const t = deg(Math.atan2(dy, dx));
+  return t <= tol ? "horizontal" : t >= 90 - tol ? "vertical" : null;
+}
+/** The direction in which the arc through a, m and b leaves a (towards m). */
+export function arcStartDir(a: P, m: P, b: P): P | null {
+  const k = circum(a, m, b);
+  if (!k) return null;
+  const r = sub(a, k.c), ccw = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]) > 0, t: P = [-r[1], r[0]];
+  return unit(ccw ? t : mulp(t, -1));
+}
+/** The middle of the arc that leaves `a` in direction `d` and ends at `b`, or null when b lies on that line. */
+export function tangentArcMid(a: P, d: P, b: P): P | null {
+  const u = unit(d), nrm: P = [-u[1], u[0]], ch = sub(b, a), k = ch[0] * nrm[0] + ch[1] * nrm[1], L2 = ch[0] * ch[0] + ch[1] * ch[1];
+  if (L2 < 1e-18 || Math.abs(k) < 1e-9 * Math.sqrt(L2)) return null;
+  const ctr = addp(a, mulp(nrm, L2 / (2 * k))), r = L2 / (2 * Math.abs(k)), m = sub(mulp(addp(a, b), 0.5), ctr);
+  const out = Math.hypot(m[0], m[1]) < 1e-9 * r ? u : mulp(unit(m), ch[0] * u[0] + ch[1] * u[1] >= 0 ? 1 : -1);
+  return addp(ctr, mulp(out, r));
 }
 
 /** A shape from the points clicked so far (the last one is the pointer) and the snaps that went with them. */
@@ -223,7 +284,7 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       if (n < 2) return null;
       const d = dist(a, c), label = `${r3(d)}  ∠${r3(deg(Math.atan2(c[1] - a[1], c[0] - a[0])))}°`;
       if (d < 1e-6) return { paths: [] };
-      return { paths: [[a, c]], label, shape: { type: "line", a, b: c }, link: ids => [...tie(ids[0] + ".a", sn[0]), ...tie(ids[0] + ".b", sn[1]), ...(sn[1]?.hv ? [{ type: sn[1].hv, of: [ids[0]] }] : []), ...(T.len != null ? [{ type: "distance", of: [ids[0]], value: T.len }] : []), ...(T.ang != null ? [{ type: "angle", of: [ids[0]], value: Math.abs(norm180(T.ang)) }] : [])] };
+      return { paths: [[a, c]], label, shape: { type: "line", a, b: c }, link: ids => [...tie(ids[0] + ".a", sn[0]), ...tie(ids[0] + ".b", sn[1]), ...(sn[1]?.hv ? [{ type: sn[1].hv, of: [ids[0]] }] : []), ...(sn[1]?.tan ? [{ type: "tangent", of: [ids[0], sn[1].tan] }] : []), ...(T.len != null ? [{ type: "distance", of: [ids[0]], value: T.len }] : []), ...(T.ang != null ? [{ type: "angle", of: [ids[0]], value: Math.abs(norm180(T.ang)) }] : [])] };
     }
     case "rect": case "crect": {
       if (n < 2) return null;
@@ -234,7 +295,7 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       const size = typedDim ? (ids: string[]) => [...(T.w != null ? [{ type: "distance", of: [ids[3], ids[1]], value: T.w }] : []), ...(T.h != null ? [{ type: "distance", of: [ids[0], ids[2]], value: T.h }] : [])] : () => [];
       if (tool === "crect") return { paths, label, shape: { type: "rect", center: a, w: r3(w), h: r3(h), dims }, link: ids => [...(sn[0]?.ref === "o" ? [{ type: "symmetric", of: [ids[3], ids[1], "y"] }, { type: "symmetric", of: [ids[0], ids[2], "x"] }] : []), ...size(ids)] };
       const corner = (p: P, ids: string[]) => { const left = Math.abs(p[0] - x0) < 1e-9, low = Math.abs(p[1] - y0) < 1e-9; return ids[low ? (left ? 0 : 1) : left ? 3 : 2] + ".a"; };
-      return { paths, label, shape: { type: "rect", corner: [x0, y0], w: r3(w), h: r3(h), dims }, link: ids => [...tie(corner(a, ids), sn[0]?.pt ? sn[0] : null), ...tie(corner(c, ids), sn[1]?.pt ? sn[1] : null), ...size(ids)] };
+      return { paths, label, shape: { type: "rect", corner: [x0, y0], w: r3(w), h: r3(h), dims }, link: ids => [...tie(corner(a, ids), sn[0]?.pt || sn[0]?.mid ? sn[0] : null), ...tie(corner(c, ids), sn[1]?.pt || sn[1]?.mid ? sn[1] : null), ...size(ids)] };
     }
     case "rect3": {
       if (n === 2) return { paths: [[a, c]], label: String(r3(dist(a, c))) };
@@ -274,7 +335,7 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       const b = q[1], A = arcThrough(a, c, b);
       if (!A) return { paths: [[a, b], [b, c]] };
       const cr = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]), [p, e] = cr > 0 ? [".a", ".b"] : [".b", ".a"];
-      return { paths: [A.pts], label: `R${r3(A.r)}`, shape: { type: "arc", a, b, mid: c }, link: ids => [...tie(ids[0] + p, sn[0]), ...tie(ids[0] + e, sn[1])] };
+      return { paths: [A.pts], label: `R${r3(A.r)}`, shape: { type: "arc", a, b, mid: c }, link: ids => [...tie(ids[0] + p, sn[0]), ...tie(ids[0] + e, sn[1]), ...(sn[2]?.tan ? [{ type: "tangent", of: [ids[0], sn[2].tan] }] : [])] };
     }
     case "tarc": {
       // goes on from the end of a line or an arc in the direction it had there, as in Onshape
@@ -304,7 +365,7 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       const th = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
       const path: P[] = [polar(p0, r, th - Math.PI / 2), ...arcPts(p1, r, th - Math.PI / 2, th + Math.PI / 2, 20), ...arcPts(p0, r, th + Math.PI / 2, th + (3 * Math.PI) / 2, 20)];
       path.push(path[0]);
-      return { paths: [path], guides: [[p0, p1]], label: `${r3(dist(p0, p1))} × ${r3(2 * r)}`, shape: { type: "slot", a: p0, b: p1, w: r3(2 * r), dims }, link: ids => (tool === "slot" ? [...tie(ids[3] + ".c", sn[0]), ...tie(ids[1] + ".c", sn[1])] : []) };
+      return { paths: [path], guides: [[p0, p1]], label: `${r3(dist(p0, p1))} × ${r3(2 * r)}`, shape: { type: "slot", a: p0, b: p1, w: r3(2 * r), dims }, link: ids => [...(tool === "slot" ? [...tie(ids[3] + ".c", sn[0]), ...tie(ids[1] + ".c", sn[1])] : []), ...(sn[1]?.hv && !dims ? [{ type: sn[1].hv, of: [ids[4]] }] : [])] };
     }
     case "patl": {
       if (n < 2 || !o.sel.length) return null;

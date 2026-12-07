@@ -35,8 +35,16 @@ jobs:
         with:
           path: ${{ github.workspace }}/.occt
           key: ${{ steps.occt.outputs.cache-primary-key }}
-      - run: cd ui && npm ci --no-audit --no-fund && npm run build && npx tsc --noEmit
+      - run: cd ui && npm ci --no-audit --no-fund && npm run build && npx tsc --noEmit && node tests/sketchmath.mjs
       - run: python3 scripts/check-i18n.py
+      # FreeCAD's sample documents for crates/core/tests/freecad_corpus.rs; LGPL, so kept out of git (decisions/0009)
+      - id: fccorpus
+        run: echo "commit=$(sed -n 's/^COMMIT=//p' scripts/fetch-freecad-corpus.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/tenon-build/freecad-corpus
+          key: freecad-corpus-${{ steps.fccorpus.outputs.commit }}-${{ hashFiles('scripts/fetch-freecad-corpus.sh') }}
+      - run: scripts/fetch-freecad-corpus.sh
       - run: cargo test --workspace
       - run: cargo build -p tenon && python3 scripts/test-sync.py
       - name: The window in a browser

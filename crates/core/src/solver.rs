@@ -169,6 +169,10 @@ pub struct Report {
     /// per variable: nothing can move it any more
     pub determined: Vec<bool>,
     pub iterations: usize,
+    /// constraints (owners) that depend on each other: each group is linearly dependent
+    pub groups: Vec<Vec<usize>>,
+    /// what to remove, one per group, without repeats; also listed in `redundant` or `conflicting`
+    pub suggest: Vec<usize>,
 }
 
 struct Loc {
@@ -403,12 +407,17 @@ impl System {
                     let mut o = [D::c(0.0); 2];
                     let k = self.eval(&self.res[i].0, &mut Loc { vars: [0; W], n: 0 }, &mut o);
                     let e = o[..k].iter().map(|d| d.v.abs()).fold(0.0, f64::max);
+                    let o = self.res[i].1;
                     if e > 1e-6 {
                         rep.solved = false;
                         rep.error = rep.error.max(e);
-                        rep.conflicting.push(self.res[i].1);
+                        rep.conflicting.push(o);
                     } else {
-                        rep.redundant.push(self.res[i].1);
+                        rep.redundant.push(o);
+                    }
+                    if o < HELD && !rep.suggest.contains(&o) {
+                        rep.groups.push(vec![o]);
+                        rep.suggest.push(o);
                     }
                 }
             }
@@ -426,24 +435,19 @@ impl System {
         rep.redundant.dedup();
         rep.conflicting.sort();
         rep.conflicting.dedup();
+        rep.suggest.sort();
+        rep.suggest.dedup();
         rep
     }
 
-    fn solve_group(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], rep: &mut Report) {
+    /// Damped Newton from the current values. Returns the Jacobian, the residuals and the owner of each row.
+    fn converge(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
         let n = vars.len();
-        if eqs.is_empty() {
-            rep.dof += n;
-            vars.iter().for_each(|v| rep.determined[*v] = false);
-            return;
-        }
-        let norm = |r: &[f64]| r.iter().map(|x| x * x).sum::<f64>();
         let (mut j, mut r, mut own) = self.rows(eqs, col, n);
-        let mut e = norm(&r);
+        let mut e = norm2(&r);
         let mut lam = 1e-9;
-        let start: Vec<f64> = vars.iter().map(|v| self.x[*v]).collect();
-        let hard = |r: &[f64]| r.iter().map(|x| x.abs()).fold(0.0, f64::max);
         for _ in 0..200 {
-            rep.iterations += 1;
+            *iters += 1;
             if hard(&r) < 1e-11 {
                 break;
             }
@@ -453,7 +457,7 @@ impl System {
                 self.x[*v] = old[k] - dx[k];
             }
             let (j2, r2, o2) = self.rows(eqs, col, n);
-            let e2 = norm(&r2);
+            let e2 = norm2(&r2);
             let small = dx.iter().map(|x| x.abs()).fold(0.0, f64::max) < 1e-14;
             if e2.is_finite() && e2 < e {
                 let gain = (e - e2) / e.max(1e-300);
@@ -476,56 +480,88 @@ impl System {
                 break;
             }
         }
+        (j, r, own)
+    }
+
+    fn solve_group(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], rep: &mut Report) {
+        let n = vars.len();
+        if eqs.is_empty() {
+            rep.dof += n;
+            vars.iter().for_each(|v| rep.determined[*v] = false);
+            return;
+        }
+        let start: Vec<f64> = vars.iter().map(|v| self.x[*v]).collect();
+        let (j, r, own) = self.converge(vars, eqs, col, &mut rep.iterations);
         if eqs.iter().any(|i| matches!(self.res[*i].0, Res::Pull(..) | Res::PullOn(..) | Res::PullLine(..) | Res::KeepRad(..))) {
             return; // dragging: the pull is never satisfied exactly, the caller solves again without it
         }
-        let err = hard(&r);
+        let mut err = hard(&r);
+        let mut ok = err < 1e-6;
+        // rank analysis: QR of the transposed Jacobian, one column per residual row, each scaled to length 1
+        let m = r.len();
+        let cols: Vec<Vec<f64>> = (0..m)
+            .map(|i| {
+                let row = &j[i * n..(i + 1) * n];
+                let l = norm2(row).sqrt();
+                if l < 1e-12 {
+                    vec![0.0; n]
+                } else {
+                    row.iter().map(|x| x / l).collect()
+                }
+            })
+            .collect();
+        let qr = Qr::new(cols, n, 1e-6);
+        rep.dof += n - qr.rank;
+        let reach = qr.reach();
+        for (k, v) in vars.iter().enumerate() {
+            rep.determined[*v] = reach[k] > 1.0 - 1e-6;
+        }
+        // every dependent row and the independent rows it is made of form a group of constraints
+        let mut groups: Vec<Vec<usize>> = vec![];
+        for p in qr.rank..m {
+            let c = qr.combination(p);
+            let big = c.iter().map(|x| x.abs()).fold(0.0, f64::max);
+            let mut g: Vec<usize> = vec![own[qr.piv[p]]];
+            g.extend(c.iter().enumerate().filter(|(_, x)| x.abs() > 1e-8 * big && x.abs() > 1e-12).map(|(q, _)| own[qr.piv[q]]));
+            g.sort();
+            g.dedup();
+            if !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+        let rows_of = |o: usize| own.iter().filter(|x| **x == o).count();
+        let cand = pick(&groups, rows_of);
+        if !cand.is_empty() && !ok {
+            // without the candidates: if the rest converges and the candidates hold there, they only repeated the others
+            let mut s2 = self.clone();
+            for (k, v) in vars.iter().enumerate() {
+                s2.x[*v] = start[k];
+            }
+            let keep: Vec<usize> = eqs.iter().copied().filter(|i| !cand.contains(&self.res[*i].1)).collect();
+            let gone: Vec<usize> = eqs.iter().copied().filter(|i| cand.contains(&self.res[*i].1)).collect();
+            let (_, r2, _) = s2.converge(vars, &keep, col, &mut rep.iterations);
+            let (_, rc, _) = s2.rows(&gone, col, n);
+            if hard(&r2) < 1e-6 && hard(&rc) < 1e-6 {
+                // the first attempt got stuck: the whole system holds after all
+                for v in vars {
+                    self.x[*v] = s2.x[*v];
+                }
+                err = hard(&r2).max(hard(&rc));
+                ok = true;
+            }
+        }
         rep.error = rep.error.max(err);
-        let ok = err < 1e-6;
         if !ok {
             rep.solved = false;
         }
-        // rank analysis with ordered Gram-Schmidt: later constraints are the redundant ones
-        let m = r.len();
-        let mut q: Vec<Vec<f64>> = vec![];
-        let mut dep_rows = vec![];
-        for i in 0..m {
-            let mut v: Vec<f64> = j[i * n..(i + 1) * n].to_vec();
-            let l0 = norm(&v).sqrt();
-            if l0 < 1e-12 {
-                dep_rows.push(i);
-                continue;
-            }
-            v.iter_mut().for_each(|x| *x /= l0);
-            for _ in 0..2 {
-                for b in &q {
-                    let d: f64 = b.iter().zip(&v).map(|(a, b)| a * b).sum();
-                    v.iter_mut().zip(b).for_each(|(x, y)| *x -= d * y);
-                }
-            }
-            let l = norm(&v).sqrt();
-            if l < 1e-6 {
-                dep_rows.push(i);
-            } else {
-                v.iter_mut().for_each(|x| *x /= l);
-                q.push(v);
-            }
-        }
-        rep.dof += n - q.len();
-        for (k, v) in vars.iter().enumerate() {
-            let p: f64 = q.iter().map(|b| b[k] * b[k]).sum();
-            rep.determined[*v] = p > 1.0 - 1e-6;
-        }
+        rep.groups.extend(groups);
+        rep.suggest.extend(cand.iter().copied());
         if ok {
-            for i in dep_rows {
-                rep.redundant.push(own[i]);
-            }
+            rep.redundant.extend(cand);
         } else {
-            // blame the dependent rows first, then whatever is violated most
-            for i in &dep_rows {
-                rep.conflicting.push(own[*i]);
-            }
-            if dep_rows.is_empty() {
+            rep.conflicting.extend(cand.iter().copied());
+            if cand.is_empty() {
+                // nothing depends on anything: blame whatever is violated most
                 let mut idx: Vec<usize> = (0..m).collect();
                 idx.sort_by(|a, b| r[*b].abs().total_cmp(&r[*a].abs()));
                 for i in idx.into_iter().take(3) {
@@ -538,6 +574,137 @@ impl System {
                 self.x[*v] = start[k];
             }
         }
+    }
+}
+
+fn norm2(r: &[f64]) -> f64 {
+    r.iter().map(|x| x * x).sum::<f64>()
+}
+
+fn hard(r: &[f64]) -> f64 {
+    r.iter().map(|x| x.abs()).fold(0.0, f64::max)
+}
+
+/// Owners at or above this number belong to the geometry itself (the radius of an arc, a drag) and are never
+/// suggested for removal.
+pub const HELD: usize = usize::MAX - 1;
+
+/// One constraint to remove per group, by the idea of FreeCAD's `identifyConflictingRedundantConstraints`
+/// (planegcs/GCS.cpp): the one found in most groups not yet covered; then the one with fewer rows (it takes
+/// fewer degrees of freedom away); then the one added last.
+fn pick(groups: &[Vec<usize>], rows: impl Fn(usize) -> usize) -> Vec<usize> {
+    let mut left: Vec<&Vec<usize>> = groups.iter().filter(|g| g.iter().any(|o| *o < HELD)).collect();
+    let mut out = vec![];
+    while !left.is_empty() {
+        let mut best: Option<(usize, usize, usize)> = None; // (groups, rows, owner)
+        for g in &left {
+            for &o in g.iter().filter(|o| **o < HELD) {
+                let k = left.iter().filter(|h| h.contains(&o)).count();
+                let c = (k, rows(o), o);
+                let better = match best {
+                    None => true,
+                    Some(b) => c.0 > b.0 || (c.0 == b.0 && (c.1 < b.1 || (c.1 == b.1 && c.2 > b.2))),
+                };
+                if better {
+                    best = Some(c);
+                }
+            }
+        }
+        let o = best.unwrap().2;
+        out.push(o);
+        left.retain(|g| !g.contains(&o));
+    }
+    out.sort();
+    out
+}
+
+/// Householder QR with column pivoting of a dense matrix given by its columns (each `n` long). Used for rank,
+/// freedom and the groups of dependent constraints; small enough to keep without a library (decisions/0006).
+struct Qr {
+    n: usize,
+    /// the columns after the reflections: rows above `rank` hold R
+    cols: Vec<Vec<f64>>,
+    /// column order: the first `rank` are independent
+    piv: Vec<usize>,
+    rank: usize,
+    /// reflection vectors, the k-th acting on rows k..n
+    h: Vec<Vec<f64>>,
+}
+
+impl Qr {
+    fn new(mut cols: Vec<Vec<f64>>, n: usize, tol: f64) -> Qr {
+        let m = cols.len();
+        let mut piv: Vec<usize> = (0..m).collect();
+        let mut h = vec![];
+        let mut rank = 0;
+        for k in 0..n.min(m) {
+            // the column with most left below row k; on a tie the earlier one, so that later constraints are the dependent ones
+            let mut t = k;
+            let mut best = -1.0;
+            for (q, &c) in piv.iter().enumerate().skip(k) {
+                let s = norm2(&cols[c][k..]);
+                if s > best * (1.0 + 1e-9) + 1e-300 {
+                    best = s;
+                    t = q;
+                }
+            }
+            let s = best.max(0.0).sqrt();
+            if s <= tol {
+                break;
+            }
+            piv.swap(k, t);
+            let mut v = cols[piv[k]][k..].to_vec();
+            let alpha = if v[0] > 0.0 { -s } else { s };
+            v[0] -= alpha;
+            let beta = norm2(&v);
+            if beta > 0.0 {
+                for &c in &piv[k..] {
+                    let col = &mut cols[c][k..];
+                    let d: f64 = v.iter().zip(col.iter()).map(|(a, b)| a * b).sum::<f64>() * 2.0 / beta;
+                    col.iter_mut().zip(&v).for_each(|(x, y)| *x -= d * y);
+                }
+            }
+            h.push(v);
+            rank += 1;
+        }
+        Qr { n, cols, piv, rank, h }
+    }
+
+    /// The coefficients that make the column at pivot position `p` from the independent ones (R11 c = R12).
+    fn combination(&self, p: usize) -> Vec<f64> {
+        let r = self.rank;
+        let b = &self.cols[self.piv[p]];
+        let mut c = vec![0.0; r];
+        for i in (0..r).rev() {
+            let mut s = b[i];
+            for q in i + 1..r {
+                s -= self.cols[self.piv[q]][i] * c[q];
+            }
+            c[i] = s / self.cols[self.piv[i]][i];
+        }
+        c
+    }
+
+    /// Per variable: the squared length of its unit vector projected on the space the rows span.
+    /// 1 means the constraints fix that variable.
+    fn reach(&self) -> Vec<f64> {
+        let mut out = vec![0.0; self.n];
+        for i in 0..self.rank {
+            // i-th column of Q: the reflections applied to e_i in reverse order
+            let mut e = vec![0.0; self.n];
+            e[i] = 1.0;
+            for k in (0..self.rank).rev() {
+                let v = &self.h[k];
+                let beta = norm2(v);
+                if beta == 0.0 {
+                    continue;
+                }
+                let d: f64 = v.iter().zip(&e[k..]).map(|(a, b)| a * b).sum::<f64>() * 2.0 / beta;
+                e[k..].iter_mut().zip(v).for_each(|(x, y)| *x -= d * y);
+            }
+            out.iter_mut().zip(&e).for_each(|(o, x)| *o += x * x);
+        }
+        out
     }
 }
 
@@ -643,6 +810,80 @@ mod tests {
         s.add(Res::Dist(p[3], p[2], 25.0), 7);
         let r = s.solve();
         assert!(!r.solved && r.conflicting.contains(&7), "{r:?}");
+    }
+
+    /// a 20 x 7 rectangle with one corner at the origin: horizontal and vertical sides, two sizes
+    fn rectangle(s: &mut System, p0: [f64; 2]) -> Vec<Pt> {
+        let p: Vec<Pt> = [p0, [p0[0] + 19.0, p0[1] - 0.3], [p0[0] + 21.0, p0[1] + 6.0], [p0[0] - 1.0, p0[1] + 7.5]].iter().map(|p| s.point(*p)).collect();
+        s.fix(p[0]);
+        s.fix(p[0] + 1);
+        let o = s.res.len();
+        s.add(Res::EqY(p[0], p[1]), o);
+        s.add(Res::EqX(p[1], p[2]), o + 1);
+        s.add(Res::EqY(p[2], p[3]), o + 2);
+        s.add(Res::EqX(p[3], p[0]), o + 3);
+        s.add(Res::Dist(p[0], p[1], 20.0), o + 4);
+        s.add(Res::Dist(p[1], p[2], 7.0), o + 5);
+        p
+    }
+
+    #[test]
+    fn redundant_parallel_is_one_group() {
+        let mut s = System::default();
+        let p = rectangle(&mut s, [0.0, 0.0]);
+        s.add(Res::Parallel(p[0], p[1], p[2], p[3]), 6);
+        let r = s.solve();
+        assert!(r.solved && r.dof == 0, "{r:?}");
+        assert_eq!(r.groups.len(), 1, "{r:?}");
+        assert!((3..=5).contains(&r.groups[0].len()) && r.groups[0].contains(&6), "{r:?}");
+        assert_eq!(r.suggest, vec![6]);
+        assert_eq!(r.redundant, vec![6]);
+        assert!(r.conflicting.is_empty());
+    }
+
+    #[test]
+    fn conflicting_size_is_suggested() {
+        let mut s = System::default();
+        let p = rectangle(&mut s, [0.0, 0.0]);
+        s.add(Res::Dist(p[3], p[2], 25.0), 6);
+        let r = s.solve();
+        assert!(!r.solved, "{r:?}");
+        assert_eq!(r.suggest, vec![6], "{r:?}");
+        assert!(r.conflicting.contains(&6) && r.redundant.is_empty(), "{r:?}");
+        let g = r.groups.iter().find(|g| g.contains(&6)).expect("a group with the conflicting size");
+        assert!(g.contains(&4), "the other horizontal size is in the group: {r:?}");
+    }
+
+    #[test]
+    fn two_components_two_groups() {
+        let mut s = System::default();
+        let a = rectangle(&mut s, [0.0, 0.0]);
+        s.add(Res::Parallel(a[0], a[1], a[2], a[3]), 6);
+        let b = rectangle(&mut s, [50.0, 0.0]);
+        s.add(Res::Parallel(b[1], b[2], b[3], b[0]), 13);
+        let r = s.solve();
+        assert!(r.solved && r.dof == 0, "{r:?}");
+        assert_eq!(r.groups.len(), 2, "{r:?}");
+        assert_eq!(r.suggest, vec![6, 13]);
+        assert_eq!(r.redundant, vec![6, 13]);
+    }
+
+    #[test]
+    fn qr_rank_and_combination() {
+        // columns: e0, e1, e0 + 2 e1
+        let q = Qr::new(vec![vec![1.0, 0.0, 0.0], vec![0.0, 1.0, 0.0], vec![1.0, 2.0, 0.0]], 3, 1e-9);
+        assert_eq!(q.rank, 2);
+        let reach = q.reach();
+        assert!((reach[0] - 1.0).abs() < 1e-12 && (reach[1] - 1.0).abs() < 1e-12 && reach[2].abs() < 1e-12);
+        let dep = q.piv[2];
+        let c = q.combination(2);
+        let mut v = [0.0; 3];
+        for (k, x) in c.iter().enumerate() {
+            let col = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 2.0, 0.0]][q.piv[k]];
+            (0..3).for_each(|i| v[i] += x * col[i]);
+        }
+        let want = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 2.0, 0.0]][dep];
+        assert!((0..3).all(|i| (v[i] - want[i]).abs() < 1e-12), "{v:?} {want:?}");
     }
 
     #[test]
