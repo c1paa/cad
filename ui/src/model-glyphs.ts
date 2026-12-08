@@ -85,6 +85,14 @@ export const solidGlyphs: Readonly<Record<string, Layer[]>> = {
     ...block(9.5,5,5,3.8,"blue",1.3), ...block(17,11,5,3.8,"steel",1.3),
     ...block(13,19,5,3.8,"steel",1.3), ...block(6,19,5,3.8,"steel",1.3), ...block(2,11,5,3.8,"steel",1.3)
   ],
+  pattern_points: [
+    ...block(3,4,5,3.8,"blue",1.3), ...block(16,4,5,3.8,"steel",1.3), ...block(3,16,5,3.8,"steel",1.3), ...block(16,16,5,3.8,"steel",1.3),
+    P("M11 11.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0Z","amberTop")
+  ],
+  pattern_path: [
+    L("M3 20Q5 6 21 5","edge",true),
+    ...block(2,15,5,3.8,"blue",1.3), ...block(7,7,5,3.8,"steel",1.3), ...block(15,3,5,3.8,"steel",1.3)
+  ],
   plane: [P("M4 9l16-5v11L4 20Z","amberTop"), L("M4 9l16-5v11L4 20Z")],
   axis: [flow("M4 20 20 4m-6 0h6v6"), L("M8 13l3 3m3-9 3 3")],
   point: [flow("M12 2v6m0 8v6M2 12h6m8 0h6"), P("M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z","amberTop")],

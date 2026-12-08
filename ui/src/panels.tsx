@@ -64,7 +64,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     Solid: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
-      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
+      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular"), F("pattern_points"), F("pattern_path")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
       ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 2],
     ],
@@ -1479,6 +1479,8 @@ const ALIASES: Record<string, string[]> = {
   mirror: ["SolidWorks: Mirror", "symmetry"],
   pattern_linear: ["Fusion: Rectangular Pattern", "Onshape: Linear pattern", "SolidWorks: Linear Pattern", "array"],
   pattern_circular: ["Fusion: Circular Pattern", "Onshape: Circular pattern", "SolidWorks: Circular Pattern", "polar array"],
+  pattern_points: ["SolidWorks: Sketch Driven Pattern", "Onshape: Sketch pattern", "FreeCAD: PointPattern", "pattern on points"],
+  pattern_path: ["Fusion: Pattern on Path", "Onshape: Curve pattern", "SolidWorks: Curve Driven Pattern", "array along a curve"],
   plane: ["Fusion: Offset Plane", "Onshape: Plane", "SolidWorks: Reference Plane", "datum"],
   axis: ["SolidWorks: Reference Axis", "datum"],
   component: ["Fusion: New Component", "Onshape: Part Studio", "SolidWorks: New Part"],
