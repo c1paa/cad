@@ -321,7 +321,7 @@ fn require(c: &Cx, a: &Value) -> R<Reply> {
         // catch typing errors now, not on every change
         let o = crate::req::evaluate(&s, if comp.is_empty() { ROOT } else { &comp }, e, a["study"].as_str(), true);
         if let Some(err) = o.error.as_ref().filter(|x| x.contains("unknown parameter") || x.contains("unexpected") || x.contains("unknown function") || x.contains("unknown unit")) {
-            return Err(format!("{err}. A condition uses the document's parameters and {}", crate::req::MEASURES.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
+            return Err(format!("{err}. A condition uses the document's parameters, kept measurements as m.<name> (measure_list) and {}", crate::req::MEASURES.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
         }
         let edit = a["id"].as_str().map(String::from);
         c.e.edit(&d, "requirement", c.by(), |st, v| {
@@ -660,7 +660,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "require", group: "inspect",
         doc: "Requirements kept in the document like tests: 'size_max <= 80', 'mass < 120', 'holes(6.6) >= 4', 'wall >= 1.5'. Re-checked after every change; check fails while one fails. No arguments: list with pass/fail and values.",
-        props: r#"{"doc":null,"expr":{"type":"string","description":"condition on parameters and size_x/y/z, size_max/mid/min, volume, area, mass, wall, gap, overhang, bodies, holes, holes(d), holes(dmin,dmax), errors, dof, safety; join with &&"},"text":{"type":"string","description":"meaning in words"},"component":{"type":"string","description":"default whole document"},"study":{"type":"string","description":"study for 'safety'"},"id":{"type":"string","description":"requirement to change"},"remove":{"type":"string","description":"id, text or condition to remove"},"quick":{"type":"boolean","description":"skip slow ones (safety)"}}"#,
+        props: r#"{"doc":null,"expr":{"type":"string","description":"condition on parameters and size_x/y/z, size_max/mid/min, volume, area, mass, wall, gap, overhang, bodies, holes, holes(d), holes(dmin,dmax), errors, dof, safety, m.<name> of kept measurements; join with &&"},"text":{"type":"string","description":"meaning in words"},"component":{"type":"string","description":"default whole document"},"study":{"type":"string","description":"study for 'safety'"},"id":{"type":"string","description":"requirement to change"},"remove":{"type":"string","description":"id, text or condition to remove"},"quick":{"type":"boolean","description":"skip slow ones (safety)"}}"#,
         required: &[], read: false, run: require,
     },
     Tool { name: "check", group: "inspect", doc: "Looks for trouble: failing features, invalid bodies, under-defined sketches, loose joints, overlapping parts, failing requirements. Run before you call the work done.", props: r#"{"doc":null,"component":null,"interference":{"type":"boolean","description":"false skips the overlap test"},"min_volume":{"type":"number","description":"smallest overlap to report in mm3, default 0.01"}}"#, required: &[], read: true, run: check },

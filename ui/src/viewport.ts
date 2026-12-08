@@ -58,7 +58,7 @@ export class Viewport {
   q = new THREE.Quaternion();
   half = 60; // half of the visible height
   w = 1; h = 1;
-  bodies = new THREE.Group(); flats = new THREE.Group(); marks = new THREE.Group(); hov = new THREE.Group(); datums = new THREE.Group(); paths = new THREE.Group();
+  bodies = new THREE.Group(); flats = new THREE.Group(); marks = new THREE.Group(); hov = new THREE.Group(); datums = new THREE.Group(); paths = new THREE.Group(); dims = new THREE.Group();
   items: Item[] = []; fl: Flat[] = [];
   cache = new Map<number, Geo>(); loading = new Map<number, Promise<Geo | null>>();
   mats = new Map<string, THREE.Material>();
@@ -89,7 +89,7 @@ export class Viewport {
     this.r.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.r.localClippingEnabled = true;
     el.appendChild(this.r.domElement);
-    this.scene.add(this.bodies, this.flats, this.datums, this.marks, this.hov, this.paths, this.light);
+    this.scene.add(this.bodies, this.flats, this.datums, this.marks, this.hov, this.paths, this.dims, this.light);
     this.light.add(new THREE.HemisphereLight(0xffffff, 0x8d95a3, 1.7));
     for (const [x, y, z, i] of [[-0.5, 0.8, 1, 1.5], [0.9, -0.2, 0.7, 0.55]]) { const d = new THREE.DirectionalLight(0xffffff, i); d.position.set(x, y, z); this.light.add(d); }
     this.grid = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -383,6 +383,20 @@ export class Viewport {
     this.invalidate();
   }
   /** Moves whole parts by kept offsets, keyed by instance id anywhere in their path. null puts them back. */
+  /** The dimension line of a kept measurement: a line between two points with ticks, or a cross at one; null hides it. */
+  dimension(pts: number[][] | null) {
+    for (const o of [...this.dims.children]) { this.dims.remove(o); ((o as THREE.Line).geometry as THREE.BufferGeometry).dispose(); }
+    if (pts?.length) {
+      const m = new THREE.LineBasicMaterial({ color: 0xe8590c, depthTest: false, transparent: true });
+      const s = Math.max(0.6, this.half * 0.012), seg: number[] = [];
+      if (pts.length >= 2) seg.push(...pts[0], ...pts[1]);
+      for (const p of pts) for (const k of [0, 1, 2]) { const a = [...p], b = [...p]; a[k] -= s; b[k] += s; seg.push(...a, ...b); }
+      const l = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(seg, 3)), m);
+      l.renderOrder = 5;
+      this.dims.add(l);
+    }
+    this.invalidate();
+  }
   /** Milling paths: cutting moves solid, rapid moves dashed; null hides them. */
   toolpaths(p: { cut: number[][]; rapid: number[][] } | null) {
     for (const o of [...this.paths.children]) { this.paths.remove(o); (o as THREE.Line).geometry.dispose(); }

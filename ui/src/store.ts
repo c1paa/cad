@@ -17,9 +17,11 @@ export interface Comp {
   link?: { file: string; doc: string; comp: string; config?: string | null };
 }
 export interface Req { id: string; expr: string; text?: string; component?: string; study?: string; by?: string; state: "pass" | "fail" | "unknown"; values: Record<string, number>; error?: string }
+/** A measurement kept in the document (decisions/0026); value is a number or [x, y, z] */
+export interface Meas { id: string; name: string; component: string; kind: string; measured_as?: string; of: any[]; use: string; state: "ok" | "lost" | "error"; value?: number | number[]; unit?: string; points?: number[][]; error?: string; warnings?: string[] }
 export interface Doc {
   id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[]; explodes?: { id: string; name: string; component: string; steps: { parts: string[]; move: number[]; note?: string }[] }[]; cams?: { id: string; name: string; component: string; setup: any; ops: any[] }[]; animations?: import("./anim").Anim[];
-  configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[]; requirements?: Req[];
+  configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[]; requirements?: Req[]; measurements?: Meas[];
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 
@@ -78,6 +80,8 @@ export const explode = signal(0);
 export const explodeView = signal<{ name: string; t: number } | null>(null);
 export const tab = signal("Solid");
 export const measured = signal<any>(null);
+/** the kept measurement whose dimension line the view shows */
+export const shownMeasure = signal<string | null>(null);
 
 export const comp = computed(() => doc.value?.components[active.value.comp] ?? null);
 

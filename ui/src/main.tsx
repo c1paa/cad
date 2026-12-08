@@ -48,6 +48,8 @@ function Canvas() {
         v.update(d, { active: S.active.value, override: S.override.value, hidden: S.hiddenItems.value, opts: o, sketch: S.sketching.value?.id ?? null, wantRegions: C.wantRegions(), wantOrigin: C.wantOrigin() }).then(marks);
       }),
       effect(marks),
+      // the dimension line of the kept measurement picked in the browser, in the coordinates of the open component
+      effect(() => { const id = S.shownMeasure.value, m = S.doc.value?.measurements?.find(x => x.id === id); v.dimension(m && m.state === "ok" && m.component === S.active.value.comp ? m.points ?? null : null); }),
       effect(() => { const h = S.hover.value; v.mark(v.hov, h ? [h] : [], HOVER, 0.3, 3.4); }),
       // a command or a sketch works on the whole history: the marker goes back to the end
       effect(() => { if ((S.cmd.value || S.sketching.value) && S.rollAt.peek()) S.rollAt.value = null; }),
