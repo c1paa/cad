@@ -13,7 +13,7 @@
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
-| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | verifying | 2 |  |  | DONE c9e429e (попытка 2: конфликт model.rs решён агентом), decisions 0034 |
+| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | fixing | 3 |  |  | красная: mcp::tests::the_list_is_short — профиль model 17817 > 17500 (main 17460); нужно сократить описания схем; ждёт t04 после сброса лимита |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
@@ -107,3 +107,4 @@
 - 2026-12-08 18:18 — Продолжение после паузы: агенты 04, 16, 19, 20 возобновлены
 - 2026-12-08 18:35 — 04: отчёт DONE (02444ca); слияние main — конфликт в crates/core/src/tools/model.rs, отменено, отправлено t04 (попытка 2)
 - 2026-12-08 19:09 — 04: отчёт DONE (c9e429e), идёт проверка. Агенты 16, 19, 20 остановлены недельным лимитом API (сброс 13 декабря 12:00 Asia/Nicosia)
+- 2026-12-08 19:16 — 04: проверка красная — crates/app/src/mcp.rs the_list_is_short: профиль model 17817 символов > 17500 (на main 17460, запас 40). Попытка 3 для t04 после сброса недельного лимита
