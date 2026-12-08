@@ -307,6 +307,15 @@ pub fn idents(s: &str) -> Vec<String> {
     r
 }
 
+fn unknown(n: &str) -> String {
+    // kept measurements of the document (decisions/0026)
+    if let Some(m) = n.strip_prefix("m.") {
+        let name = m.split('.').next().unwrap_or(m);
+        return format!("unknown parameter '{n}': there is no kept measurement '{name}'. Keep one with measure {{a, b, keep: \"{name}\"}}; measure_list lists them");
+    }
+    format!("unknown parameter '{n}'")
+}
+
 /// Resolves a set of named parameters that may refer to each other.
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
@@ -332,7 +341,7 @@ impl Scope {
         if stack.iter().any(|x| x == n) {
             return Err(format!("parameters refer to each other in a circle: {} -> {n}", stack.join(" -> ")));
         }
-        let Some(e) = map.get(n) else { return Err(format!("unknown parameter '{n}'")) };
+        let Some(e) = map.get(n) else { return Err(unknown(n)) };
         stack.push(n.to_string());
         let mut dep = BTreeMap::new();
         for i in idents(e) {
@@ -340,7 +349,7 @@ impl Scope {
             dep.insert(i, r);
         }
         stack.pop();
-        let r = eval(e, &|k| dep.get(k).cloned().unwrap_or_else(|| Err(format!("unknown parameter '{k}'"))));
+        let r = eval(e, &|k| dep.get(k).cloned().unwrap_or_else(|| Err(unknown(k))));
         self.vals.insert(n.to_string(), r.clone());
         r
     }
@@ -348,7 +357,7 @@ impl Scope {
         match self.vals.get(n) {
             Some(Ok(v)) => Ok(*v),
             Some(Err(e)) => Err(format!("parameter '{n}': {e}")),
-            None => Err(format!("unknown parameter '{n}'")),
+            None => Err(unknown(n)),
         }
     }
     pub fn eval(&self, s: &str) -> Result<f64, String> {
@@ -388,6 +397,7 @@ mod tests {
     fn errors_are_readable() {
         assert!(e("a").unwrap_err().contains("circle"));
         assert!(e("nope + 1").unwrap_err().contains("unknown parameter 'nope'"));
+        assert!(e("m.gap * 2").unwrap_err().contains("no kept measurement 'gap'"));
         assert!(e("1 parsec").unwrap_err().contains("unknown unit"));
         assert!(e("1/0").is_err());
     }
