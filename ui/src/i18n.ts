@@ -9,7 +9,11 @@ const RU: Record<string, string> = {
   Browser: "Браузер", "Browser options": "Действия браузера", "Named Views": "Именованные виды", Units: "Единицы", Decimals: "Знаков после запятой", Done: "Готово", "Active component": "Активный компонент",
   "Model Browser": "Дерево модели", Appearance: "Внешний вид", Advanced: "Дополнительно", "One Side": "В одну сторону", "Two Sides": "В две стороны", "Through All": "Насквозь", Join: "Объединить", Cut: "Вырезать", Intersect: "Пересечение",
 
-  "Join bodies": "Объединить тела", "Cut material": "Вырезать материал", "Keep intersection": "Оставить пересечение", "New Body": "Новое тело",
+  "Join bodies": "Объединить тела", "Cut material": "Вырезать материал", "Keep intersection": "Оставить пересечение", "New Body": "Новое тело", "Join#short": "Добавить",
+  "Turn the view with the right mouse button, move it with the middle one or two fingers on a trackpad. Change this in Settings.": "Вид вращается правой кнопкой мыши, сдвигается средней или двумя пальцами на трекпаде. Поменять можно в Настройках.",
+  "Turn the view with the right mouse button, move it with Ctrl + right or the middle one. Change this in Settings.": "Вид вращается правой кнопкой мыши, сдвигается Ctrl + правой или средней. Поменять можно в Настройках.",
+  "Turn the view with Shift + middle mouse button, move it with the middle one. Change this in Settings.": "Вид вращается Shift + средней кнопкой мыши, сдвигается средней. Поменять можно в Настройках.",
+  "Turn the view with the middle mouse button, move it with Ctrl + middle. Change this in Settings.": "Вид вращается средней кнопкой мыши, сдвигается Ctrl + средней. Поменять можно в Настройках.", "Intersect#short": "Пересечь",
 
   "Workspace sidebar": "Боковая панель", Model: "Модель", Params: "Парам.", Materials: "Материалы", Display: "Вид", Shortcuts: "Клавиши",
   "Find in model": "Поиск по модели", "No matching model items": "Ничего не найдено",
@@ -90,4 +94,9 @@ Object.assign(RU, {
 });
 export function t(s: string): string {
   return lang.value === "ru" ? RU[s] ?? s : s;
+}
+
+/** A short caption for a narrow button: `RU["<s>#short"]` when Russian has one, else `t(s)`. */
+export function tShort(s: string): string {
+  return lang.value === "ru" ? RU[s + "#short"] ?? RU[s] ?? s : s;
 }

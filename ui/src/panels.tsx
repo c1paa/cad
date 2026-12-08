@@ -5,7 +5,7 @@ import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
 import * as C from "./commands";
 import { Icon } from "./icons";
-import { lang, setLang, t } from "./i18n";
+import { lang, setLang, t, tShort } from "./i18n";
 import { closeGaps, constrain, defineSketch, mirrorSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
 import * as Keys from "./keys";
 import * as Lesson from "./lesson";
@@ -813,7 +813,7 @@ function Field({ p, c }: { p: any; c: any }) {
     el = <div class="op-options" role="group" aria-label={t(p.label)}>
       {p.options.map((o: string) => <button key={o} type="button" class="op-option" aria-pressed={(v ?? p.default) === o}
         aria-label={t(operationLabels[o])} title={t(operationLabels[o])} onClick={() => set(o)}>
-        <Icon n={"op_" + o} size={39} /><span aria-hidden="true">{t(operationCaptions[o])}</span>
+        <Icon n={"op_" + o} size={39} /><span aria-hidden="true">{tShort(operationCaptions[o])}</span>
       </button>)}
     </div>;
   } else if (c.type === "extrude" && p.name === "extent" && p.type === "enum") {

@@ -143,6 +143,9 @@ function Canvas() {
           if (b[2] >= b[0]) got = got.filter(q => v.insideBox(q, x0, y0, x1, y1));
           const keep = e.shiftKey || e.ctrlKey || e.metaKey ? S.sel.value : [];
           S.sel.value = [...keep, ...got.filter(q => !keep.some(o => S.same(o, q)))];
+          // a left drag that caught nothing was most likely meant to turn the view: say how, twice at most
+          const shown = Number(localStorage.getItem("navhint") ?? 0);
+          if (!got.length && !keep.length && shown < 2) { localStorage.setItem("navhint", String(shown + 1)); S.toast(t(Keys.navHint(Keys.mouse.value))); }
         }
         return;
       }

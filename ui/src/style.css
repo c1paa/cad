@@ -356,8 +356,8 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .dlg .body { padding: 12px 16px 14px; gap: 9px; }
 .dlg .fld.wide-choice { grid-template-columns: minmax(0,1fr); gap: 6px; align-items: stretch; }
 .op-options { gap: 7px; }
-.op-option { height: 69px; border-radius: 8px; grid-template-rows: 42px minmax(12px,auto); align-content: start; gap: 1px; padding: 2px; }
-.op-option > span { font-size: 12px; white-space: nowrap; color: var(--text); }
+.op-option { height: auto; min-height: 69px; border-radius: 8px; grid-template-rows: 42px minmax(12px,auto); align-content: start; gap: 1px; padding: 2px 3px 4px; }
+.op-option > span { font-size: 11.5px; line-height: 1.1; white-space: normal; text-align: center; color: var(--text); }
 .op-option .tn-icon[data-depth] { width: min(42px, 100%); height: 40px; }
 .op-option[aria-pressed="true"] { border-color: var(--blue); box-shadow: none; background: var(--sel); }
 .advanced-fields { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line2); padding: 7px 0 4px; text-align: left; }
