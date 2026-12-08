@@ -105,7 +105,7 @@ pub static SPECS: &[Spec] = &[
         doc: "Turns a profile about an axis. The profile has to lie on one side of the axis.",
         params: &[
             PROFILE, REGIONS, req("axis", Ty::Axis, "Axis", "X, Y, Z, a sketch line such as f1.e2, a datum axis, an edge or a cylindrical face"),
-            p("angle", Ty::Angle, "Angle", "360", "degrees"), p("symmetric", Ty::Bool, "Symmetric", "false", "half of the angle to each side"), p("reverse", Ty::Bool, "Reverse", "false", "turn the other way"),
+            p("angle", Ty::Angle, "Angle", "360", "degrees"), p("symmetric", Ty::Bool, "Symmetric", "false", "half of the angle to each side"), p("reverse", Ty::Bool, "Reverse", "false", ""),
             OP, TARGETS,
         ],
         example: r#"{"profile":"f1","axis":"Z"}"#,
@@ -144,7 +144,7 @@ pub static SPECS: &[Spec] = &[
             p("axis", Ty::Axis, "Axis", "\"Z\"", "axis of the helix"), p("at", Ty::Vec, "Start", "[0,0,0]", "point on the axis where the helix starts"),
             req("diameter", Ty::Length, "Diameter", "diameter of the centre line"), req("pitch", Ty::Length, "Pitch", "rise per turn"), p("turns", Ty::Number, "Turns", "5", "number of turns"),
             en("section", "Section", "circle,square,triangle_out,triangle_in", "\"circle\"", "shape of the wire; triangles point away from or towards the axis"), req("size", Ty::Length, "Section size", "diameter or side of the section"),
-            p("taper", Ty::Angle, "Taper", "0", "cone angle"), p("left", Ty::Bool, "Left-handed", "false", "turn the other way"), OP, TARGETS,
+            p("taper", Ty::Angle, "Taper", "0", "cone angle"), p("left", Ty::Bool, "Left-handed", "false", ""), OP, TARGETS,
         ],
         example: r#"{"diameter":20,"pitch":4,"turns":8,"size":2}"#,
     },
@@ -176,21 +176,37 @@ pub static SPECS: &[Spec] = &[
     },
     Spec {
         ty: "hole", label: "Hole", group: "modify",
-        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw or thread size fills in the right diameters from the standard tables: ISO metric coarse (M1.6..M64) and fine (M8x1..M64x4), UNC and UNF (#2..1\"), pipe G (G1/8..G2).",
+        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw or thread size fills in the right diameters from the standard tables: ISO metric coarse (M1.6..M64) and fine (M8x1..M64x4), UNC and UNF (#2..1\"), pipe G (G1/8..G2), taper pipe NPT (1/16..2 NPT) and ISO 7-1 Rc / Rp (1/16..2). NPT and Rc holes are drilled as 1:16 cones. Threads are cosmetic unless 'modeled' (slow: model only those that need it).",
         params: &[
             req("on", Ty::Plane, "Face", "flat face or plane where the holes start; they go into the material"),
             req("at", Ty::Any, "Positions", "list of [x,y] in plane coordinates, or a sketch whose points and circle centres mark the holes"),
             en("kind", "Type", "simple,counterbore,countersink", "\"simple\"", "head shape"),
-            en("series", "Thread series", "iso,iso_fine,unc,unf,g", "", "thread family; only needed for a bare size such as \"1/4\" with unc, since a full designation says its series"),
-            p("screw", Ty::Text, "Screw", "", "thread designation that sets the diameters: M8, M8x1, 1/4-20 UNC, #10-32 UNF, G1/2; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw (ISO 273, ASME B18.2.8), or tap for a hole drilled to cut the thread; default tap for pipe threads"),
+            en("series", "Thread series", "iso,iso_fine,unc,unf,g,npt,rc,rp", "", "thread family; only needed for a bare size such as \"1/4\" with unc, since a full designation says its series"),
+            p("screw", Ty::Text, "Screw", "", "thread designation that sets the diameters: M8, M8x1, 1/4-20 UNC, #10-32 UNF, G1/2, 1/2 NPT, Rc1/2; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw (ISO 273, ASME B18.2.8), or tap for a hole drilled to cut the thread; default tap for pipe threads"),
             p("d", Ty::Length, "Diameter", "", "hole diameter"), p("depth", Ty::Length, "Depth", "", "depth of the cylindrical part; empty means through"),
             p("tip", Ty::Angle, "Drill tip", "118", "tip angle of a blind hole; 180 is flat"),
             when(p("head_d", Ty::Length, "Head diameter", "", "counterbore or countersink diameter"), "kind=counterbore,countersink"),
             when(p("head_depth", Ty::Length, "Head depth", "", "counterbore depth"), "kind=counterbore"),
             when(p("head_angle", Ty::Angle, "Head angle", "90", "countersink angle"), "kind=countersink"),
-            p("thread", Ty::Text, "Thread note", "", "thread cut in the hole, for example M5 or 1/4-20 UNC: shown on drawings, not modelled. Without 'screw' and 'd' it also sizes the hole for tapping"), TARGETS,
+            p("thread", Ty::Text, "Thread note", "", "thread cut in the hole, for example M5, 1/4-20 UNC or 1/2 NPT: shown on drawings, modelled only with 'modeled'. Without 'screw' and 'd' it also sizes the hole for tapping"),
+            p("modeled", Ty::Bool, "Model thread", "false", "cut the real helical thread; needs a tapped hole ('thread')"),
+            p("thread_depth", Ty::Length, "Thread depth", "", "modelled thread length; default depth - 1 pitch"),
+            p("left", Ty::Bool, "Left-hand thread", "false", ""), TARGETS,
         ],
         example: r#"{"on":"f2.end","at":[[10,10],[-10,10]],"kind":"counterbore","screw":"M4"}"#,
+    },
+    Spec {
+        ty: "thread", label: "Thread", group: "modify",
+        doc: "Cuts a helical thread into a cylindrical face of a shaft or hole, from its free end, fading out over 2 turns. Slow: for printing and fit checks only. Faces: <id>.thread, <id>.runout, <id>.crest.",
+        params: &[
+            req("face", Ty::Faces, "Face", "the cylindrical face of a shaft or of a hole"),
+            p("thread", Ty::Text, "Thread", "", "M20, 1/2-13 UNC, 1/2 NPT, R1/2...; default: from the diameter"),
+            p("length", Ty::Length, "Length", "", "default: the whole face"),
+            p("modeled", Ty::Bool, "Model thread", "true", "false: cosmetic only"),
+            p("left", Ty::Bool, "Left-hand thread", "false", ""),
+            p("reverse", Ty::Bool, "From the other end", "false", ""),
+        ],
+        example: r#"{"face":"f2.side","thread":"M20","length":30}"#,
     },
     Spec {
         ty: "fillet", label: "Fillet", group: "modify", doc: "Rounds edges. Tangent neighbours follow along.",
@@ -469,7 +485,7 @@ pub fn describe(s: &Spec) -> Value {
                 m.insert("when".into(), json!(q.when));
             }
             m.insert("doc".into(), json!(q.doc));
-            if s.ty == "hole" && q.name == "screw" {
+            if (s.ty == "hole" && q.name == "screw") || (s.ty == "thread" && q.name == "thread") {
                 // the sizes of each series, for the dialog
                 m.insert("sizes".into(), crate::threads::sizes());
             }
