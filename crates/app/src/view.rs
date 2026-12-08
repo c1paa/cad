@@ -27,12 +27,17 @@ pub fn solved(k: &tenon_core::sketch::Solved) -> Value {
             v
         })
         .collect();
-    json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors})
+    json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors, "groups": k.groups, "suggest": k.suggest})
 }
 
 pub fn sketch(k: &SketchOut) -> Value {
     let mut v = solved(&k.solved);
     v["frame"] = frame(&k.frame);
+    // open ends and ends that almost meet, drawn and offered to close in the window
+    let a = tenon_core::sketch_check::analyse(&k.solved, tenon_core::sketch_check::default_tol(&k.solved));
+    if !a.is_empty() {
+        v["analysis"] = json!(a);
+    }
     if let Ok((s, r)) = k.regions() {
         v["regions"] = json!(r);
         // filled areas to click on

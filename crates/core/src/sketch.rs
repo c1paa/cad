@@ -54,6 +54,12 @@ pub struct Solved {
     pub dof: usize,
     pub solved: bool,
     pub errors: Vec<String>,
+    /// constraint ids that depend on each other, one list per dependency
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Vec<String>>,
+    /// constraint ids to remove, one per group; `redundant:` ones can go with `sketch_edit {remove_redundant: true}`
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggest: Vec<String>,
     /// entity values with solved coordinates, for storing back
     #[serde(skip)]
     pub store: Items,
@@ -234,7 +240,7 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         match pair {
             Some(Ok((p, q))) => match b.s.merge(p, q) {
                 Ok(true) => {}
-                Ok(false) => drop(problems.insert(i, "redundant: the points already coincide".into())),
+                Ok(false) => drop(problems.insert(i, format!("redundant: the points already coincide; remove {}", cons[i].0))),
                 Err(()) => drop(problems.insert(i, "conflict: both points are fixed at different places".into())),
             },
             Some(Err(e)) => drop(problems.insert(i, e)),
@@ -323,6 +329,46 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     } else {
         rep = b.s.solve();
     }
+    // points that already coincide: a group of one, removed with the other redundant ones
+    let mut groups: Vec<Vec<usize>> = vec![];
+    let mut suggest: Vec<usize> = vec![];
+    for (i, p) in &problems {
+        if p.starts_with("redundant: the points already coincide") {
+            groups.push(vec![*i]);
+            suggest.push(*i);
+        }
+    }
+    let user = |g: &Vec<usize>| -> Vec<usize> { g.iter().copied().filter(|o| *o < cons.len()).collect() };
+    groups.extend(rep.groups.iter().map(user).filter(|g| !g.is_empty()));
+    suggest.extend(rep.suggest.iter().copied().filter(|o| *o < cons.len()));
+    suggest.sort();
+    suggest.dedup();
+    for &c in &rep.suggest {
+        if c >= cons.len() || problems.contains_key(&c) {
+            continue;
+        }
+        let id = &cons[c].0;
+        let mut others: Vec<usize> = groups.iter().filter(|g| g.contains(&c)).flatten().copied().filter(|o| *o != c).collect();
+        others.sort();
+        others.dedup();
+        let list = others.iter().map(|o| cons[*o].0.as_str()).collect::<Vec<_>>().join(", ");
+        let text = if rep.redundant.contains(&c) {
+            if others.is_empty() {
+                format!("redundant: {id} holds already; remove {id}")
+            } else {
+                format!("redundant: {id} repeats {list}; remove {id}")
+            }
+        } else if others.is_empty() {
+            format!("conflict: {id} cannot hold, what it ties is fixed; remove {id} or change its value")
+        } else {
+            // the value to change: a dimension of the group if there is one
+            let dim = others.iter().find(|o| cons[**o].1["type"].as_str().is_some_and(|t| DIMS.contains(&t))).unwrap_or(&others[0]);
+            format!("conflict: {id} contradicts {list}; remove {id} or change {}", cons[*dim].0)
+        };
+        problems.insert(c, text);
+    }
+    out.groups = groups.iter().map(|g| g.iter().map(|o| cons[*o].0.clone()).collect()).collect();
+    out.suggest = suggest.iter().map(|o| cons[*o].0.clone()).collect();
     for c in &rep.redundant {
         if *c < cons.len() {
             problems.entry(*c).or_insert_with(|| "redundant: it follows from the other constraints".into());
