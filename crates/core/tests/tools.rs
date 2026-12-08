@@ -1811,6 +1811,31 @@ fn hole_patterns_are_placed_by_their_pitch() {
 }
 
 #[test]
+fn scattered_holes_go_in_a_hole_table() {
+    let a = A::new("holetable");
+    a.ok("doc_new", json!({"name": "Plate"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [300, 200, 8]}}))["id"].as_str().unwrap().to_string();
+    // 26 holes with no pattern, each at its own x and y: too many single positions for a band
+    let at: Vec<Value> = (0..26).map(|i| json!([-130 + i * 10 + (i * 7) % 5, -85 + (i * 37) % 170])).collect();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": at, "d": 5}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": [[60, 60]], "d": 12}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_HOLES") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    // the large hole is A1, the small ones B1..B26, each labelled on the view and listed in the table
+    assert_eq!(n("A1"), 2, "A1 on the view and in the table");
+    assert_eq!(n("B26"), 2);
+    assert_eq!(n("B27"), 0);
+    assert_eq!(n("\u{2300}5"), 26, "the size of each row");
+    assert_eq!(n("26x \u{2300}5"), 0, "no leader repeats the size the table gives");
+    // the outline is still placed on the view
+    assert_eq!(n("300"), 1);
+    assert_eq!(n("200"), 1);
+}
+
+#[test]
 fn part_drawings_have_axes_and_centre_marks() {
     let a = A::new("axes");
     a.ok("doc_new", json!({"name": "Flange"}));

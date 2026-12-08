@@ -214,14 +214,20 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", fmt_len(per, n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
     // rows, grids and circles of equal holes: the first one placed, then the pitch (decisions/0029)
     let pats: Vec<Vec<Pat>> = (0..3).map(|i| if ord_on && part { patterns(&views[i]) } else { vec![] }).collect();
-    let ords: Vec<Option<Ords>> = match (ord_on, part) {
+    let (ords, tabled): (Vec<Option<Ords>>, [bool; 3]) = match (ord_on, part) {
         (true, true) => ordinates(&views, &pats, per, &dt),
-        (true, false) if opts["explode"].is_null() => placements(&views, &shapes.iter().map(|s| { let p = s.props(); (p.min, p.max) }).collect::<Vec<_>>(), per, &dt),
-        _ => (0..3).map(|_| None).collect(),
+        (true, false) if opts["explode"].is_null() => (placements(&views, &shapes.iter().map(|s| { let p = s.props(); (p.min, p.max) }).collect::<Vec<_>>(), per, &dt), [false; 3]),
+        _ => ((0..3).map(|_| None).collect(), [false; 3]),
     };
     let fit = opts["hole_fit"].as_str().unwrap_or("");
     let threads = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
-    let notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], &pats[i], per, fit, &threads, ord_on && part)).collect();
+    let mut notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], &pats[i], per, fit, &threads, ord_on && part)).collect();
+    let holes = hole_rows(&views, &pats, &tabled, per, fit, &threads);
+    // the size of a hole in the table is in its row, not again on a leader
+    for (i, n) in notes.iter_mut().enumerate() {
+        n.retain(|n| !holes.iter().any(|h| h.view == i && (n.text == h.size || n.text.ends_with(&format!("x {}", h.size)))));
+    }
+    let tab_h = tab_h + if holes.is_empty() { 0.0 } else { HOLE_ROW * (holes.len() + 1) as f64 + 4.0 };
     // bands and notes take room on the sheet whatever the scale: left of a view, below it and above it
     let pad_l = |i: usize| ords[i].as_ref().filter(|o| !o.ys.is_empty()).map_or(0.0, |o| ORD_OFF + o.ly + 2.0);
     let pad_b = |i: usize| ords[i].as_ref().filter(|o| !o.xs.is_empty()).map_or(0.0, |o| ORD_OFF + o.lx + 2.0);
@@ -362,6 +368,11 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
             ordinate(&mut sh, &views[i], o, x, y, scale);
         }
         pattern_dims(&mut sh, &views[i], &pats[i], x, y, scale);
+        for h in holes.iter().filter(|h| h.view == i) {
+            let (v, r) = (&views[i], h.r * scale);
+            let c = [x + (h.c[0] - v.lo[0]) * scale, y + (v.hi[1] - h.c[1]) * scale];
+            sh.items.push(Item::Text([c[0] + r * 0.7 + 0.4, c[1] - r * 0.7 - 0.4], 2.5, h.label.clone(), "start", 0.0));
+        }
         if axes_on {
             axes(&mut sh, &shapes, &views[i], x, y, scale);
         }
@@ -377,6 +388,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     if bom_table {
         table(&mut sh, snap, &rows);
     }
+    hole_table(&mut sh, &holes, if bom_table { TAB_ROW * (rows.len() + 1) as f64 } else { 0.0 });
     roughness(&mut sh, opts, tab_h);
     title(&mut sh, snap, top, opts, l.len());
     Ok(sh)
@@ -546,6 +558,8 @@ struct Tick {
     v: f64,
     from: f64,
     far: bool,
+    /// the centre of a hole and nothing else: a hole table can take it over
+    hole: bool,
 }
 
 /// The ordinate sizes of a view: along the band under it (x) and left of it (y), measured from the datum of each world axis,
@@ -576,7 +590,7 @@ fn key(w: f64) -> i64 {
 /// goes on the view that shows it best: a hole centre where the hole is a circle, an edge where it is visible rather than
 /// hidden, the far edge on the band that already carries that axis. What a note says is left out: the sides of a hole or a
 /// round part (its diameter), the ends of a 45° chamfer (its note), the centre of a round outline.
-fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Option<Ords>> {
+fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> (Vec<Option<Ords>>, [bool; 3]) {
     use std::collections::{BTreeMap, HashSet};
     let ax: Vec<[(usize, f64); 2]> = views[..3].iter().map(|v| { let f = view_frame(v.name); [axis_of(f.x), axis_of(f.y)] }).collect();
     let near = |a: f64, b: f64| (a - b).abs() < 0.002;
@@ -596,6 +610,8 @@ fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Optio
     let mut cham: Vec<(usize, usize, i64)> = vec![];
     // holes of a pattern past the first: their pitch places them
     let mut by_pitch: HashSet<(usize, i64)> = HashSet::new();
+    // where a pattern starts: placed whatever else happens to the holes
+    let mut anchors: HashSet<(usize, i64)> = HashSet::new();
     for (i, v) in views[..3].iter().enumerate() {
         let mut add = |dir: usize, u: f64, from: f64, rank: u8| {
             let (a, sg) = ax[i][dir];
@@ -603,7 +619,10 @@ fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Optio
         };
         for p in &pats[i] {
             match p {
-                Pat::Lin { dir, vals, .. } => vals[1..].iter().for_each(|u| { by_pitch.insert((ax[i][*dir].0, key(u * ax[i][*dir].1))); }),
+                Pat::Lin { dir, vals, .. } => {
+                    vals[1..].iter().for_each(|u| { by_pitch.insert((ax[i][*dir].0, key(u * ax[i][*dir].1))); });
+                    anchors.insert((ax[i][*dir].0, key(vals[0] * ax[i][*dir].1)));
+                }
                 Pat::Circ { c, r, holes, .. } => {
                     for h in holes {
                         for dir in 0..2 {
@@ -613,6 +632,7 @@ fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Optio
                     // the centre of the circle of holes is placed instead
                     for dir in 0..2 {
                         add(dir, c[dir], c[1 - dir] - r, 0);
+                        anchors.insert((ax[i][dir].0, key(c[dir] * ax[i][dir].1)));
                     }
                 }
             }
@@ -719,7 +739,7 @@ fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Optio
     let mut fars = vec![];
     let pick = |cs: &[(usize, usize, f64, f64, u8)], best: (usize, usize)| -> Tick {
         let c = cs.iter().find(|c| (c.0, c.1) == best).unwrap();
-        Tick { v: c.2, from: cs.iter().filter(|c| (c.0, c.1) == best).map(|c| c.3).fold(f64::INFINITY, f64::min), far: false }
+        Tick { v: c.2, from: cs.iter().filter(|c| (c.0, c.1) == best).map(|c| c.3).fold(f64::INFINITY, f64::min), far: false, hole: c.4 == 0 && cs.iter().all(|c| c.4 != 1) }
     };
     for ((a, k), cs) in &cands {
         let w = *k as f64 / 1000.0;
@@ -733,7 +753,17 @@ fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Optio
             continue;
         }
         let b = cs.iter().min_by_key(|c| (c.4, c.0)).unwrap();
-        out[b.0][b.1].push(pick(cs, (b.0, b.1)));
+        let mut t = pick(cs, (b.0, b.1));
+        t.hole &= !anchors.contains(&(*a, *k));
+        out[b.0][b.1].push(t);
+    }
+    // a view with more single holes than a band can carry readably lists them in a hole table instead (decisions/0029)
+    let mut tabled = [false; 3];
+    for (i, o) in out.iter_mut().enumerate() {
+        if o.iter().any(|l| l.iter().filter(|t| t.hole).count() > HOLE_TABLE_FROM) {
+            tabled[i] = true;
+            o.iter_mut().for_each(|l| l.retain(|t| !t.hole));
+        }
     }
     // the overall size goes on the band that already measures that axis, else on the first view that shows it
     for (_, cs) in fars {
@@ -742,7 +772,7 @@ fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Optio
         t.far = true;
         out[best.0][best.1].push(t);
     }
-    pack(views, &ax, out, per, dt)
+    (pack(views, &ax, out, per, dt), tabled)
 }
 
 /// Where each part of an assembly sits: the near side of every part along each world axis, once, from the near side of the
@@ -766,9 +796,9 @@ fn placements(views: &[View], parts: &[(DVec3, DVec3)], per: f64, dt: &str) -> V
             if (w - lo[a]).abs() < 0.002 || (w - hi[a]).abs() < 0.002 || !seen.insert(key(w)) {
                 continue;
             }
-            ticks.push(Tick { v: w * sg, from: (p[b] * so).min(q[b] * so), far: false });
+            ticks.push(Tick { v: w * sg, from: (p[b] * so).min(q[b] * so), far: false, hole: false });
         }
-        ticks.push(Tick { v: hi[a] * sg, from: (lo[b] * so).min(hi[b] * so), far: true });
+        ticks.push(Tick { v: hi[a] * sg, from: (lo[b] * so).min(hi[b] * so), far: true, hole: false });
         out[i][dir] = ticks;
     }
     pack(views, &ax, out, per, dt)
@@ -899,7 +929,7 @@ fn notes_of(v: &View, pats: &[Pat], per: f64, fit: &str, threads: &[(f64, String
 #[derive(Clone)]
 enum Pat {
     /// equally spaced along a view direction: the positions in order, the lowest edge of the holes across it
-    Lin { dir: usize, vals: Vec<f64>, from: f64 },
+    Lin { dir: usize, vals: Vec<f64>, from: f64, d: f64 },
     /// equally spaced on a circle: its centre and radius, the hole diameter, the hole centres
     Circ { c: [f64; 2], r: f64, d: f64, holes: Vec<[f64; 2]> },
 }
@@ -946,7 +976,7 @@ fn patterns(v: &View) -> Vec<Pat> {
             let l = &u[dir];
             let p = if l.len() >= 3 { l[1] - l[0] } else { 0.0 };
             if p > 1e-3 && l.windows(2).all(|w| (w[1] - w[0] - p).abs() < 0.002) {
-                lins.push(Pat::Lin { dir, vals: l.clone(), from: cs.iter().map(|q| q[1 - dir] - q[2]).fold(f64::INFINITY, f64::min) });
+                lins.push(Pat::Lin { dir, vals: l.clone(), from: cs.iter().map(|q| q[1 - dir] - q[2]).fold(f64::INFINITY, f64::min), d: k as f64 / 1000.0 });
             }
         }
     }
@@ -965,7 +995,7 @@ fn pattern_dims(sh: &mut Sheet, v: &View, pats: &[Pat], x: f64, y: f64, s: f64) 
     for p in pats {
         match p {
             Pat::Circ { c, r, .. } => sh.items.push(Item::Circle("center", [sx(c[0]), sy(c[1])], r * s)),
-            Pat::Lin { dir, vals, from } => {
+            Pat::Lin { dir, vals, from, .. } => {
                 let (a, b) = (vals[0], vals[vals.len() - 1]);
                 let k = vals.len() - 1;
                 let t = format!("{k}\u{d7}{} (={})", sh.len((b - a) / k as f64), sh.len(b - a));
@@ -991,6 +1021,102 @@ fn pattern_dims(sh: &mut Sheet, v: &View, pats: &[Pat], x: f64, y: f64, s: f64) 
                     sh.items.push(Item::Text([d - 1.0, (pa + pb) / 2.0], 3.0, t, "middle", -90.0));
                 }
             }
+        }
+    }
+}
+
+/// More single hole positions than this on one band of a view, and that view's holes go in a hole table.
+const HOLE_TABLE_FROM: usize = 20;
+/// Height of a row of the hole table.
+const HOLE_ROW: f64 = 5.0;
+
+/// A hole in the hole table: its label on the view, where it is (view coordinates) and the cells of its row.
+struct HoleRow {
+    view: usize,
+    label: String,
+    c: [f64; 2],
+    r: f64,
+    /// position along world X, Y and Z from the datum of each, "-" along the hole
+    at: [String; 3],
+    size: String,
+}
+
+/// The single holes of the views whose holes go in a table: labelled by size (A for the largest, then B…) and numbered in
+/// reading order, positions from the same datums as the ordinates. Holes of a pattern stay with their pitch.
+fn hole_rows(views: &[View], pats: &[Vec<Pat>], tabled: &[bool; 3], per: f64, fit: &str, threads: &[(f64, String)]) -> Vec<HoleRow> {
+    use std::collections::BTreeMap;
+    let mut out = vec![];
+    let mut letters: BTreeMap<std::cmp::Reverse<i64>, Vec<(usize, [f64; 3])>> = BTreeMap::new();
+    for i in (0..3).filter(|i| tabled[*i]) {
+        let in_pat = |d: f64| pats[i].iter().any(|p| match p { Pat::Lin { d: pd, .. } | Pat::Circ { d: pd, .. } => (pd - d).abs() < 0.001 });
+        for d in views[i].prims.iter().filter(|d| d.t == "circle" && d.k == "visible" && !in_pat(d.p[2] * 2.0)) {
+            let e = letters.entry(std::cmp::Reverse((d.p[2] * 2000.0).round() as i64)).or_default();
+            if !e.iter().any(|q| q.0 == i && (q.1[0] - d.p[0]).hypot(q.1[1] - d.p[1]) < 0.01) {
+                e.push((i, [d.p[0], d.p[1], d.p[2]]));
+            }
+        }
+    }
+    for (n, (std::cmp::Reverse(k), mut hs)) in letters.into_iter().enumerate() {
+        let d = k as f64 / 1000.0;
+        let size = match threads.iter().find(|t| (t.0 - d).abs() < 0.005) {
+            Some(t) => t.1.clone(),
+            None if !fit.is_empty() => format!("\u{2300}{} {fit}", fmt_len(per, d)),
+            None => format!("\u{2300}{}", fmt_len(per, d)),
+        };
+        hs.sort_by(|a, b| a.0.cmp(&b.0).then(b.1[1].total_cmp(&a.1[1])).then(a.1[0].total_cmp(&b.1[0])));
+        let letter = if n < 26 { char::from(b'A' + n as u8).to_string() } else { format!("Z{}", n - 25) };
+        for (j, (i, h)) in hs.into_iter().enumerate() {
+            let v = &views[i];
+            let f = view_frame(v.name);
+            let mut at = [String::from("-"), String::from("-"), String::from("-")];
+            for (dir, axis) in [f.x, f.y].into_iter().enumerate() {
+                let (a, sg) = axis_of(axis);
+                let datum = if sg > 0.0 { v.lo[dir] } else { v.hi[dir] };
+                at[a] = fmt_len(per, (h[dir] - datum).abs());
+            }
+            out.push(HoleRow { view: i, label: format!("{letter}{}", j + 1), c: [h[0], h[1]], r: h[2], at, size: size.clone() });
+        }
+    }
+    out
+}
+
+/// The hole table above the title block, and above the parts list when there is one.
+fn hole_table(sh: &mut Sheet, holes: &[HoleRow], lift: f64) {
+    if holes.is_empty() {
+        return;
+    }
+    // only the axes some hole has a position along
+    let axes: Vec<usize> = (0..3).filter(|a| holes.iter().any(|h| h.at[*a] != "-")).collect();
+    let (w, bottom) = (sh.w - 7.2, sh.h - 7.2 - 36.0 - lift - 4.0);
+    let mut cols: Vec<(String, f64)> = vec![("".into(), 12.0)];
+    cols.extend(axes.iter().map(|a| (["X", "Y", "Z"][*a].to_string(), 20.0)));
+    cols.push(("\u{2300}".into(), 24.0));
+    let width: f64 = cols.iter().map(|c| c.1).sum();
+    let x = w - width;
+    let top = bottom - HOLE_ROW * (holes.len() + 1) as f64;
+    sh.items.push(Item::Path("frame", vec![[x, top], [w, top], [w, bottom], [x, bottom]], true));
+    let mut cx = x;
+    for (j, c) in cols.iter().enumerate() {
+        if j > 0 {
+            sh.items.push(Item::Path("dim", vec![[cx, top], [cx, bottom]], false));
+        }
+        cx += c.1;
+    }
+    for i in 0..=holes.len() {
+        let yb = top + HOLE_ROW * (i + 1) as f64;
+        if i < holes.len() {
+            sh.items.push(Item::Path(if i == 0 { "frame" } else { "dim" }, vec![[x, yb], [w, yb]], false));
+        }
+        let cells: Vec<String> = if i == 0 {
+            cols.iter().map(|c| c.0.clone()).collect()
+        } else {
+            let h = &holes[i - 1];
+            std::iter::once(h.label.clone()).chain(axes.iter().map(|a| h.at[*a].clone())).chain(std::iter::once(h.size.clone())).collect()
+        };
+        let mut cx = x;
+        for (c, t) in cols.iter().zip(cells) {
+            sh.items.push(Item::Text([cx + c.1 / 2.0, yb - HOLE_ROW / 2.0 + 1.0], 2.8, t, "middle", 0.0));
+            cx += c.1;
         }
     }
 }
