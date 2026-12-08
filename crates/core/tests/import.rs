@@ -98,6 +98,55 @@ fn freecad_part_design() {
     near(a.vol(), 60.0 * 20.0 * 15.0 - PI * 16.0 * 4.0 - (9.0 - PI * 9.0 / 4.0) * 15.0);
 }
 
+/// An ellipse with its axes and foci, and an arc of an ellipse that a line leaves along its tangent (decisions/0047).
+#[test]
+fn freecad_ellipses() {
+    let a = A::new("fce");
+    let g = |t: &str, x: String| format!("<Geometry type=\"Part::Geom{t}\">{x}<Construction value=\"{}\"/></Geometry>", (t != "Ellipse" && t != "ArcOfEllipse") as i32);
+    let line = |x0: f64, y0: f64, x1: f64, y1: f64| g("LineSegment", format!("<LineSegment StartX=\"{x0}\" StartY=\"{y0}\" StartZ=\"0\" EndX=\"{x1}\" EndY=\"{y1}\" EndZ=\"0\"/>"));
+    let point = |x: f64| g("Point", format!("<GeomPoint X=\"{x}\" Y=\"0\" Z=\"0\"/>"));
+    let geo = [
+        g("Ellipse", "<Ellipse CenterX=\"0\" CenterY=\"0\" CenterZ=\"0\" NormalX=\"0\" NormalY=\"0\" NormalZ=\"1\" MajorRadius=\"10\" MinorRadius=\"6\" AngleXU=\"0\"/>".into()),
+        line(-10., 0., 10., 0.),
+        line(0., -6., 0., 6.),
+        point(8.),
+        point(-8.),
+        g("ArcOfEllipse", format!("<ArcOfEllipse CenterX=\"30\" CenterY=\"0\" CenterZ=\"0\" NormalX=\"0\" NormalY=\"0\" NormalZ=\"1\" MajorRadius=\"5\" MinorRadius=\"3\" AngleXU=\"0\" StartAngle=\"0\" EndAngle=\"{}\"/>", PI / 2.0)),
+        line(35., 0., 35., -10.).replace("value=\"1\"", "value=\"0\""),
+    ];
+    let con = |t: i32, f: i32, fp: i32, s: i32, sp: i32, ia: i32| format!("<Constrain Name=\"\" Type=\"{t}\" InternalAlignmentType=\"{ia}\" Value=\"0\" First=\"{f}\" FirstPos=\"{fp}\" Second=\"{s}\" SecondPos=\"{sp}\" Third=\"-2000\" ThirdPos=\"0\" IsDriving=\"1\" IsActive=\"1\"/>");
+    let cons = [con(15, 1, 0, 0, 0, 1), con(15, 2, 0, 0, 0, 2), con(15, 3, 1, 0, 0, 3), con(15, 4, 1, 0, 0, 4), con(5, 5, 1, 6, 1, 0)];
+    let prop = |n: &str, x: &str| format!("<Property name=\"{n}\" type=\"x\">{x}</Property>");
+    let xml = format!(
+        "<?xml version='1.0'?><Document><Objects><Object type=\"Sketcher::SketchObject\" name=\"Sketch\"/></Objects><ObjectData><Object name=\"Sketch\"><Properties>{}{}{}</Properties></Object></ObjectData></Document>",
+        prop("Geometry", &format!("<GeometryList>{}</GeometryList>", geo.join(""))),
+        prop("Constraints", &format!("<ConstraintList>{}</ConstraintList>", cons.join(""))),
+        prop("Placement", "<PropertyPlacement Px=\"0\" Py=\"0\" Pz=\"0\" Q0=\"0\" Q1=\"0\" Q2=\"0\" Q3=\"1\"/>"),
+    );
+    let p = a.dir.join("ellipses.FCStd");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+    z.start_file("Document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(xml.as_bytes()).unwrap();
+    z.finish().unwrap();
+    let r = a.ok("import_file", json!({"path": p, "new_doc": true}));
+    assert!(r["lost_constraints"].as_object().is_none_or(|l| l.is_empty()), "{r}");
+    let s = a.ok("sketch_get", json!({"sketch": "Sketch"}));
+    let types: Vec<&str> = s["constraints"].as_object().unwrap().values().filter_map(|c| c["type"].as_str()).collect();
+    assert_eq!(types, ["major_axis", "minor_axis", "focus", "focus", "coincident", "tangent"], "{s}");
+    assert!(s["constraints"].as_object().unwrap().values().all(|c| c["problem"].is_null()), "{s}");
+    assert_eq!((s["entities"]["e6"]["a"].clone(), s["entities"]["e6"]["b"].clone()), (json!([35.0, 0.0]), json!([30.0, 3.0])), "{s}");
+    // the ellipse grows: the axes and foci follow
+    let r = a.ok("sketch_edit", json!({"sketch": "Sketch", "drag": {"point": "e1.m", "to": [13, 0]}}));
+    assert!(r["errors"].as_array().is_none_or(|e| e.is_empty()), "{r}");
+    let s = a.ok("sketch_get", json!({"sketch": "Sketch"}));
+    let xy = |e: &str, k: &str| [s["entities"][e][k][0].as_f64().unwrap(), s["entities"][e][k][1].as_f64().unwrap()];
+    let d = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+    let (c, m, rb) = (xy("e1", "c"), xy("e1", "m"), s["entities"]["e1"]["rb"].as_f64().unwrap());
+    let (major, focus) = (d(c, m), d(c, xy("e4", "p")));
+    assert!(major > 10.5 && (focus - (major * major - rb * rb).sqrt()).abs() < 1e-5, "{major} {focus} {rb} {s}");
+    assert!(d(xy("e2", "b"), m) < 1e-6, "{s}");
+}
+
 #[test]
 fn fusion_timeline() {
     let a = A::new("f3");
