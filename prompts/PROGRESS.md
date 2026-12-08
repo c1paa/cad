@@ -18,7 +18,7 @@
 | 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | merged | 1 |  |  | 194 теста; decisions 0046; окно вручную не проверено |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse |  | 06, 07 | merged | 0 |  |  | 204 теста; decisions 0047; бенчмарк не мерили, UI без изменений |
-| 09 | bspline-poles |  | 08 | running | 0 |  |  | t09 перезапущен после паузы (старый worktree без коммитов удалён) |
+| 09 | bspline-poles |  | 08 | verifying | 0 |  |  | DONE 283d365, decisions 0048 |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | merged | 1 | 683bba8 | 171 passed | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
@@ -134,3 +134,4 @@
 - 2026-12-08 21:33 — 09: агент запущен (B-сплайн с подвижными полюсами), база 8ce2d5b
 - 2026-12-08 21:34 — пауза по просьбе человека до обновления лимитов: t09 остановлен, фоновых проверок нет
 - 2026-12-09 00:00 — продолжение после паузы: 09 перезапущена заново
+- 2026-12-09 00:30 — 09: отчёт DONE (283d365), идёт проверка
