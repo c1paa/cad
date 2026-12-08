@@ -21,7 +21,7 @@
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
-| 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | verifying | 1 |  |  | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
+| 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | merged | 1 | 683bba8 | 171 passed | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
@@ -101,3 +101,4 @@
 - 2026-12-08 13:45 — 20: запущен (t20)
 - 2026-12-08 13:49 — 17: влит (016648b), тег plan/17-expr-rename
 - 2026-12-08 13:53 — 12: отчёт DONE (1c5a5d9), main влит без конфликтов; диск 12 ГБ — target-verify очищен; идёт проверка
+- 2026-12-08 14:01 — 12: влит (683bba8), тег plan/12-extrude-upto-patterns
