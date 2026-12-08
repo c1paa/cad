@@ -17,7 +17,7 @@
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | merged | 1 |  |  | 194 теста; decisions 0046; окно вручную не проверено |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
-| 08 | solver-curves-ellipse |  | 06, 07 | running | 0 |  |  | агент t08 запущен после 06 |
+| 08 | solver-curves-ellipse |  | 06, 07 | verifying | 0 |  |  | DONE fcce9d9, decisions 0047 |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
@@ -127,3 +127,4 @@
 - 2026-12-08 20:48 — 06: отчёт DONE (199f0c0), идёт проверка
 - 2026-12-08 20:56 — 06: проверка зелёная (194 теста), влита, тег plan/06-sketch-split-rotate-scale
 - 2026-12-08 20:56 — 08: агент запущен (решатель: кривые и эллипс), база 6c465c0
+- 2026-12-08 21:25 — 08: отчёт DONE (fcce9d9), идёт проверка
