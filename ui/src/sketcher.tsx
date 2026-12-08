@@ -74,6 +74,7 @@ const CONS: Record<string, { n: number; curves?: boolean; hint: string }> = {
   midpoint: { n: 2, hint: "Pick a point and a line" },
   symmetric: { n: 3, hint: "Pick two points or curves, then the line of symmetry" },
   fix: { n: 1, hint: "Pick what to fix" },
+  block: { n: 1, curves: true, hint: "Pick what to block: it keeps its place and size, and moves only with its shape" },
 };
 export const isConstraintTool = (tool: string) => tool in CONS;
 const HINTS: Record<string, string[]> = {
@@ -125,6 +126,7 @@ function constraintsFor(v: any, type: string, s: string[]): any[] {
   if (type === "hv") {
     c = s.length === 2 && s.every(isPt) ? [{ ...hv(v, s), of: s }] : s.filter(x => e(x)?.type === "line").map(x => { const p = e(x).points; return { type: Math.abs(p.a[0] - p.b[0]) > Math.abs(p.a[1] - p.b[1]) ? "horizontal" : "vertical", of: [x] }; });
   } else if (type === "fix") c = [{ type, of: s }];
+  else if (type === "block") c = [{ type, of: [...new Set(s.filter(x => x !== "o" && x !== "x" && x !== "y").map(x => x.split(".")[0]))] }];
   else if (type === "symmetric") c = [{ type, of: s.slice(0, 3) }];
   else if (type === "midpoint") { const p = s.find(isPt)!, l = s.find(x => x !== p)!; c = [{ type, of: [p, l] }]; }
   else c = type === "equal" || type === "parallel" || type === "perpendicular" || type === "collinear" ? [{ type, of: s }] : s.length > 2 ? s.slice(1).map(x => ({ type, of: [s[0], x] })) : [{ type, of: s }];
@@ -478,7 +480,7 @@ export function SketchLayer() {
         const n = b.next; b.next = null;
         // a whole shape is moved by how far the pointer went since the positions that are sent
         const g = n.ref.startsWith("g:"), to = g ? R([n.to[0] - b.gAt[0], n.to[1] - b.gAt[1]]) : n.to;
-        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; if (g) b.gAt = n.to; } if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
+        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; if (g) b.gAt = n.to; } if (r.held) hint.value = t("Blocked: drag its whole shape, or disable the block"); if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
       }
       b.on = false;
     })();
@@ -600,7 +602,29 @@ function snapCue(s: any): { glyph: string; text: string } | null {
   return null;
 }
 
-const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓" };
+const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓", block: "" };
+/** A switched-off constraint (`active: false`) is drawn grey and dashed: kept, but left out of the solve. */
+const OFF = "#8f98a8";
+/** Switches a constraint off without removing it, or back on (null removes the field: on is the default). */
+export async function toggleActive(id: string) {
+  const c = view()?.constraints.find((x: any) => x.id === id);
+  if (!c) return;
+  await edit({ set: { [id]: { active: c.active === false ? null : false } } }, t(c.active === false ? "Enable constraint" : "Disable constraint"));
+}
+/** The menu of a constraint: switch it off or on, or delete it. */
+function conMenu(ev: MouseEvent, c: any) {
+  ev.preventDefault(); ev.stopPropagation();
+  skSel.value = [c.id];
+  S.menu.value = { x: ev.clientX, y: ev.clientY, items: [
+    { label: t(c.active === false ? "Enable" : "Disable"), icon: c.active === false ? "eye" : "eyeoff", run: () => toggleActive(c.id) },
+    { label: t("Delete"), icon: "close", run: () => { skSel.value = []; edit({ remove: [c.id] }, t("Delete")); } },
+  ] };
+}
+/** A padlock drawn on a blocked entity. */
+function Lock({ q, col, sel }: { q: P; col: string; sel: boolean }) {
+  const [x, y] = [q[0] + 8, q[1] + 6];
+  return <g><path d={`M${x} ${y + 4}h9v7h-${9}z`} fill={sel ? "#ff8a1f" : col} fill-opacity=".85" /><path d={`M${x + 1.8} ${y + 4}v-2.2a2.7 2.7 0 015.4 0v2.2`} fill="none" stroke={sel ? "#ff8a1f" : col} stroke-width="1.5" /></g>;
+}
 
 // ---- dimensions: drawn as on a drawing, with extension lines and arrows, and dragged to where they read best
 let dimGrab: { id: string; x: number; y: number; moved: boolean } | null = null;
@@ -632,7 +656,9 @@ async function dimUp(ev: PointerEvent) {
 function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean; places?: Map<string, P> }) {
   const e = (id: string) => v.entities.find((x: any) => x.id === id), bad = c.problem && !c.problem.startsWith("redundant");
   const hg = conHover.value ? linked(v, conHover.value) : null, inG = !ghost && !!hg?.ids.has(c.id), pick = inG && hg!.pick.has(c.id);
-  const col = pick ? "var(--err)" : inG ? "#5aa9ff" : bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
+  const off = c.active === false && !ghost;
+  const col = pick ? "var(--err)" : inG ? "#5aa9ff" : bad ? "var(--err)" : c.problem ? "var(--warn)" : off ? OFF : "var(--dim)";
+  const dash = off ? "4 3" : undefined, menuOf = ghost ? {} : { onContextMenu: (ev: MouseEvent) => conMenu(ev, c) };
   const hover = c.problem && !ghost ? { onPointerEnter: () => (conHover.value = c.id), onPointerLeave: () => { if (conHover.value === c.id) conHover.value = null; } } : {};
   const of: string[] = c.of, en = of.map(x => e(x.split(".")[0]));
   if (c.hidden || of.some((x, i) => x !== "o" && x !== "x" && x !== "y" && !en[i])) return null;
@@ -640,15 +666,17 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
   const isDim = ["distance", "distance_x", "distance_y", "radius", "diameter", "angle"].includes(c.type);
   if (!isDim) {
     const g = GLYPH[c.type];
-    if (!g) return null;
-    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : 0.75} font-weight={inG ? 700 : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{c.problem && <title>{c.problem}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
+    if (g == null) return null;
+    const tip = (c.problem ?? "") + (off ? (c.problem ? " · " : "") + t("switched off: right-click to enable") : "");
+    if (c.type === "block") return <g style={{ cursor: "pointer", pointerEvents: "auto", opacity: off ? 0.55 : 1 }} {...hover} {...menuOf} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{tip && <title>{tip}</title>}{of.slice(0, 4).map(r => <Lock q={at(mid(r))} col={col} sel={skSel.value.includes(c.id)} />)}</g>;
+    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : off ? 0.55 : 0.75} font-weight={inG ? 700 : undefined} text-decoration={off ? "line-through" : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} {...menuOf} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{tip && <title>{tip}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
   const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
   const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
-  const off = 26 * scale;
+  const gap = 26 * scale;
   let segs: P[][] = [], ext: P[][] = [], arrows: [P, P][] = [], lab: P, shown = val;
   if (c.type === "radius" || c.type === "diameter") {
-    const x = en[0], ctr: P = x.points.c, r = dist(x.lines[0][0], ctr), m: P = here ?? [ctr[0] + (r + off) * 0.72, ctr[1] + (r + off) * 0.72];
+    const x = en[0], ctr: P = x.points.c, r = dist(x.lines[0][0], ctr), m: P = here ?? [ctr[0] + (r + gap) * 0.72, ctr[1] + (r + gap) * 0.72];
     const u = unit(sub(m, ctr)), out = dist(ctr, m) > r, edge = addp(ctr, mulp(u, r));
     if (c.type === "diameter") { const far = sub(ctr, mulp(u, r)); segs = [[far, out ? m : edge]]; arrows = [[edge, far], [far, edge]]; }
     else { segs = [[ctr, out ? m : edge]]; arrows = [[edge, ctr]]; }
@@ -657,14 +685,14 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     const ray = (r: string): Ray | null => (r === "x" ? AXIS_X : en[of.indexOf(r)]?.type === "line" ? rayOf(en[of.indexOf(r)]) : null);
     const a = ray(of[0]), b = of[1] ? ray(of[1]) : AXIS_X, V = a && b ? meetRays(a, b) : null;
     if (a && b && V) {
-      const bis = unit(addp(a.d, mulp(b.d, a.d[0] * b.d[0] + a.d[1] * b.d[1] >= 0 ? 1 : -1))), rho0 = Math.max(off * 1.6, 12 * scale);
+      const bis = unit(addp(a.d, mulp(b.d, a.d[0] * b.d[0] + a.d[1] * b.d[1] >= 0 ? 1 : -1))), rho0 = Math.max(gap * 1.6, 12 * scale);
       const place: P = here ?? addp(V, mulp(bis, rho0)), sec = angleSector(a, b, place)!, rho = Math.max(dist(V, place), 10 * scale);
       const arc = arcPts(V, rho, sec.t0, sec.t1, 28);
       segs = [arc]; arrows = [[arc[0], arc[3]], [arc[28], arc[25]]]; lab = here ?? polar(V, rho, (sec.t0 + sec.t1) / 2);
       // the lines are carried to the arc where they stop short of it
       ext = [sec.t0, sec.t1].map(t0 => [V, polar(V, rho, t0)] as P[]).filter(l => !of.every(r => { const x = e(r); return x && x.lines[0] && x.lines[0].some((q: P) => dist(q, l[1]) < rho * 0.05 || dist(V, q) > rho * 0.9); }));
       if (ghost) shown = String(r3(sec.deg));
-    } else { lab = here ?? [mid(of[0])[0] + off * 0.6, mid(of[0])[1] + off * 0.6]; segs = [[mid(of[0]), lab]]; }
+    } else { lab = here ?? [mid(of[0])[0] + gap * 0.6, mid(of[0])[1] + gap * 0.6]; segs = [[mid(of[0]), lab]]; }
   } else {
     const L = of.map((r, i) => (r === "x" || r === "y" ? null : !r.includes(".") && en[i]?.type === "line" ? en[i] : null));
     let p: P, q: P;
@@ -679,7 +707,7 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     // default place: outwards from the middle of the drawing
     const all = v.entities.flatMap((x: any) => x.lines.flat()), cx = all.reduce((s: number, z: P) => s + z[0], 0) / (all.length || 1), cy = all.reduce((s: number, z: P) => s + z[1], 0) / (all.length || 1);
     const sg = (m[0] - cx) * n[0] + (m[1] - cy) * n[1] >= 0 ? 1 : -1;
-    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * off;
+    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * gap;
     const pr = (z: P): P => { const k = h - ((z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]); return [z[0] + n[0] * k, z[1] + n[1] * k]; };
     const a = pr(p), b = pr(q), A = at(a), B = at(b), tight = Math.hypot(A[0] - B[0], A[1] - B[1]) < 34, u = unit(sub(b, a)), k = 13 * scale;
     // room for the arrows: inside the extension lines, or outside pointing in when it is tight
@@ -688,18 +716,18 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     ext = [[p, a], [q, b]].map(([s, z]) => [s, addp(z, mulp(unit(sub(z, s)), 3 * scale))] as P[]);
     lab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   }
-  const txt = expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" ? "°" : "");
+  const txt = (off ? "(" : "") + expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" ? "°" : "") + (off ? ")" : "");
   const Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, kc = ghost ? "var(--accent)" : on ? "#ff8a1f" : col;
   const arrow = ([tip, from]: [P, P]) => {
     const T = at(tip), F = at(from), d = Math.hypot(T[0] - F[0], T[1] - F[1]) || 1, ux = (T[0] - F[0]) / d, uy = (T[1] - F[1]) / d, L = 9.5, Wd = 3.2;
     return <path d={`M${T[0]} ${T[1]}L${T[0] - ux * L - uy * Wd} ${T[1] - uy * L + ux * Wd}L${T[0] - ux * L + uy * Wd} ${T[1] - uy * L - ux * Wd}Z`} fill={kc} fill-opacity=".9" />;
   };
   return (
-    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
-      {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" />)}
-      {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" fill="none" /></>)}
+    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} {...menuOf} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
+      {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" stroke-dasharray={dash} />)}
+      {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" stroke-dasharray={dash} fill="none" /></>)}
       {arrows.map(arrow)}
-      {c.problem && !ghost && <title>{c.problem}</title>}
+      {(c.problem || off) && !ghost && <title>{(c.problem ?? "") + (off ? (c.problem ? " · " : "") + t("switched off: right-click to enable") : "")}</title>}
       <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost || inG ? 1 : 0.25} stroke-width={pick ? 2.5 : inG ? 1.6 : 1} />
       <text x={Q[0]} y={Q[1] + 4.2} text-anchor="middle" fill={kc}>{txt}</text>
     </g>

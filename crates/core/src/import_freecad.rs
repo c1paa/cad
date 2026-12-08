@@ -441,9 +441,8 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
     for (i, c) in list.descendants().filter(|c| c.has_tag_name("Constrain")).enumerate() {
         let g = |k: &str| c.attribute(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
         let (f, fp, s, sp, t, tp) = (g("First") as i64, g("FirstPos") as i64, g("Second") as i64, g("SecondPos") as i64, g("Third") as i64, g("ThirdPos") as i64);
-        if c.attribute("IsActive") == Some("0") {
-            continue;
-        }
+        // switched off in FreeCAD: kept, but left out of the solve (decisions/0034)
+        let off = c.attribute("IsActive") == Some("0");
         let nm = c.attribute("Name").unwrap_or("");
         let val = |v: f64| -> Value {
             let idx = format!("Constraints[{i}]");
@@ -460,6 +459,9 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
                 return;
             };
             let mut x = json!({"type": ty, "of": of});
+            if off {
+                x["active"] = json!(false);
+            }
             if let Some(v) = v {
                 x["value"] = v;
                 if c.attribute("IsDriving") == Some("0") {
@@ -510,7 +512,8 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
             14 => {
                 if tp == 0 { push("symmetric", vec![pt(f, fp), pt(s, sp), cv(t)], None) } else { push("midpoint", vec![pt(t, tp), pt(f, fp), pt(s, sp)], None) }
             }
-            17 => push("fix", vec![cv(f)], None),
+            // Block: the whole entity stays where it is (Constraint.h, ConstraintType::Block = 17)
+            17 => push("block", vec![cv(f)], None),
             18 => push("diameter", vec![cv(f)], Some(val(v))),
             0 => {}
             k => *lost.entry(kind_name(k).to_string()).or_insert(0) += 1,

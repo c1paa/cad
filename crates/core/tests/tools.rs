@@ -380,6 +380,37 @@ fn sketch_gaps_named_and_fixed() {
     assert!(a.err("sketch_edit", json!({"sketch": "S", "fix": "all"})).contains("\"near\""));
 }
 
+/// A constraint switched off with `set` leaves the solve and comes back; a block holds an entity (decisions/0034).
+#[test]
+fn sketch_constraint_off_and_block() {
+    let a = A::new("active");
+    a.ok("doc_new", json!({"name": "Off"}));
+    let r = a.ok("sketch", json!({"name": "S", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let e: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "force": true, "constrain": [{"type": "distance", "of": [e[0]], "value": 30}]}));
+    let c = r["constraints"][0].as_str().unwrap().to_string();
+    assert!(r["suggest"].as_array().is_some_and(|s| !s.is_empty()), "{r}");
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "set": {&c: {"active": false}}}));
+    assert!(r["constraint_problems"].is_null() && r["suggest"].is_null() && r["fully_defined"] == true, "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert_eq!(g["constraints"][&c]["active"], false, "{g}");
+    // on again: the field goes, the conflict comes back
+    let er = a.err("sketch_edit", json!({"sketch": "S", "set": {&c: {"active": true}}}));
+    assert!(er.contains("could not be solved"), "{er}");
+    a.ok("sketch_edit", json!({"sketch": "S", "force": true, "set": {&c: {"active": true}}}));
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert!(g["constraints"][&c].get("active").is_none(), "{g}");
+    assert!(a.err("sketch_edit", json!({"sketch": "S", "set": {&c: {"active": "no"}}})).contains("true or false"));
+    // a block: the line does not move when dragged, and the reply says why
+    a.ok("sketch", json!({"name": "B", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0]}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "B", "constrain": [{"type": "block", "of": ["e1"]}]}));
+    assert_eq!(r["dof"], 0, "{r}");
+    let r = a.ok("sketch_edit", json!({"sketch": "B", "drag": {"point": "e1.b", "to": [20, 5]}}));
+    assert!(r["held"].as_str().is_some_and(|h| h.contains("e1 is blocked")), "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "B"}));
+    assert_eq!(g["entities"]["e1"]["b"], json!([10.0, 0.0]), "{g}");
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {

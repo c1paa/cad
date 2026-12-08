@@ -62,3 +62,4 @@
 | [0022](0022-solver-fallback-details.md) | Запасная цепочка решателя: алгоритмы, проверки геометрии (`ArcSense` по размаху), тексты ошибок | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
+| [0034](0034-constraint-active-and-block.md) | Ограничения: `active: false` (выключить, не удаляя) и `block` (элемент на месте, двигается с фигурой) | proposed |
