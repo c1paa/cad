@@ -395,7 +395,9 @@ impl<'a> Maker<'a> {
                 }
             };
             let mut n = v.clone();
-            for k in keys {
+            // an arc of an ellipse has ends as well
+            let ends: &[&str] = if ty == "ellipse" && !v["a"].is_null() { &["a", "b"] } else { &[] };
+            for k in keys.iter().chain(ends) {
                 let p = f(num_xy(&v[*k], k)?);
                 n[*k] = json!(p);
                 targets.push((format!("{id}.{k}"), p));
@@ -820,5 +822,18 @@ mod tests {
         m.fillet_at(&l1, &l2, &json!(3), true, true).unwrap();
         assert_eq!(m.ents.len(), n + 2);
         ok(&solved(&m));
+    }
+
+    #[test]
+    fn an_arc_of_an_ellipse_turns_with_its_ends() {
+        let sc = Scope::default();
+        let ents = vec![("e1".to_string(), json!({"type": "ellipse", "c": [0, 0], "m": [10, 0], "rb": 5, "a": [10, 0], "b": [0, 5]}))];
+        let mut m = Maker::new(ents, vec![], &sc, "");
+        let n = m.rotate(&["e1".to_string()], &json!([0, 0]), 90.0, true).unwrap();
+        let r = solved(&m);
+        ok(&r);
+        let e = r.ent(&n[0]).unwrap();
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+        assert!(near(e.points["m"], [0., 10.]) && near(e.points["a"], [0., 10.]) && near(e.points["b"], [-5., 0.]), "{:?}", e.points);
     }
 }
