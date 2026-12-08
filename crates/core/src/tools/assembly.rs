@@ -828,34 +828,19 @@ fn explode(c: &Cx, a: &Value) -> R<Reply> {
     }
 }
 
-pub fn mass_of(snap: &Snap, comp: &str) -> (f64, Option<f64>) {
-    let vol: f64 = snap.results.get(comp).map_or(0.0, |r| r.state.bodies.iter().map(|b| b.shape.props().volume).sum());
-    let m = &snap.view.comps[comp].material;
-    (vol, crate::export::material_density(m).filter(|_| !m.is_empty()).map(|d| vol / 1000.0 * d))
-}
-
 fn bom(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
     let top = comp_id(&s.view, a)?;
-    let mut n: std::collections::BTreeMap<String, usize> = Default::default();
-    for o in asm::occurrences(&s.view, &s.results, &top, &s.placed) {
-        *n.entry(o.comp).or_default() += 1;
-    }
     let mut rows = vec![];
     let (mut total, mut unknown) = (0.0, 0);
-    for (k, q) in n {
-        let cm = &s.view.comps[&k];
-        let bodies = s.results.get(&k).map_or(0, |r| r.state.bodies.len());
-        if bodies == 0 {
-            continue;
-        }
-        let (vol, m) = mass_of(&s, &k);
-        let mut r = json!({"component": k, "name": cm.name, "quantity": q, "material": cm.material, "volume_cm3": r4(vol / 1000.0)});
-        match m {
+    for b in crate::export::bom_rows(&s, &top) {
+        let cm = &s.view.comps[&b.comp];
+        let mut r = json!({"item": b.item, "component": b.comp, "name": cm.name, "quantity": b.quantity, "material": cm.material, "volume_cm3": r4(b.volume / 1000.0)});
+        match b.mass {
             Some(m) => {
                 r["mass_g"] = json!(r4(m));
-                total += m * q as f64;
+                total += m * b.quantity as f64;
             }
             None => unknown += 1,
         }
@@ -924,5 +909,5 @@ pub static TOOLS: &[Tool] = &[
         props: r#"{"doc":null,"component":null,"action":{"type":"string","enum":["save","show","list","delete"],"description":"default save with steps or auto, else show"},"name":{"type":"string","description":"name of the view"},"steps":{"type":"array","items":{"type":"object"},"description":"[{parts: [instance names], move: [x,y,z], note}]"},"auto":{"type":"number","description":"make the steps: how far apart, as times the distance from the middle"},"step":{"type":"number","description":"show: after how many steps; default all"}}"#,
         required: &[], read: false, run: explode,
     },
-    Tool { name: "bom", group: "assembly", doc: "Parts list: quantities, materials, volumes, masses.", props: r#"{"doc":null,"component":null}"#, required: &[], read: true, run: bom },
+    Tool { name: "bom", group: "assembly", doc: "Parts list: item numbers (the same as the balloons on a drawing), quantities, materials, volumes, masses. Items are numbered in the order the parts first appear in the assembly tree.", props: r#"{"doc":null,"component":null}"#, required: &[], read: true, run: bom },
 ];
