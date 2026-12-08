@@ -13,7 +13,7 @@
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
-| 03 | sketch-analysis | tenon/sketch-analysis | 01 | verifying | 1 |  |  | отчёт DONE (7af36b7), decisions 0023; ждёт проверки |
+| 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
@@ -78,3 +78,5 @@
 - 2026-12-07 23:38 — 14: начата проверка
 - 2026-12-07 23:38 — 14: при вливании main конфликты в draw.rs и tests/tools.rs; слияние отменено, задача уйдёт t14 на разрешение
 - 2026-12-07 23:38 — 03: начата проверка
+- 2026-12-08 08:05 — 03: проверки зелёные, влит в main (edc59ad)
+- 2026-12-08 08:05 — 02, 16, 17, 18: субагенты оборваны лимитом API (сброс 04:00); работа сохранена в worktree
