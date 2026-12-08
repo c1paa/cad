@@ -58,6 +58,7 @@ const I: Record<string, [string?, string?, string?]> = {
   srotate: [undefined, "M20 12a8 8 0 1 1-3-6.2", "M17 2v4h-4M12 12h.1"],
   sscale: [undefined, "M4 20h7v-7H4Z", "M4 13V4h16v16h-9m3-10 6-6m-4 0h4v4"],
   project: ["M3 17l5-4h13l-5 4z", "M3 17l5-4h13l-5 4z", "M9 3h7v4H9zM10 9v3M15 9v3"],
+  sintersect: ["M3 17l5-4h13l-5 4z", "M3 17l5-4h13l-5 4z", "M10 3h5v12h-5zM8 15h9"],
   dimension: [undefined, "M3 6v12m18-12v12", "M3 12h18m-14-3-4 3 4 3m10-6 4 3-4 3"],
   construction: [undefined, "M6 17l2-2m2-2 2-2m2-2 2-2", "M2.5 17.5h3v3h-3Zm16-14h3v3h-3Z"],
   coincident: [, "M5 19l7-7 7 4", "M9.500 12a2.500 2.500 0 105 0 2.500 2.500 0 00-5 0z"],

@@ -907,6 +907,13 @@ impl Shape {
         serde_json::from_str(&s).map_err(|e| e.to_string())
     }
 
+    /// The curves where a plane cuts this shape, in the plane's coordinates: lines, circles and arcs as they are, every
+    /// other curve as a B-spline (`Curve::Bspline`).
+    pub fn section_curves(&self, plane: &Frame) -> Result<Vec<Curve>> {
+        let s = take_str(unsafe { ffi::tn_section_curves(self.p(), plane.arr().as_ptr()) })?;
+        serde_json::from_str(&s).map_err(|e| e.to_string())
+    }
+
     // --- files
     pub fn to_brep(&self) -> Result<Vec<u8>> {
         let mut n = 0usize;
