@@ -1443,7 +1443,8 @@ function DrawingDlg() {
   const show = async () => { const r = await S.run("drawing", args()); if (r) { pages.value = r.sheets ?? [{ title: "", sheet: r.sheet, scale: r.scale, svg: r.svg }]; page.value = Math.min(page.value, pages.value.length - 1); } };
   useEffect(() => { show(); }, [o.value, datums.value, gdt.value, detail.value]);
   const save = async (ext: string) => { const c = S.comp.value; const p = await api.pickSave(t("Drawing"), `${c?.id === "root" ? S.doc.value?.name : c?.name}.${ext}`, [ext]); if (p) { const r = await S.run("drawing", { ...args(), path: p }); if (r) S.toast(r.paths ? `${r.paths.length} ${t("files")}: ${r.paths[0]} …` : r.path ?? p); } };
-  const set = (k: string, v: any) => (o.value = { ...o.value, [k]: v });
+  // a set is for assembling: item numbers and the parts list come with it, and can still be unticked
+  const set = (k: string, v: any) => (o.value = { ...o.value, [k]: v, ...(k === "set" && v ? { balloons: true, bom_table: true } : {}) });
   const txt = (k: string, ph = "") => <input value={o.value[k]} placeholder={ph} onChange={e => set(k, e.currentTarget.value)} />;
   // an empty field leaves it off the sheet; the grey text is an example, not a value
   const ph = (x: string) => `${t("not shown")} · ${t("e.g.")} ${x}`;
