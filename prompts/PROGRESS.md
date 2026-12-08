@@ -28,7 +28,7 @@
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | verifying | 2 |  |  | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
-| 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
+| 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | fixing | 2 |  |  | DONE 649d5ef, decisions 0024; конфликт в tools/model.rs с main |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | | 13 | pending | 0 | | | |
@@ -91,3 +91,4 @@
 - 2026-12-08 08:27 — 04: зависимости (02, 03) влиты, ждёт свободного места
 - 2026-12-08 08:29 — 14: отчёт DONE, свежий main влит (конфликт README решён), идёт проверка
 - 2026-12-08 08:29 — 04: запущен (t04)
+- 2026-12-08 08:38 — 17: отчёт DONE (649d5ef); при слиянии main конфликт в crates/core/src/tools/model.rs — слияние отменено, отправлено t17 (попытка 2)
