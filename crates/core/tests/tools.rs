@@ -106,6 +106,25 @@ fn bracket_from_start_to_files() {
 }
 
 #[test]
+fn document_units_change_only_the_window() {
+    let a = A::new("units");
+    a.ok("doc_new", json!({"name": "Units"}));
+    let u = a.ok("doc_units", json!({}));
+    assert_eq!((u["length"].as_str(), u["angle"].as_str(), u["decimals"].as_u64()), (Some("mm"), Some("deg"), Some(2)), "{u}");
+    let u = a.ok("doc_units", json!({"length": "in", "angle": "rad", "decimals": 3}));
+    assert_eq!((u["length"].as_str(), u["angle"].as_str(), u["decimals"].as_u64()), (Some("in"), Some("rad"), Some(3)), "{u}");
+    assert_eq!(a.ok("doc_overview", json!({}))["units"]["length"], "in");
+    assert!(a.err("doc_units", json!({"length": "yd"})).contains("use one of mm, cm, m, in, ft"));
+    assert!(a.err("doc_units", json!({"decimals": 9})).contains("0 to 6"));
+    // tools still read bare numbers as millimetres
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 10]}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["size"][0], 10.0);
+    a.ok("undo", json!({"steps": 2}));
+    assert_eq!(a.ok("doc_units", json!({}))["length"], "mm");
+}
+
+#[test]
 fn assembly_with_joints() {
     let a = A::new("asm");
     a.ok("doc_new", json!({"name": "Hinge"}));

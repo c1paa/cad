@@ -60,3 +60,4 @@
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
 | [0020](0020-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
+| [0024](0024-document-units.md) | Единицы документа (`units`, `angle_units`, `decimals`, `doc_units`) меняют только окно; модель и инструменты в мм и градусах | proposed |
