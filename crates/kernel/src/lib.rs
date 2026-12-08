@@ -195,6 +195,9 @@ pub struct Edge {
     pub faces: Vec<usize>,
     #[serde(rename = "cv", default)]
     pub convexity: String,
+    /// history key: `f2.e3.a` for the edge that sketch vertex `e3.a` swept out in feature f2 (decisions/0019)
+    #[serde(rename = "h", default, skip_serializing_if = "Option::is_none")]
+    pub hist: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -203,6 +206,9 @@ pub struct Vert {
     pub name: String,
     #[serde(rename = "p")]
     pub pos: DVec3,
+    /// history key: `f2.e3.a@start` / `@end`, the ends of the edge `f2.e3.a`
+    #[serde(rename = "h", default, skip_serializing_if = "Option::is_none")]
+    pub hist: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

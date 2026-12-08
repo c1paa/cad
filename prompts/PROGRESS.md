@@ -10,24 +10,26 @@
 
 | № | Промпт | Ветка | Зависит от | Статус | Попыток | Merge-коммит | Тесты (cargo / ui / i18n) | Заметки, блокеры |
 |---|---|---|---|---|---|---|---|---|
+| 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
+| 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
-| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
-| 03 | sketch-analysis | | 01 | pending | 0 | | | |
+| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | verifying | 1 |  |  | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
+| 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
-| 07 | freecad-test-corpus | tenon/freecad-corpus | — | running | 1 |  |  | оборван лимитом API, продолжение отправлено |
+| 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
-| 11 | edge-history-names | tenon/edge-history-names | — | verifying | 1 |  |  | отчёт DONE (d1d3996), decisions 0019; ждёт проверки |
+| 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
-| 13 | hole-threads | tenon/hole-threads | — | running | 1 |  |  | оборван лимитом API, продолжение отправлено |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | running | 1 |  |  |  |
+| 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | fixing | 2 |  |  | конфликты в коде с 13 (draw.rs, tests/tools.rs) — вернётся к t14, когда освободится место |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
-| 16 | live-measurements | | 11 | pending | 0 | | | |
-| 17 | expressions-rename-sketch-dims | | — | pending | 0 | | | |
-| 18 | viewport-pivot-selection-filter | | — | pending | 0 | | | |
+| 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
+| 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
+| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | | 13 | pending | 0 | | | |
 
@@ -60,3 +62,27 @@
 - 2026-12-07 23:04 — 01: проверки зелёные, влит в main (83b10c9)
 - 2026-12-07 23:05 — 02: запущен субагент t02
 - 2026-12-07 23:05 — 11: начата проверка
+- 2026-12-07 23:13 — 07: отчёт DONE (295c5b0), ждёт проверки
+- 2026-12-07 23:14 — 11: проверки зелёные, влит в main (e901121)
+- 2026-12-07 23:14 — 03: запущен субагент t03
+- 2026-12-07 23:14 — 07: начата проверка
+- 2026-12-07 23:14 — Пуш main в origin: 618fa87
+- 2026-12-07 23:24 — 07: проверки зелёные, влит в main (2d3e6d2)
+- 2026-12-07 23:25 — Диск 12 ГБ (<15): target-verify очищен; t13 собирает в свой target-t13 (2.8 ГБ), удалю после него
+- 2026-12-07 23:26 — 13: отчёт DONE (ca274b0); влит main, начата проверка
+- 2026-12-07 23:26 — 17: запущен субагент t17
+- 2026-12-07 23:27 — 14: отчёт DONE (d6550cf), ждёт проверки
+- 2026-12-07 23:27 — 18: запущен субагент t18
+- 2026-12-07 23:37 — 03: отчёт DONE (7af36b7), ждёт проверки
+- 2026-12-07 23:38 — 16: запущен субагент t16
+- 2026-12-07 23:38 — 13: проверки зелёные, влит в main (41fd59f)
+- 2026-12-07 23:38 — 14: начата проверка
+- 2026-12-07 23:38 — 14: при вливании main конфликты в draw.rs и tests/tools.rs; слияние отменено, задача уйдёт t14 на разрешение
+- 2026-12-07 23:38 — 03: начата проверка
+- 2026-12-08 08:05 — 03: проверки зелёные, влит в main (edc59ad)
+- 2026-12-08 08:05 — 02, 16, 17, 18: субагенты оборваны лимитом API (сброс 04:00); работа сохранена в worktree
+- 2026-12-08 08:05 — Пуш main в origin: be4dc0d
+- 2026-12-08 08:05 — Продолжение после сброса лимита: t14 (слияние с main), t02, t17, t18 возобновлены; t16 ждёт свободного места
+- 2026-12-08 08:06 — 18: отчёт DONE (ff151ec), начата проверка; t16 возобновлён
+- 2026-12-08 08:07 — 18: main влит в ветку (конфликт только в decisions/README.md, решён), идёт полная проверка
+- 2026-12-08 08:14 — 18: влит (7f4d283), тег plan/18-viewport-pivot-selection-filter; 02: отчёт DONE (be25a0f), начата проверка

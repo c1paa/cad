@@ -2,13 +2,14 @@
 //!
 //! A reference is a string: `XY`, `X`, `f2` (datum or sketch), `f1.e3` (sketch entity), `f3.end` (face),
 //! `f3.end|f3.e2` (edge between two faces), `a&b&c` (vertex). Objects `{"ref": name, "at": [x,y,z]}` add a
-//! position that rescues the reference when names change. Selectors such as
+//! position that rescues the reference when names change; `{"ref", "hist", "sig"}` add the history key and the
+//! last known shape of the edge or face, which decide when the name is ambiguous or gone (decisions/0019). Selectors such as
 //! `{"edges": {"parallel": "Z", "convex": true}}` are evaluated again on every rebuild.
 use crate::sketch::Solved;
 use glam::DVec3;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tenon_kernel::{BoolOp, Frame, Region, Shape, Topology};
 
 #[derive(Clone, Debug)]
@@ -70,6 +71,66 @@ pub struct State {
     pub names: HashMap<String, String>,
     /// how many bodies were ever made, for default names
     pub made: usize,
+    /// what references found while the current feature was computed
+    pub refs: RefLog,
+}
+
+/// The history key and signature of an element that a named reference found (decisions/0019).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    /// the name as written in the reference
+    pub r: String,
+    pub faces: bool,
+    pub hist: Option<String>,
+    pub sig: Value,
+}
+
+/// Collected while one feature is computed: pins of references and warnings about references that moved.
+#[derive(Debug, Default)]
+pub struct RefLog(Mutex<(Vec<Pin>, Vec<String>)>);
+
+impl Clone for RefLog {
+    /// a copy of the state starts a new feature with an empty log
+    fn clone(&self) -> Self {
+        RefLog::default()
+    }
+}
+
+impl RefLog {
+    pub fn take_pins(&self) -> Vec<Pin> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).0)
+    }
+    pub fn take_warnings(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).1)
+    }
+    fn pin(&self, p: Pin) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.0.contains(&p) {
+            g.0.push(p);
+        }
+    }
+    fn warn(&self, w: String) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.1.contains(&w) {
+            g.1.push(w);
+        }
+    }
+}
+
+fn r4(v: f64) -> f64 {
+    let x = (v * 1e4).round() / 1e4;
+    if x == 0.0 { 0.0 } else { x }
+}
+fn jv(v: DVec3) -> Value {
+    json!([r4(v.x), r4(v.y), r4(v.z)])
+}
+/// `[x, y, z]` rounded for messages
+pub fn fmt_pt(v: DVec3) -> String {
+    let f = |x: f64| {
+        let x = (x * 1000.0).round() / 1000.0;
+        format!("{}", if x == 0.0 { 0.0 } else { x })
+    };
+    format!("[{}, {}, {}]", f(v.x), f(v.y), f(v.z))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -264,6 +325,142 @@ impl State {
         Err(format!("no {kind} '{r}'. Candidates: {}. Use find_geometry to list them", short(sug, 12)))
     }
 
+    /// The signature of an edge or face: where it is and how big, to find it again when its name is gone.
+    pub fn sig(&self, a: At, faces: bool) -> Value {
+        let t = self.topo(a.body);
+        if faces {
+            let f = &t.faces[a.idx];
+            json!({"c": jv(f.center), "n": jv(f.normal), "area": r4(f.area)})
+        } else {
+            let e = &t.edges[a.idx];
+            let mut o = json!({"c": jv(e.mid), "len": r4(e.length)});
+            if let Some(d) = e.dir {
+                o["dir"] = jv(d);
+            }
+            o
+        }
+    }
+
+    /// How far an element is from a signature, or None when it is out of tolerance.
+    fn sig_distance(&self, a: At, faces: bool, sig: &Value) -> Option<f64> {
+        let c0 = vec3(&sig["c"])?;
+        let t = self.topo(a.body);
+        if faces {
+            let f = &t.faces[a.idx];
+            let area0 = sig["area"].as_f64().unwrap_or(f.area);
+            let d = f.center.distance(c0);
+            let ok = d <= (0.25 * area0.max(0.0).sqrt()).max(0.5)
+                && vec3(&sig["n"]).is_none_or(|n| n.length() < 1e-9 || f.normal.dot(n.normalize()) > 0.98)
+                && (f.area - area0).abs() <= 0.25 * area0 + 0.25;
+            ok.then_some(d)
+        } else {
+            let e = &t.edges[a.idx];
+            if matches!(e.kind.as_str(), "seam" | "degenerate") {
+                return None;
+            }
+            let len0 = sig["len"].as_f64().unwrap_or(e.length);
+            let d = e.mid.distance(c0);
+            let ok = d <= (0.25 * len0).max(0.5)
+                && match (vec3(&sig["dir"]), e.dir) {
+                    (Some(a), Some(b)) if a.length() > 1e-9 => a.normalize().dot(b).abs() > 0.98,
+                    (Some(_), None) => false,
+                    _ => true,
+                }
+                && (e.length - len0).abs() <= 0.25 * len0 + 0.5;
+            ok.then_some(d)
+        }
+    }
+
+    /// The one element closest to a signature: alone in tolerance, or at least twice as close as the next.
+    fn by_sig(&self, l: &[At], faces: bool, sig: &Value) -> Option<At> {
+        let mut m: Vec<(At, f64)> = l.iter().filter_map(|a| self.sig_distance(*a, faces, sig).map(|d| (*a, d))).collect();
+        m.sort_by(|a, b| a.1.total_cmp(&b.1));
+        match m.as_slice() {
+            [one] => Some(one.0),
+            [a, b, ..] if b.1 >= 2.0 * a.1 + 1e-6 => Some(a.0),
+            _ => None,
+        }
+    }
+
+    fn all_of(&self, faces: bool) -> Vec<At> {
+        (0..self.bodies.len())
+            .flat_map(|b| {
+                let t = self.topo(b);
+                let n = if faces { t.faces.len() } else { t.edges.len() };
+                (0..n).map(move |idx| At { body: b, idx })
+            })
+            .collect()
+    }
+    fn name_of(&self, a: At, faces: bool) -> String {
+        let t = self.topo(a.body);
+        if faces { t.faces[a.idx].name.clone() } else { t.edges[a.idx].name.clone() }
+    }
+    fn hist_of(&self, a: At, faces: bool) -> Option<String> {
+        if faces { None } else { self.topo(a.body).edges[a.idx].hist.clone() }
+    }
+
+    /// A named reference with its history key and signature: by name, then by history key, then by signature,
+    /// else it is lost (decisions/0019).
+    fn pick_ref(&self, s: &str, at: Option<DVec3>, hist: Option<&str>, sig: Option<&Value>, faces: bool) -> Result<Vec<At>, String> {
+        let kind = if faces { "face" } else { "edge" };
+        let want = base(s);
+        let cands: Vec<At> = self.all_of(faces).into_iter().filter(|a| { let n = self.name_of(*a, faces); !n.is_empty() && (n == s || base(&n) == want) }).collect();
+        if cands.len() > 1 {
+            if let Some(h) = hist {
+                let m: Vec<At> = cands.iter().copied().filter(|a| self.hist_of(*a, faces).as_deref() == Some(h)).collect();
+                if m.len() == 1 {
+                    return Ok(m);
+                }
+            }
+            if let Some(a) = sig.and_then(|g| self.by_sig(&cands, faces, g)) {
+                return Ok(vec![a]);
+            }
+        }
+        if !cands.is_empty() || (hist.is_none() && sig.is_none()) {
+            return self.pick_name(s, at, faces);
+        }
+        // the name is gone: the history key, then the signature
+        if let Some(h) = hist {
+            let m: Vec<At> = self.all_of(faces).into_iter().filter(|a| self.hist_of(*a, faces).as_deref() == Some(h)).collect();
+            let one = if m.len() > 1 { sig.and_then(|g| self.by_sig(&m, faces, g)) } else { m.first().copied() };
+            if let Some(a) = one {
+                let n = self.name_of(a, faces);
+                self.refs.warn(format!("{kind} {s} was not found by name; took {n} by its history key {h}. Set {kind}s to '{n}' to keep this choice"));
+                return Ok(vec![a]);
+            }
+        }
+        let Some(g) = sig else { return self.pick_name(s, at, faces) };
+        let all = self.all_of(faces);
+        if let Some(a) = self.by_sig(&all, faces, g) {
+            let n = self.name_of(a, faces);
+            self.refs.warn(format!("{kind} {s} was not found by name; took {n} by its last position. Set {kind}s to '{n}' to keep this choice"));
+            return Ok(vec![a]);
+        }
+        let c0 = vec3(&g["c"]).unwrap_or_default();
+        let near = all
+            .iter()
+            .filter(|a| faces || !matches!(self.topo(a.body).edges[a.idx].kind.as_str(), "seam" | "degenerate"))
+            .map(|a| {
+                let t = self.topo(a.body);
+                (*a, if faces { t.faces[a.idx].center } else { t.edges[a.idx].mid }.distance(c0))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or("none".to_string(), |x| self.name_of(x.0, faces));
+        Err(format!("{kind} {s} is lost (last at {}); nearest: {near}. Set {kind}s to the right one.", fmt_pt(c0)))
+    }
+
+    /// Resolves a named reference and remembers what it found, so that the document can keep its history key and signature.
+    fn pick_pinned(&self, s: &str, o: Option<&serde_json::Map<String, Value>>, faces: bool) -> Result<Vec<At>, String> {
+        let at = o.and_then(|o| o.get("at")).and_then(vec3);
+        let hist = o.and_then(|o| o.get("hist")).and_then(|v| v.as_str());
+        let sig = o.and_then(|o| o.get("sig")).filter(|v| v.is_object());
+        let l = self.pick_ref(s, at, hist, sig, faces)?;
+        if l.len() == 1 && kind_of(s) == if faces { "face" } else { "edge" } {
+            self.refs.pin(Pin { r: s.to_string(), faces, hist: self.hist_of(l[0], faces), sig: self.sig(l[0], faces) });
+        }
+        Ok(l)
+    }
+
     pub fn faces(&self, v: &Value) -> Result<Vec<At>, String> {
         let r = self.pick(v, true)?;
         if r.is_empty() {
@@ -295,10 +492,10 @@ impl State {
                     push(self.pick(x, faces)?);
                 }
             }
-            Value::String(s) => push(self.pick_name(s, None, faces)?),
+            Value::String(s) => push(self.pick_pinned(s, None, faces)?),
             Value::Object(o) => {
                 if let Some(s) = o.get("ref").and_then(|x| x.as_str()) {
-                    push(self.pick_name(s, o.get("at").and_then(vec3), faces)?);
+                    push(self.pick_pinned(s, Some(o), faces)?);
                 } else if let Some(f) = o.get("faces") {
                     let l = self.select_faces(f)?;
                     push(if faces { l } else { self.edges_of(&l) });
@@ -341,6 +538,14 @@ impl State {
         }
         match k {
             "edge" => self.by_name::<()>(s, at, "edge", |t| t.edges.iter().map(|e| (e.name.clone(), e.mid)).collect()),
+            "face" if !faces && self.bodies.iter().any(|b| b.shape.topo().edges.iter().any(|e| e.hist.as_deref() == Some(s))) => {
+                // a history key such as f2.e1.a names the edge that sketch vertex swept out
+                let l: Vec<(At, DVec3)> = (0..self.bodies.len()).flat_map(|b| self.topo(b).edges.iter().enumerate().filter(|(_, e)| e.hist.as_deref() == Some(s)).map(|(idx, e)| (At { body: b, idx }, e.mid)).collect::<Vec<_>>()).collect();
+                Ok(match at {
+                    Some(p) if l.len() > 1 => l.iter().min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p))).map(|x| x.0).into_iter().collect(),
+                    _ => l.into_iter().map(|x| x.0).collect(),
+                })
+            }
             "face" => {
                 // an open edge of a surface is named after its only face (f2.face#3): its exact name means that one edge,
                 // not every edge around the face of the same base name

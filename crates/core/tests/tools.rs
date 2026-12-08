@@ -348,6 +348,38 @@ fn sketch_remove_redundant() {
     assert!(er.contains(&format!("{big}: conflict: {big} contradicts")) && er.contains("or change"), "{er}");
 }
 
+#[test]
+fn sketch_gaps_named_and_fixed() {
+    let a = A::new("gaps");
+    a.ok("doc_new", json!({"name": "G"}));
+    // a rectangle drawn as four lines whose last end misses the first by 0.01 mm
+    let r = a.ok("sketch", json!({"name": "S", "plane": "XY", "shapes": [{"type": "polyline", "pts": [[0, 0], [20, 0], [20, 10], [0, 10], [0, 0.01]]}]}));
+    let e: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    let gaps: Vec<&Value> = g["analysis"]["near"].as_array().unwrap().iter().filter(|n| n["distance"].as_f64().unwrap() > 0.0).collect();
+    assert_eq!(gaps.len(), 1, "{g}");
+    near(&gaps[0]["distance"], 0.01);
+    assert_eq!(g["analysis"]["open"].as_array().map(|o| o.len()), Some(2), "{g}");
+    let er = a.err("feature_add", json!({"type": "extrude", "params": {"profile": "S", "distance": 5}}));
+    let (first, last) = (format!("{}.a", e[0]), format!("{}.b", e[3]));
+    assert!(er.contains(&format!("ends {first} and {last} are 0.01 mm apart")) || er.contains(&format!("ends {last} and {first} are 0.01 mm apart")), "{er}");
+    assert!(er.contains("sketch_edit {sketch:\"S\", fix:true}"), "{er}");
+    // one call joins the ends; the outline closes and extrudes
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "fix": ["near"]}));
+    let fixed = r["fixed"].as_array().unwrap();
+    assert!(fixed.iter().any(|f| f["type"] == "coincident" && f["of"].as_array().unwrap().contains(&json!(first))), "{r}");
+    assert!(r["analysis"]["open"].is_null() && r["regions"].as_array().is_some_and(|l| l.len() == 1), "{r}");
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "S", "distance": 5}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["size"][0], 20.0);
+    near(&m["size"][2], 5.0);
+    // an end far from everything is named with its coordinates and the end to join it to
+    a.ok("sketch", json!({"name": "T", "plane": "XY", "shapes": [{"type": "polyline", "pts": [[0, 0], [10, 0], [10, 10]]}]}));
+    let er = a.err("feature_add", json!({"type": "extrude", "params": {"profile": "T", "distance": 5}}));
+    assert!(er.contains("meets nothing") && er.contains("at [10, 10]") && er.contains("coincident"), "{er}");
+    assert!(a.err("sketch_edit", json!({"sketch": "S", "fix": "all"})).contains("\"near\""));
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {
@@ -1309,6 +1341,22 @@ fn surfaces_are_offset_and_their_joins_graded() {
 }
 
 #[test]
+fn drawings_name_threaded_holes() {
+    let a = A::new("drawthread");
+    a.ok("doc_new", json!({"name": "Flange"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 60, 12]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[30, 15], [-30, 15]], "thread": "M8x1"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[30, -15]], "screw": "1/4-20 UNC", "fit": "tap"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[-30, -15]], "screw": "M5"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[0, 0]], "screw": "G1/2"}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    for t in ["2x M8x1", "1/4-20 UNC", "\u{2300}5.5", "G1/2"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+    assert!(!svg.contains("\u{2300}7<") && !svg.contains("\u{2300}19<"), "tapped holes keep their drill size off the note");
+}
+
+#[test]
 fn drawings_carry_tolerances_datums_and_a_detail() {
     let a = A::new("drawgdt");
     a.ok("doc_new", json!({"name": "Plate"}));
@@ -1541,4 +1589,68 @@ fn polygon_sides_and_slot_moves_undo_cleanly() {
     assert_eq!(count(&a), oct, "undo the slot");
     a.ok("undo", json!({}));
     assert_eq!(count(&a), hex, "undo the sides");
+}
+
+// --- references keep their history key and signature (decisions/0019)
+
+fn edges_of(a: &A, doc: &str) -> Vec<tenon_kernel::Edge> {
+    let snap = a.e.doc(doc).unwrap().snap();
+    snap.results["root"].state.bodies.iter().flat_map(|b| b.shape.topo().edges.clone()).collect()
+}
+fn param(a: &A, doc: &str, f: &str, k: &str) -> Value {
+    let snap = a.e.doc(doc).unwrap().snap();
+    snap.view.comps["root"].features.iter().find(|x| x.id == f).unwrap().p[k].clone()
+}
+
+#[test]
+fn references_keep_history_key_and_signature() {
+    let a = A::new("pins");
+    let doc = a.ok("doc_new", json!({"name": "D"}))["doc"].as_str().unwrap().to_string();
+    a.ok("params_set", json!({"set": {"t": 5}}));
+    // a "D": both side edges lie between the line and the arc faces and differ only by #1/#2
+    a.ok("sketch", json!({"plane": "XY", "name": "D", "shapes": [{"type": "line", "a": [0, 0], "b": [20, 10]}, {"type": "arc", "a": [20, 10], "mid": [15, -5], "b": [0, 0]}]}));
+    let ex = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "D", "distance": "t"}}))["id"].as_str().unwrap().to_string();
+    let side: Vec<_> = edges_of(&a, &doc).into_iter().filter(|e| e.name.contains('#') && e.hist.is_some()).collect();
+    assert_eq!(side.len(), 2, "{side:?}");
+    let at0 = side.iter().find(|e| e.mid.x.abs() < 1e-6).unwrap().clone();
+    let other = side.iter().find(|e| e.mid.x.abs() > 1.0).unwrap().clone();
+    assert!(at0.hist.as_deref().unwrap().starts_with(&format!("{ex}.")));
+    let fl = a.ok("feature_add", json!({"type": "fillet", "params": {"edges": [at0.name], "r": 1}}))["id"].as_str().unwrap().to_string();
+    // the string became a reference with the history key and the signature of the edge it found
+    let e = param(&a, &doc, &fl, "edges");
+    assert_eq!(e[0]["ref"], json!(at0.name), "{e}");
+    assert_eq!(e[0]["hist"], json!(at0.hist), "{e}");
+    assert_eq!(e[0]["sig"]["len"], json!(5.0), "{e}");
+    assert_eq!(e[0]["sig"]["dir"], json!([0.0, 0.0, 1.0]), "{e}");
+    // a change of size brings the signature up to date
+    a.ok("params_set", json!({"set": {"t": 8}}));
+    assert_eq!(param(&a, &doc, &fl, "edges")[0]["sig"]["len"], json!(8.0));
+    // describe shows the name, not the object
+    let t = a.ok("describe", json!({}))["text"].as_str().unwrap_or_default().to_string();
+    assert!(t.contains(&at0.name), "{t}");
+    // undo takes back an edit even though the engine then pinned the edges it wrote
+    a.ok("feature_edit", json!({"feature": fl, "params": {"edges": [other.name]}}));
+    assert_eq!(param(&a, &doc, &fl, "edges")[0]["hist"], json!(other.hist));
+    a.ok("undo", json!({}));
+    let e = param(&a, &doc, &fl, "edges");
+    assert_eq!(e[0]["ref"], json!(at0.name), "{e}");
+    assert_eq!(e[0]["hist"], json!(at0.hist), "{e}");
+}
+
+#[test]
+fn a_change_that_loses_a_reference_says_so() {
+    let a = A::new("lost");
+    let doc = a.ok("doc_new", json!({"name": "L"}))["doc"].as_str().unwrap().to_string();
+    a.ok("sketch", json!({"plane": "XY", "name": "R", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 30}]}));
+    a.ok("sketch", json!({"plane": "XY", "name": "C", "shapes": [{"type": "circle", "center": [0, 0], "d": 20}]}));
+    let ex = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "R", "distance": 10}}))["id"].as_str().unwrap().to_string();
+    let e = edges_of(&a, &doc).into_iter().find(|e| e.name.ends_with(&format!("|{ex}.end")) && e.mid.x > 39.0).unwrap();
+    let ch = a.ok("feature_add", json!({"type": "chamfer", "params": {"edges": [e.name], "d": 1}}))["id"].as_str().unwrap().to_string();
+    let r = a.ok("feature_edit", json!({"feature": ex, "params": {"profile": "C"}}));
+    let notes = r["references"].as_array().unwrap_or_else(|| panic!("{r}"));
+    let m = notes[0].as_str().unwrap();
+    assert!(m.starts_with(&format!("chamfer {ch}: edge {} is lost (last at [40, 15, 10]); nearest: ", e.name)), "{m}");
+    assert!(m.ends_with("Set edges to the right one."), "{m}");
+    let t = a.ok("describe", json!({}))["text"].as_str().unwrap_or_default().to_string();
+    assert!(t.contains("is lost (last at"), "{t}");
 }
