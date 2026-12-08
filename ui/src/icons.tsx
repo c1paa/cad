@@ -96,7 +96,7 @@ const I: Record<string, [string?, string?, string?]> = {
 const families: [string, string][] = [
   ["profile", "extent_one extent_two extent_sym extent_through extent_face sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
   ["form", "op_new extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
-  ["change", "op_join op_cut op_intersect hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
+  ["change", "op_join op_cut op_intersect hole thread fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
   ["study", "stress motion motion_anim interference continuity curvature zebra measure section"],
   ["assembly", "joint coupling component instance cam reference"],
 ];

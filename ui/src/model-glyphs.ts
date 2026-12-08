@@ -49,6 +49,7 @@ export const solidGlyphs: Readonly<Record<string, Layer[]>> = {
   ],
   loft: [P("M8 5h8l5 13-9 3-9-3Z","steel"), face("M12 6h4l5 12-9 3Z","steelSide"), L("M12 6v15"), P("M8 4h8l1 2-5 2-5-2Z","blueTop"), P("M3 17l9 3 9-3v2l-9 3-9-3Z","steelTop")],
   coil: [flow("M5 6c0-4 14-4 14 0S5 9 5 13s14 3 14 6-14 3-14 0m14-13c0 3-14 3-14 6","blue")],
+  thread: [P("M7 6h10v13c0 2.7-10 2.7-10 0Z","steel"), P("M7 6c0-2.7 10-2.7 10 0s-10 2.7-10 0Z","steelTop"), flow("M5 9.5l14-2M5 12.5l14-2M5 15.5l14-2M5 18.5l14-2","blue")],
   pipe: [P("M3 4h9a8 8 0 0 1 8 8v9h-6v-8a3 3 0 0 0-3-3H3Z","blue"), L("M3 6h8c4 0 7 3 7 8v5"), P("M14 20h6v2h-6Z","blueTop")],
   hole: [
     face("M2 14l5-4h14l-4 4h-3.5c0-2.8-7-2.8-7 0Z","steelTop"),
