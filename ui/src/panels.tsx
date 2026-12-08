@@ -1421,7 +1421,7 @@ function Cam() {
 const GDT = ["flatness", "straightness", "circularity", "cylindricity", "profile_line", "profile_surface", "parallelism", "perpendicularity", "angularity", "position", "concentricity", "symmetry", "runout", "total_runout"];
 /** A drawing sheet with what a workshop needs on it: tolerances, fits, datums, frames, surface finish, a detail. */
 function DrawingDlg() {
-  const o = useSignal<any>({ size: "", projection: "first", section: "", tolerance: "ISO 2768-m", dim_tol: "", hole_fit: "", roughness: "", note: "", author: "", balloons: false, bom_table: false, centerlines: true, hole_positions: true, set: false });
+  const o = useSignal<any>({ size: "", projection: "first", section: "", tolerance: "ISO 2768-m", dim_tol: "", hole_fit: "", roughness: "", note: "", author: "", balloons: false, bom_table: false, centerlines: true, ordinates: true, set: false });
   const datums = useSignal<any[]>([]), gdt = useSignal<any[]>([]), detail = useSignal<any>(null), pages = useSignal<{ title: string; sheet: string; scale: string; svg: string }[]>([]), page = useSignal(0), sym = useSignal("flatness"), val = useSignal(0.05), dat = useSignal("A");
   const face = () => { const f = S.sel.value.find(s => s.kind === "face"); if (!f) S.toast(t("Select a face first")); return f && S.asRef(f); };
   const args = () => {
@@ -1431,7 +1431,7 @@ function DrawingDlg() {
     if (v.balloons) a.balloons = "auto";
     if (v.bom_table) a.bom_table = true;
     if (!v.centerlines) a.centerlines = false;
-    if (!v.hole_positions) a.hole_positions = false;
+    if (!v.ordinates) a.ordinates = false;
     if (v.set) a.set = true;
     if (v.dim_tol) a.dim_tol = isNaN(+v.dim_tol) ? v.dim_tol : +v.dim_tol;
     if (v.roughness) a.roughness = isNaN(+v.roughness) ? v.roughness : +v.roughness;
@@ -1460,7 +1460,7 @@ function DrawingDlg() {
         <div class="fld"><label>{t("Roughness")}, Ra</label>{txt("roughness", ph("3.2"))}</div>
         <div class="fld"><label>{t("Author")}</label>{txt("author")}</div>
         <div class="fld"><label>{t("Note")}</label>{txt("note")}</div>
-        {([["set", t("Set: assembly and every part")], ["balloons", t("Item numbers")], ["bom_table", t("Parts list on the sheet")], ["centerlines", t("Centre lines")], ["hole_positions", t("Hole positions")]] as const).map(([k, l]) => <label class="row"><input type="checkbox" checked={o.value[k]} onChange={e => set(k, e.currentTarget.checked)} /><span>{l}</span></label>)}
+        {([["set", t("Set: assembly and every part")], ["balloons", t("Item numbers")], ["bom_table", t("Parts list on the sheet")], ["centerlines", t("Centre lines")], ["ordinates", t("Sizes from datums")]] as const).map(([k, l]) => <label class="row"><input type="checkbox" checked={o.value[k]} onChange={e => set(k, e.currentTarget.checked)} /><span>{l}</span></label>)}
         <div class="hd">{t("Datums")}</div>
         {datums.value.map((d, i) => <div class="row"><b>{d.label}</b><span class="grow" /><button class="ib" aria-label={t("Delete")} onClick={() => (datums.value = datums.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
         <button class="lnk" onClick={() => { const f = face(); if (f) datums.value = [...datums.value, { label: next, face: f }]; }}>+ {t("Datum")} {next} {t("from selection")}</button>

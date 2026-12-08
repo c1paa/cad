@@ -1721,9 +1721,50 @@ fn assembly_drawing_sets_give_every_part_a_sheet() {
     // a part alone stays one sheet; positions can be turned off
     let one = a.ok("drawing", json!({"component": "base", "set": true}));
     assert!(one["svg"].as_str().unwrap().contains(">65<"));
-    assert!(!a.ok("drawing", json!({"component": "base", "hole_positions": false}))["svg"].as_str().unwrap().contains(">65<"));
+    assert!(!a.ok("drawing", json!({"component": "base", "ordinates": false}))["svg"].as_str().unwrap().contains(">65<"));
     assert!(a.err("drawing", json!({"set": "yes"})).contains("true or false"));
     assert!(a.err("drawing", json!({"path": a.dir.join("x.png")})).contains(".pdf, .svg or .dxf"));
+}
+
+#[test]
+fn part_drawings_give_every_size_once() {
+    let a = A::new("ordinates");
+    a.ok("doc_new", json!({"name": "Bracket"}));
+    let add = |t: &str, p: Value| a.ok("feature_add", json!({"type": t, "params": p}))["id"].as_str().unwrap().to_string();
+    let b = add("box", json!({"size": [80, 50, 10]}));
+    let t = add("box", json!({"size": [15, 50, 40], "op": "join"}));
+    add("box", json!({"at": [-25, 5, 4], "size": [20, 20, 6], "op": "cut"}));
+    add("hole", json!({"on": format!("{b}.top"), "at": [[25, -15], [25, 15]], "d": 6.6}));
+    add("fillet", json!({"edges": [format!("{b}.front|{b}.right"), format!("{b}.back|{b}.right")], "r": 5}));
+    add("chamfer", json!({"edges": [format!("{t}.left|{t}.top")], "d": 2}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_ORD") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    // x: pocket 5..25, the upright 32.5..47.5, holes at 65, overall 80; y: pocket 20..40, holes 10 and 40, overall 50;
+    // z: pocket floor 4, plate 10, top 40
+    for t in ["5", "25", "32.5", "47.5", "65", "80", "20", "50", "4"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+    assert_eq!((n("10"), n("40")), (2, 2), "10 and 40 once as y and once as z");
+    for t in ["2x \u{2300}6.6", "2x R5", "2\u{d7}45\u{b0}"] {
+        assert_eq!(n(t), 1, "note {t}");
+    }
+    // the far end of the chamfer, the fillet ends and the hole edges are said by their notes
+    for t in ["34.5", "38", "75", "61.7", "68.3"] {
+        assert_eq!(n(t), 0, "{t} is not a size of its own");
+    }
+    // a turned part: steps from the bottom, diameters as notes, the one under the shoulder too
+    a.ok("doc_new", json!({"name": "Shaft"}));
+    add("cylinder", json!({"d": 20, "h": 30}));
+    add("cylinder", json!({"d": 12, "h": 20, "at": [0, 0, 30], "op": "join"}));
+    add("cylinder", json!({"d": 8, "h": 10, "at": [0, 0, -10], "op": "join"}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    for t in ["10", "40", "60", "\u{2300}8", "\u{2300}12", "\u{2300}20"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
 }
 
 #[test]
