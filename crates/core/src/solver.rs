@@ -275,6 +275,9 @@ pub struct System {
     pub quick: bool,
     /// the B-splines that `Curve2::BSpline` refers to
     pub splines: Vec<Spline>,
+    /// the sparse linear algebra for every component (`Some(true)`) or for none (`Some(false)`); `None` takes it for
+    /// components of `SPARSE_MIN_VARS` free variables or more. For tests and benchmarks.
+    pub sparse: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -663,7 +666,15 @@ impl System {
         }
     }
 
-    fn rows(&self, which: &[usize], col: &[usize], n: usize) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+    /// Whether a component of `n` free variables takes the sparse path.
+    fn is_sparse(&self, n: usize) -> bool {
+        self.sparse.unwrap_or(n >= SPARSE_MIN_VARS)
+    }
+
+    fn rows(&self, which: &[usize], col: &[usize], n: usize) -> (Jac, Vec<f64>, Vec<usize>) {
+        if self.is_sparse(n) {
+            return self.rows_sparse(which, col, n);
+        }
         let (mut j, mut r, mut own) = (vec![], vec![], vec![]);
         for &i in which {
             let mut l = Loc { vars: [0; W], n: 0 };
@@ -679,7 +690,26 @@ impl System {
                 own.push(self.res[i].1);
             }
         }
-        (j, r, own)
+        (Jac::Dense(j), r, own)
+    }
+
+    /// The rows of `rows` kept sparse: only the entries of the variables each residual touches, by column.
+    fn rows_sparse(&self, which: &[usize], col: &[usize], n: usize) -> (Jac, Vec<f64>, Vec<usize>) {
+        let mut c = Csr { n, ptr: vec![0], idx: vec![], val: vec![] };
+        let (mut r, mut own) = (vec![], vec![]);
+        for &i in which {
+            let mut l = Loc { vars: [0; W], n: 0 };
+            let mut o = [D::c(0.0); 2];
+            let k = self.eval(&self.res[i].0, &mut l, &mut o);
+            for e in &o[..k] {
+                let mut row: Vec<(usize, f64)> = (0..l.n).map(|q| (col[l.vars[q]], e.d[q])).collect();
+                row.sort_by_key(|x| x.0);
+                c.push(&row);
+                r.push(e.v);
+                own.push(self.res[i].1);
+            }
+        }
+        (Jac::Sparse(c), r, own)
     }
 
     pub fn check(&mut self, c: Check) -> usize {
@@ -827,14 +857,19 @@ impl System {
     }
 
     /// Rows of the residuals, and with `anchor` one more row per variable, `w (x - x0)`, owned by nothing.
-    fn rows_a(&self, vars: &[usize], eqs: &[usize], col: &[usize], anchor: Option<(&[f64], f64)>) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+    fn rows_a(&self, vars: &[usize], eqs: &[usize], col: &[usize], anchor: Option<(&[f64], f64)>) -> (Jac, Vec<f64>, Vec<usize>) {
         let n = vars.len();
         let (mut j, mut r, mut own) = self.rows(eqs, col, n);
         if let Some((x0, w)) = anchor {
             for (k, v) in vars.iter().enumerate() {
-                let st = j.len();
-                j.resize(st + n, 0.0);
-                j[st + k] = w;
+                match &mut j {
+                    Jac::Dense(j) => {
+                        let st = j.len();
+                        j.resize(st + n, 0.0);
+                        j[st + k] = w;
+                    }
+                    Jac::Sparse(c) => c.push(&[(k, w)]),
+                }
                 r.push(w * (self.x[*v] - x0[k]));
                 own.push(usize::MAX);
             }
@@ -844,7 +879,7 @@ impl System {
 
     /// Levenberg-Marquardt with minimum-norm steps from the current values. Returns the Jacobian, the residuals and
     /// the owner of each row.
-    fn lm(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize, anchor: Option<(&[f64], f64)>) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+    fn lm(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize, anchor: Option<(&[f64], f64)>) -> (Jac, Vec<f64>, Vec<usize>) {
         let n = vars.len();
         let (mut j, mut r, mut own) = self.rows_a(vars, eqs, col, anchor);
         let mut e = norm2(&r);
@@ -951,6 +986,9 @@ impl System {
     /// `solve_BFGS` in planegcs. Slow near the end, so once the residuals are small the minimum-norm steps finish.
     fn bfgs(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) {
         let n = vars.len();
+        if self.is_sparse(n) {
+            return self.lbfgs(vars, eqs, col, iters);
+        }
         let f = |s: &Self| -> (f64, Vec<f64>) {
             let (j, r, _) = s.rows(eqs, col, n);
             (0.5 * norm2(&r), jt(&j, &r, n))
@@ -1024,6 +1062,83 @@ impl System {
         }
     }
 
+    /// BFGS for large components (decisions/0049): the inverse Hessian is kept as the last ten steps and applied by
+    /// the two-loop recursion instead of as an n × n matrix; the rest as in `bfgs`.
+    fn lbfgs(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) {
+        let n = vars.len();
+        let f = |s: &Self| -> (f64, Vec<f64>) {
+            let (j, r, _) = s.rows(eqs, col, n);
+            (0.5 * norm2(&r), jt(&j, &r, n))
+        };
+        let (mut fx, mut g) = f(self);
+        // (s, y, 1 / sᵀy), oldest first
+        let mut mem: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = Default::default();
+        for _ in 0..300 {
+            *iters += 1;
+            if fx < 1e-16 || !fx.is_finite() || norm2(&g) < 1e-30 {
+                break;
+            }
+            let mut q = g.clone();
+            let mut al = vec![];
+            for (s, y, rho) in mem.iter().rev() {
+                let a = rho * dot(s, &q);
+                q.iter_mut().zip(y).for_each(|(x, y)| *x -= a * y);
+                al.push(a);
+            }
+            if let Some((s, y, _)) = mem.back() {
+                let k = dot(s, y) / norm2(y).max(1e-300);
+                q.iter_mut().for_each(|x| *x *= k);
+            }
+            for ((s, y, rho), a) in mem.iter().zip(al.iter().rev()) {
+                let b = rho * dot(y, &q);
+                q.iter_mut().zip(s).for_each(|(x, s)| *x += (a - b) * s);
+            }
+            let mut d: Vec<f64> = q.iter().map(|x| -x).collect();
+            let mut slope = dot(&g, &d);
+            if slope >= 0.0 {
+                mem.clear();
+                d = g.iter().map(|x| -x).collect();
+                slope = -norm2(&g);
+            }
+            let x0 = self.take(vars);
+            let mut t = 1.0;
+            let mut ok = false;
+            for _ in 0..50 {
+                let x: Vec<f64> = x0.iter().zip(&d).map(|(a, b)| a + t * b).collect();
+                self.put(vars, &x);
+                let (f2, _) = f(self);
+                if f2.is_finite() && f2 <= fx + 1e-4 * t * slope {
+                    ok = true;
+                    break;
+                }
+                t *= 0.5;
+            }
+            if !ok {
+                self.put(vars, &x0);
+                break;
+            }
+            let (f2, g2) = f(self);
+            let s: Vec<f64> = d.iter().map(|x| x * t).collect();
+            let y: Vec<f64> = g2.iter().zip(&g).map(|(a, b)| a - b).collect();
+            let sy = dot(&s, &y);
+            if sy > 1e-12 * norm2(&s).sqrt() * norm2(&y).sqrt() {
+                mem.push_back((s, y, 1.0 / sy));
+                if mem.len() > 10 {
+                    mem.pop_front();
+                }
+            }
+            let gain = (fx - f2) / fx.max(1e-300);
+            (fx, g) = (f2, g2);
+            if gain < 1e-14 {
+                break;
+            }
+        }
+        let (_, r, _) = self.rows(eqs, col, n);
+        if hard(&r) < 1e-3 {
+            self.lm(vars, eqs, col, iters, None);
+        }
+    }
+
     /// Runs one algorithm from the current values and leaves the solver where it ended.
     fn attempt(&mut self, k: usize, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) {
         match METHODS[k] {
@@ -1081,32 +1196,43 @@ impl System {
         let (j, r, own) = self.rows(eqs, col, n);
         let mut err = hard(&r);
         let mut ok = found.is_some();
-        // rank analysis: QR of the transposed Jacobian, one column per residual row, each scaled to length 1
+        // rank analysis of the rows, each scaled to length 1: which variables they fix, which rows depend on others
         let m = r.len();
-        let cols: Vec<Vec<f64>> = (0..m)
-            .map(|i| {
-                let row = &j[i * n..(i + 1) * n];
-                let l = norm2(row).sqrt();
-                if l < 1e-12 {
-                    vec![0.0; n]
-                } else {
-                    row.iter().map(|x| x / l).collect()
-                }
-            })
-            .collect();
-        let qr = Qr::new(cols, n, 1e-6);
-        rep.dof += n - qr.rank;
-        let reach = qr.reach();
+        let (rank, determined, deps) = match &j {
+            Jac::Dense(j) => {
+                // QR of the transposed Jacobian, one column per residual row
+                let cols: Vec<Vec<f64>> = (0..m)
+                    .map(|i| {
+                        let row = &j[i * n..(i + 1) * n];
+                        let l = norm2(row).sqrt();
+                        if l < 1e-12 {
+                            vec![0.0; n]
+                        } else {
+                            row.iter().map(|x| x / l).collect()
+                        }
+                    })
+                    .collect();
+                let qr = Qr::new(cols, n, 1e-6);
+                let det: Vec<bool> = qr.reach().iter().map(|x| *x > 1.0 - 1e-6).collect();
+                let deps: Vec<(usize, Vec<(usize, f64)>)> =
+                    (qr.rank..m).map(|p| (qr.piv[p], qr.combination(p).into_iter().enumerate().map(|(q, x)| (qr.piv[q], x)).collect())).collect();
+                (qr.rank, det, deps)
+            }
+            Jac::Sparse(c) => {
+                let e = Elim::new(c, 1e-6);
+                (e.rank(), e.determined(), (0..e.dep.len()).map(|k| (e.dep[k].0, e.combination(k))).collect())
+            }
+        };
+        rep.dof += n - rank;
         for (k, v) in vars.iter().enumerate() {
-            rep.determined[*v] = reach[k] > 1.0 - 1e-6;
+            rep.determined[*v] = determined[k];
         }
         // every dependent row and the independent rows it is made of form a group of constraints
         let mut groups: Vec<Vec<usize>> = vec![];
-        for p in qr.rank..m {
-            let c = qr.combination(p);
-            let big = c.iter().map(|x| x.abs()).fold(0.0, f64::max);
-            let mut g: Vec<usize> = vec![own[qr.piv[p]]];
-            g.extend(c.iter().enumerate().filter(|(_, x)| x.abs() > 1e-8 * big && x.abs() > 1e-12).map(|(q, _)| own[qr.piv[q]]));
+        for (p, c) in deps {
+            let big = c.iter().map(|x| x.1.abs()).fold(0.0, f64::max);
+            let mut g: Vec<usize> = vec![own[p]];
+            g.extend(c.iter().filter(|(_, x)| x.abs() > 1e-8 * big && x.abs() > 1e-12).map(|(q, _)| own[*q]));
             g.sort();
             g.dedup();
             if !groups.contains(&g) {
@@ -1173,7 +1299,21 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// Jᵀ r for J with `n` columns.
-fn jt(j: &[f64], r: &[f64], n: usize) -> Vec<f64> {
+fn jt(j: &Jac, r: &[f64], n: usize) -> Vec<f64> {
+    match j {
+        Jac::Dense(j) => jt_dense(j, r, n),
+        Jac::Sparse(c) => {
+            let mut g = vec![0.0; n];
+            for (p, rp) in r.iter().enumerate() {
+                let (idx, val) = c.row(p);
+                idx.iter().zip(val).for_each(|(k, v)| g[*k] += v * rp);
+            }
+            g
+        }
+    }
+}
+
+fn jt_dense(j: &[f64], r: &[f64], n: usize) -> Vec<f64> {
     let mut g = vec![0.0; n];
     for (p, rp) in r.iter().enumerate() {
         if *rp != 0.0 {
@@ -1184,8 +1324,16 @@ fn jt(j: &[f64], r: &[f64], n: usize) -> Vec<f64> {
 }
 
 /// J v for J with `m` rows and `n` columns.
-fn jv(j: &[f64], v: &[f64], m: usize, n: usize) -> Vec<f64> {
-    (0..m).map(|p| dot(&j[p * n..(p + 1) * n], v)).collect()
+fn jv(j: &Jac, v: &[f64], m: usize, n: usize) -> Vec<f64> {
+    match j {
+        Jac::Dense(j) => (0..m).map(|p| dot(&j[p * n..(p + 1) * n], v)).collect(),
+        Jac::Sparse(c) => (0..m)
+            .map(|p| {
+                let (idx, val) = c.row(p);
+                idx.iter().zip(val).map(|(k, x)| x * v[*k]).sum()
+            })
+            .collect(),
+    }
 }
 
 fn norm2(r: &[f64]) -> f64 {
@@ -1320,7 +1468,14 @@ impl Qr {
 }
 
 /// Minimum-norm or least-squares step of J dx = r, whichever system is smaller.
-fn step(j: &[f64], r: &[f64], n: usize, lam: f64) -> Vec<f64> {
+fn step(j: &Jac, r: &[f64], n: usize, lam: f64) -> Vec<f64> {
+    match j {
+        Jac::Dense(j) => step_dense(j, r, n, lam),
+        Jac::Sparse(c) => step_sparse(c, r, lam),
+    }
+}
+
+fn step_dense(j: &[f64], r: &[f64], n: usize, lam: f64) -> Vec<f64> {
     let m = r.len();
     if m <= n {
         let mut a = vec![0.0; m * m];
@@ -1391,6 +1546,255 @@ fn chol(mut a: Vec<f64>, mut b: Vec<f64>, n: usize, lam: f64) -> Vec<f64> {
         b[i] = s / a[i * n + i];
     }
     b
+}
+
+/// Components with at least this many free variables are solved and analysed with sparse linear algebra
+/// (decisions/0006, 0049); smaller ones keep the dense code: as fast there, and their answers stay exactly as they were.
+pub const SPARSE_MIN_VARS: usize = 60;
+
+/// The Jacobian of a component: dense rows of `n` for a small one, sparse rows for a large one.
+enum Jac {
+    Dense(Vec<f64>),
+    Sparse(Csr),
+}
+
+/// A sparse matrix by rows, the entries of each row sorted by column.
+#[derive(Clone)]
+struct Csr {
+    /// columns
+    n: usize,
+    ptr: Vec<usize>,
+    idx: Vec<usize>,
+    val: Vec<f64>,
+}
+
+impl Csr {
+    fn push(&mut self, row: &[(usize, f64)]) {
+        for (k, v) in row {
+            self.idx.push(*k);
+            self.val.push(*v);
+        }
+        self.ptr.push(self.idx.len());
+    }
+    fn rows(&self) -> usize {
+        self.ptr.len() - 1
+    }
+    fn row(&self, p: usize) -> (&[usize], &[f64]) {
+        let (a, b) = (self.ptr[p], self.ptr[p + 1]);
+        (&self.idx[a..b], &self.val[a..b])
+    }
+    /// Jᵀ r
+    fn tmul(&self, r: &[f64]) -> Vec<f64> {
+        let mut g = vec![0.0; self.n];
+        for (p, rp) in r.iter().enumerate() {
+            let (idx, val) = self.row(p);
+            idx.iter().zip(val).for_each(|(k, v)| g[*k] += v * rp);
+        }
+        g
+    }
+    /// The transposed matrix, again by rows.
+    fn t(&self) -> Csr {
+        let m = self.rows();
+        let mut ptr = vec![0; self.n + 1];
+        self.idx.iter().for_each(|k| ptr[k + 1] += 1);
+        (0..self.n).for_each(|k| ptr[k + 1] += ptr[k]);
+        let (mut idx, mut val) = (vec![0; self.idx.len()], vec![0.0; self.idx.len()]);
+        let mut at = ptr.clone();
+        for p in 0..m {
+            let (i, v) = self.row(p);
+            for (k, x) in i.iter().zip(v) {
+                idx[at[*k]] = p;
+                val[at[*k]] = *x;
+                at[*k] += 1;
+            }
+        }
+        Csr { n: m, ptr, idx, val }
+    }
+}
+
+/// The step of `step` for a sparse Jacobian: the same normal equations, J Jᵀ y = r with dx = Jᵀ y when there are no
+/// more rows than variables, Jᵀ J dx = Jᵀ r otherwise, with the same damping, by the sparse Cholesky of `faer`.
+/// A factorisation that fails (the matrix is not positive enough) is tried again with a hundred times more damping.
+fn step_sparse(c: &Csr, r: &[f64], lam: f64) -> Vec<f64> {
+    use faer::linalg::solvers::Solve;
+    use faer::sparse::{SparseColMat, Triplet};
+    let ct = c.t();
+    let small = c.rows() <= c.n;
+    // the Gram matrix of the rows of `a`: (a aᵀ)[p][q] = Σ a[p][x] a[q][x], the columns of `a` being the rows of `at`
+    let (a, at) = if small { (c, &ct) } else { (&ct, c) };
+    let k = a.rows();
+    let (mut acc, mut on, mut list) = (vec![0.0; k], vec![false; k], vec![]);
+    let (mut tri, mut diag) = (vec![], vec![0usize; k]);
+    for p in 0..k {
+        on[p] = true;
+        list.push(p);
+        let (i, v) = a.row(p);
+        for (x, vx) in i.iter().zip(v) {
+            let (iq, wq) = at.row(*x);
+            for (q, w) in iq.iter().zip(wq) {
+                if *q <= p {
+                    if !on[*q] {
+                        on[*q] = true;
+                        list.push(*q);
+                    }
+                    acc[*q] += vx * w;
+                }
+            }
+        }
+        for q in list.drain(..) {
+            if q == p {
+                diag[p] = tri.len();
+            }
+            tri.push(Triplet::new(p, q, acc[q]));
+            acc[q] = 0.0;
+            on[q] = false;
+        }
+    }
+    let dmax = diag.iter().map(|d| tri[*d].val).fold(0.0, f64::max).max(1e-12);
+    let b: Vec<f64> = if small { r.to_vec() } else { c.tmul(r) };
+    let mut damp = lam + 1e-13;
+    for _ in 0..5 {
+        let mut t = tri.clone();
+        diag.iter().for_each(|d| t[*d].val += damp * dmax);
+        let llt = SparseColMat::<usize, f64>::try_new_from_triplets(k, k, &t).ok().and_then(|m| m.sp_cholesky(faer::Side::Lower).ok());
+        if let Some(llt) = llt {
+            let mut y = faer::Mat::<f64>::from_fn(k, 1, |i, _| b[i]);
+            llt.solve_in_place(y.as_mut());
+            let y: Vec<f64> = (0..k).map(|i| y[(i, 0)]).collect();
+            return if small { c.tmul(&y) } else { y };
+        }
+        damp *= 100.0;
+    }
+    vec![0.0; c.n]
+}
+
+/// Gaussian elimination of sparse rows for the rank analysis of a large component (decisions/0049): the rows, each
+/// scaled to length 1, are taken in order; one that the earlier independent rows reduce to nothing (left shorter than
+/// `tol`) depends on them, any other becomes independent with its largest entry as the pivot. Faer's sparse QR is not
+/// rank-revealing, so this takes the place of the pivoted dense QR of `Qr` and gives the same answers.
+struct Elim {
+    n: usize,
+    /// the independent rows reduced: pivot column, pivot value, entries by column (the pivot among them)
+    u: Vec<(usize, f64, Vec<(usize, f64)>)>,
+    /// the row each independent one came from
+    ind: Vec<usize>,
+    /// how each independent row was reduced: (earlier independent row, multiplier)
+    l: Vec<Vec<(usize, f64)>>,
+    /// the dependent rows and their multipliers over the independent ones
+    dep: Vec<(usize, Vec<(usize, f64)>)>,
+    /// per column: the independent row it is the pivot of, or `usize::MAX`
+    owner: Vec<usize>,
+}
+
+impl Elim {
+    fn new(c: &Csr, tol: f64) -> Elim {
+        let n = c.n;
+        let mut e = Elim { n, u: vec![], ind: vec![], l: vec![], dep: vec![], owner: vec![usize::MAX; n] };
+        let (mut w, mut on, mut nz) = (vec![0.0; n], vec![false; n], vec![]);
+        for p in 0..c.rows() {
+            let (idx, val) = c.row(p);
+            let len = norm2(val).sqrt();
+            let mut heap = std::collections::BinaryHeap::new();
+            if len >= 1e-12 {
+                for (k, v) in idx.iter().zip(val) {
+                    w[*k] = v / len;
+                    on[*k] = true;
+                    nz.push(*k);
+                    if e.owner[*k] != usize::MAX {
+                        heap.push(std::cmp::Reverse(e.owner[*k]));
+                    }
+                }
+            }
+            // earlier independent rows first: each has no entries in the pivot columns of those before it
+            let mut mult = vec![];
+            while let Some(std::cmp::Reverse(i)) = heap.pop() {
+                let (pc, pv, row) = &e.u[i];
+                let f = w[*pc] / pv;
+                if f == 0.0 {
+                    continue;
+                }
+                mult.push((i, f));
+                for (k, v) in row {
+                    if !on[*k] {
+                        on[*k] = true;
+                        nz.push(*k);
+                        if e.owner[*k] != usize::MAX {
+                            heap.push(std::cmp::Reverse(e.owner[*k]));
+                        }
+                    }
+                    w[*k] -= f * v;
+                }
+                w[*pc] = 0.0;
+            }
+            let left: Vec<usize> = nz.iter().copied().filter(|k| e.owner[*k] == usize::MAX).collect();
+            let rest = left.iter().map(|k| w[*k] * w[*k]).sum::<f64>().sqrt();
+            if rest <= tol {
+                e.dep.push((p, mult));
+            } else {
+                let big = left.iter().map(|k| w[*k].abs()).fold(0.0, f64::max);
+                let pc = *left.iter().find(|k| w[**k].abs() == big).unwrap();
+                let mut row: Vec<(usize, f64)> = left.iter().filter(|k| w[**k].abs() > 1e-15 * big).map(|k| (*k, w[*k])).collect();
+                row.sort_by_key(|x| x.0);
+                e.owner[pc] = e.u.len();
+                e.u.push((pc, w[pc], row));
+                e.ind.push(p);
+                e.l.push(mult);
+            }
+            for k in nz.drain(..) {
+                w[k] = 0.0;
+                on[k] = false;
+            }
+        }
+        e
+    }
+
+    fn rank(&self) -> usize {
+        self.u.len()
+    }
+
+    /// The coefficients that make the k-th dependent row from the original independent rows: with A = L U for the
+    /// independent rows, a = mᵀ U = mᵀ L⁻¹ A, so the coefficients solve Lᵀ c = m.
+    fn combination(&self, k: usize) -> Vec<(usize, f64)> {
+        let mut c = vec![0.0; self.rank()];
+        self.dep[k].1.iter().for_each(|(i, f)| c[*i] = *f);
+        for i in (0..self.rank()).rev() {
+            if c[i] != 0.0 {
+                for (j, f) in &self.l[i] {
+                    c[*j] -= f * c[i];
+                }
+            }
+        }
+        c.iter().enumerate().filter(|x| *x.1 != 0.0).map(|(i, x)| (self.ind[i], *x)).collect()
+    }
+
+    /// Per column: the rows fix that variable. The null space is written over the free columns (those that are no
+    /// pivot) by back substitution; a variable is fixed when it does not depend on them, as `Qr::reach` near 1.
+    fn determined(&self) -> Vec<bool> {
+        let n = self.n;
+        let mut nul: Vec<Vec<(usize, f64)>> = (0..n).map(|k| if self.owner[k] == usize::MAX { vec![(k, 1.0)] } else { vec![] }).collect();
+        let (mut acc, mut on, mut list) = (vec![0.0; n], vec![false; n], vec![]);
+        for (pc, pv, row) in self.u.iter().rev() {
+            for (k, v) in row.iter().filter(|x| x.0 != *pc) {
+                for (f, x) in &nul[*k] {
+                    if !on[*f] {
+                        on[*f] = true;
+                        list.push(*f);
+                    }
+                    acc[*f] -= v * x / pv;
+                }
+            }
+            let mut out = vec![];
+            for f in list.drain(..) {
+                if acc[f].abs() > 1e-12 {
+                    out.push((f, acc[f]));
+                }
+                acc[f] = 0.0;
+                on[f] = false;
+            }
+            nul[*pc] = out;
+        }
+        (0..n).map(|k| self.owner[k] != usize::MAX && nul[k].iter().map(|x| x.1 * x.1).sum::<f64>() < 1e-6).collect()
+    }
 }
 
 #[cfg(test)]
@@ -1798,5 +2202,112 @@ mod tests {
             last = s.val(u);
         }
         assert!(s.pt(p)[0] > 12.0, "{:?}", s.pt(p));
+    }
+
+    /// `k` rectangles 20 × 12 linked into one component, as `examples/big_sketch.rs` draws them, a little off: each
+    /// placed from its left or lower neighbour. Every 5th repeats a constraint (parallel sides); every 4th has no
+    /// height (one degree of freedom); with `conflict` the 7th and the 23rd get diagonals that cannot hold.
+    fn grid(k: usize, conflict: bool) -> System {
+        let mut s = System::default();
+        let o = fixed(&mut s, [0., 0.]);
+        let cols = (k as f64).sqrt().ceil() as usize;
+        let mut corner = vec![];
+        for i in 0..k {
+            let (x, y) = ((i % cols) as f64 * 30.0, (i / cols) as f64 * 20.0);
+            let w = |j: usize| ((i * 7 + j * 13) % 11) as f64 * 0.05 - 0.25;
+            let p: Vec<Pt> = [[x, y], [x + 20.0, y], [x + 20.0, y + 12.0], [x, y + 12.0]].iter().enumerate().map(|(j, q)| s.point([q[0] + w(j), q[1] - w(j + 1)])).collect();
+            let add = |s: &mut System, r: Res| {
+                let o = s.res.len();
+                s.add(r, o);
+            };
+            add(&mut s, Res::EqY(p[0], p[1]));
+            add(&mut s, Res::EqX(p[1], p[2]));
+            add(&mut s, Res::EqY(p[2], p[3]));
+            add(&mut s, Res::EqX(p[3], p[0]));
+            add(&mut s, Res::Dist(p[0], p[1], 20.0));
+            if i % 4 != 1 {
+                add(&mut s, Res::Dist(p[1], p[2], 12.0));
+            }
+            if i == 0 {
+                add(&mut s, Res::EqX(o, p[0]));
+                add(&mut s, Res::EqY(o, p[0]));
+            } else if i % cols > 0 {
+                add(&mut s, Res::EqY(corner[i - 1], p[0]));
+                add(&mut s, Res::DistX(corner[i - 1], p[0], 30.0));
+            } else {
+                add(&mut s, Res::EqX(corner[i - cols], p[0]));
+                add(&mut s, Res::DistY(corner[i - cols], p[0], 20.0));
+            }
+            if i % 5 == 2 {
+                add(&mut s, Res::Parallel(p[0], p[1], p[2], p[3]));
+            }
+            if conflict && (i == 7 || i == 23) {
+                add(&mut s, Res::Dist(p[0], p[2], 25.0));
+            }
+            corner.push(p[0]);
+        }
+        s
+    }
+
+    #[test]
+    fn dense_and_sparse_paths_agree() {
+        for conflict in [false, true] {
+            let mut dense = grid(40, conflict);
+            let mut sparse = dense.clone();
+            dense.sparse = Some(false);
+            sparse.sparse = Some(true);
+            let (a, b) = (dense.solve(), sparse.solve());
+            let sorted = |g: &Vec<Vec<usize>>| {
+                let mut g = g.clone();
+                g.sort();
+                g
+            };
+            assert_eq!(a.solved, !conflict, "{a:?}");
+            assert_eq!((a.solved, a.dof, &a.redundant, &a.conflicting, &a.suggest), (b.solved, b.dof, &b.redundant, &b.conflicting, &b.suggest), "{conflict}");
+            assert_eq!(sorted(&a.groups), sorted(&b.groups), "{conflict}");
+            assert_eq!(a.determined, b.determined, "{conflict}");
+            if !conflict {
+                assert!(a.dof == 10 && a.redundant.len() == 8, "{a:?}");
+                assert!(dense.x.iter().zip(&sparse.x).all(|(p, q)| (p - q).abs() < 1e-6));
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_step_and_rank_on_small_systems() {
+        // every test sketch of this module through the sparse path: the same answers as the dense one
+        let mut s = System::default();
+        let p = rectangle(&mut s, [0.0, 0.0]);
+        s.add(Res::Parallel(p[0], p[1], p[2], p[3]), 6);
+        s.add(Res::Dist(p[3], p[2], 25.0), 7);
+        let mut t = s.clone();
+        t.sparse = Some(true);
+        let (a, b) = (s.solve(), t.solve());
+        assert_eq!(format!("{:?}", (a.solved, a.dof, &a.redundant, &a.conflicting, &a.groups, &a.suggest)), format!("{:?}", (b.solved, b.dof, &b.redundant, &b.conflicting, &b.groups, &b.suggest)));
+        let mut c = chain(&[[12., 3.], [20., 9.], [25., 20.], [20., 30.], [10., 35.]]);
+        c.sparse = Some(true);
+        let r = c.solve();
+        assert!(r.solved && r.dof == 0, "{r:?}");
+    }
+
+    /// Where the sparse path starts to pay: `cargo test --release -p tenon-core --lib sparse_threshold -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn sparse_threshold() {
+        for k in [5, 10, 20, 30, 40, 50, 60, 80] {
+            let t: Vec<f64> = [false, true]
+                .iter()
+                .map(|sp| {
+                    let mut s = grid(k, false);
+                    s.sparse = Some(*sp);
+                    let t = std::time::Instant::now();
+                    for _ in 0..10 {
+                        s.clone().solve();
+                    }
+                    t.elapsed().as_secs_f64() * 100.0
+                })
+                .collect();
+            println!("{:4} variables: dense {:8.2} ms, sparse {:8.2} ms", 8 * k, t[0], t[1]);
+        }
     }
 }
