@@ -477,6 +477,114 @@ pub fn external(st: &State, fr: &Frame, v: &Value) -> R<Curve> {
     st.bodies[a.body].shape.project_edge(a.idx, fr)
 }
 
+/// Bodies that `to_body` names: solids only, since the pieces of the long prism are told apart by being inside them.
+fn to_body_stops(st: &State, v: &Value) -> R<Vec<usize>> {
+    if v.is_null() || v.as_array().is_some_and(|a| a.is_empty()) {
+        return Err("extent to_body needs 'to_body': the body that stops the extrusion, for example \"to_body\": \"f2/1\"".into());
+    }
+    let l = st.bodies_of(v)?;
+    if let Some(i) = l.iter().find(|i| !st.bodies[**i].solid()) {
+        return Err(format!("'{}' is not a solid: stitch it into a solid first, or use extent \"to\" with one of its faces", st.bodies[*i].name));
+    }
+    Ok(l)
+}
+
+/// Extrusion up to the surface of bodies, for the extents `next` and `to_body` (decisions/0030). A long prism is split by the
+/// bodies (moved by `offset` along the extrusion); the pieces that begin at the profile are the tool. For a cut with `next`
+/// the pieces of the first layer of material behind them are added, so the cut ends where the whole profile is out of it.
+struct UpTo<'a> {
+    id: &'a str,
+    n: DVec3,
+    start: f64,
+    taper: f64,
+    l: f64,
+    offset: f64,
+    cut: bool,
+    next: bool,
+}
+
+impl UpTo<'_> {
+    fn run(&self, st: &State, base: &Shape, pts: &[DVec3], dir: DVec3, may_flip: bool, stops: &[usize]) -> R<Vec<Shape>> {
+        if let Some(t) = self.towards(st, base, pts, dir, stops)? {
+            return Ok(t);
+        }
+        if may_flip {
+            if let Some(t) = self.towards(st, base, pts, -dir, stops)? {
+                return Ok(t);
+            }
+        }
+        Err(if self.next {
+            "nothing in front of the profile; use through or a distance".into()
+        } else {
+            let names: Vec<&str> = stops.iter().map(|i| st.bodies[*i].name.as_str()).collect();
+            format!("the extrusion does not reach body '{}' on either side of the profile; check the profile and the body, or use through or a distance", names.join("', '"))
+        })
+    }
+
+    /// The tool going in `dir`, or None when no body is in the way.
+    fn towards(&self, st: &State, base: &Shape, pts: &[DVec3], dir: DVec3, stops: &[usize]) -> R<Option<Vec<Shape>>> {
+        use tenon_kernel::Kind;
+        let long = base.prism(dir * self.l, self.taper, self.id)?;
+        let common = |a: &Shape, b: &Shape| -> f64 {
+            if !overlap(a, b, 1e-6) {
+                return 0.0;
+            }
+            Shape::boolean(BoolOp::Intersect, &[a.clone()], &[b.clone()], false).map_or(0.0, |x| x.props().volume)
+        };
+        let mv = Xf::translate(dir * self.offset);
+        let mut walls = vec![];
+        for i in stops {
+            let s = if self.offset != 0.0 { st.bodies[*i].shape.transform(&mv)? } else { st.bodies[*i].shape.clone() };
+            if common(&long, &s) > 1e-9 {
+                walls.push(s);
+            }
+        }
+        if walls.is_empty() {
+            return Ok(None);
+        }
+        let pieces = long.split(&walls, &format!("{}.end", self.id))?.solids()?;
+        let inside: Vec<bool> = pieces
+            .iter()
+            .map(|q| {
+                let v = q.props().volume;
+                walls.iter().any(|w| common(q, w) > 0.5 * v)
+            })
+            .collect();
+        let mut keep: Vec<usize> = (0..pieces.len()).filter(|k| pts.iter().any(|x| pieces[*k].contains(*x + self.n * self.start + dir * 1e-3))).collect();
+        if keep.is_empty() {
+            return Err("the extrusion could not find where the profile starts; check that the profile is a closed region".into());
+        }
+        let touching = |a: &Shape, b: &Shape| Shape::distance(a, Kind::Body, 0, b, Kind::Body, 0).is_ok_and(|d| d.0 < 1e-6);
+        let in_material = keep.iter().any(|k| inside[*k]);
+        if self.cut && self.next {
+            if !in_material {
+                // from empty space: through the first layer of material that the empty piece leads into
+                let layer: Vec<usize> = (0..pieces.len()).filter(|k| inside[*k] && keep.iter().any(|s| touching(&pieces[*k], &pieces[*s]))).collect();
+                if layer.is_empty() {
+                    return Ok(None);
+                }
+                keep.extend(layer);
+            }
+        } else if in_material {
+            return Err(if self.cut {
+                "the profile starts inside the body that should stop the cut; move the profile out of it, or use reverse".into()
+            } else {
+                "the profile starts inside a body, so there is no empty space to fill up to the next one; use reverse, or a cut".into()
+            });
+        }
+        // a part of the profile that meets nothing runs on to the end of the long prism
+        let far = Shape::plane_face(&Frame::from_normal(pts[0] + self.n * self.start + dir * self.l, dir), self.l * 4.0)?;
+        if keep.iter().any(|k| !inside[*k] && touching(&pieces[*k], &far)) {
+            return Err(if self.next {
+                "part of the profile has nothing in front of it, so the extrusion would never end; use through or a distance, or make the profile fit the body in front".into()
+            } else {
+                "part of the profile misses the body to_body, so the extrusion would never end there; make the profile fit the body, or use through or a distance".into()
+            });
+        }
+        Ok(Some(keep.into_iter().map(|k| pieces[k].clone()).collect()))
+    }
+}
+
 /// Plane of a sketch feature.
 pub fn sketch_frame(st: &State, p: &Map<String, Value>, scope: &Scope) -> R<Frame> {
     let fr = st.plane(&resolve(scope, p.get("plane").unwrap_or(&Value::Null)))?;
@@ -594,12 +702,23 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                         vec![shift(start)?.prism(n * l * sign, taper, id)?]
                     }
                 }
+                "next" | "to_body" => {
+                    let off = p.num("offset")?;
+                    let stops: Vec<usize> = if ext == "next" { (0..st.bodies.len()).filter(|i| st.bodies[*i].solid()).collect() } else { to_body_stops(st, &p.raw("to_body"))? };
+                    let base = shift(start)?;
+                    let up = UpTo { id, n, start, taper, l, offset: off, cut: op == Some(BoolOp::Cut), next: ext == "next" };
+                    up.run(st, &base, &pr.pts, n * sign, !rev, &stops)?
+                }
                 _ => {
                     let a = st.faces(&p.raw("to"))?[0];
                     let t = st.topo(a.body);
                     let dir = if (t.faces[a.idx].center - pr.pts[0]).dot(n) >= 0.0 { n } else { -n };
                     let long = shift(start)?.prism(dir * l, taper, id)?;
-                    let cutter = st.bodies[a.body].shape.surface_of(a.idx, l * 4.0)?;
+                    let mut cutter = st.bodies[a.body].shape.surface_of(a.idx, l * 4.0)?;
+                    let off = p.num("offset")?;
+                    if off != 0.0 {
+                        cutter = cutter.transform(&Xf::translate(dir * off))?;
+                    }
                     let pieces = long.split(&[cutter], &format!("{id}.end"))?.solids()?;
                     if pieces.len() < 2 {
                         return Err(format!("the extrusion does not reach face '{}'", t.faces[a.idx].name));
@@ -1189,9 +1308,11 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 st.bodies[b].shape = st.bodies[b].shape.transform(&Xf::scale(o, s))?;
             }
         }
-        "mirror" | "pattern_linear" | "pattern_circular" => {
+        "mirror" | "pattern_linear" | "pattern_circular" | "pattern_points" | "pattern_path" => {
             let mut xs: Vec<(String, Xf)> = vec![];
             match f.ty.as_str() {
+                "pattern_points" => xs = points_copies(st, &p, id)?,
+                "pattern_path" => xs = path_copies(st, &p, id)?,
                 "mirror" => {
                     let m = st.plane(&p.raw("plane"))?;
                     xs.push((format!("{id}.m"), Xf::mirror(m.o, m.z)));
@@ -1452,6 +1573,304 @@ fn add_surface(st: &mut State, id: &str, shape: &Shape, name: &str) {
     let k = st.bodies.iter().filter(|b| b.by == id).count() + 1;
     let name = if name.is_empty() { format!("Surface{}", st.made) } else { name.to_string() };
     st.bodies.push(Body { id: format!("{id}/{k}"), name, shape: shape.clone(), by: id.into(), mesh: false, reference: false, surface: true });
+}
+
+/// Centre of the box around what a pattern repeats: the shapes of its features, or its bodies.
+fn pattern_centre(st: &State, p: &P) -> R<DVec3> {
+    let mut shapes: Vec<&Shape> = vec![];
+    let feats = p.raw("features");
+    let ids: Vec<String> = match &feats {
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str()).map(|s| st.fid(s).to_string()).collect(),
+        Value::String(s) => vec![st.fid(s).to_string()],
+        _ => vec![],
+    };
+    for q in &ids {
+        if let Some(t) = st.tools.get(q) {
+            shapes.extend(t.shapes.iter());
+        }
+    }
+    let bodies = if ids.is_empty() && p.has("bodies") { st.bodies_of(&p.raw("bodies"))? } else { vec![] };
+    shapes.extend(bodies.iter().map(|b| &st.bodies[*b].shape));
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = DVec3::splat(f64::NEG_INFINITY);
+    for s in shapes {
+        let pr = s.props();
+        lo = lo.min(pr.min);
+        hi = hi.max(pr.max);
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return Err("give 'features' that add or remove a shape, or 'bodies', to repeat".into());
+    }
+    Ok((lo + hi) / 2.0)
+}
+
+/// Turns direction `a` onto `b` about the point `o` by the shortest way; `side` is the axis when they are opposite.
+fn turn(o: DVec3, a: DVec3, b: DVec3, side: DVec3) -> Xf {
+    let (a, b) = (a.normalize(), b.normalize());
+    let c = a.dot(b).clamp(-1.0, 1.0);
+    let ax = a.cross(b);
+    if ax.length() > 1e-9 {
+        return Xf::rotate(o, ax, c.acos().to_degrees());
+    }
+    if c > 0.0 {
+        return Xf::IDENTITY;
+    }
+    let s = side - a * side.dot(a);
+    let s = if s.length() > 1e-9 { s } else { a.any_orthonormal_vector() };
+    Xf::rotate(o, s, 180.0)
+}
+
+/// Points of a sketch that mark copies: its points and the centres of its circles and arcs.
+fn sketch_marks(k: &SketchOut) -> Vec<DVec3> {
+    let mut out = vec![];
+    for e in &k.solved.ents {
+        let q = match e.ty.as_str() {
+            "point" => e.points["p"],
+            "circle" => e.points["c"],
+            _ => continue,
+        };
+        if q == [0.0, 0.0] && e.ty == "point" && e.external {
+            continue;
+        }
+        out.push(k.frame.at(q[0], q[1]));
+    }
+    out
+}
+
+/// Copies of `pattern_points`: one per point, moved there from where the original sits (decisions/0030).
+fn points_copies(st: &State, p: &P, id: &str) -> R<Vec<(String, Xf)>> {
+    let v = p.raw("points");
+    // each point with the plane of its sketch, when it has one
+    let mut pts: Vec<(DVec3, Option<Frame>)> = vec![];
+    let sketch_of = |s: &str| st.sketches.get(st.fid(s.split_once('.').map_or(s, |x| x.0))).map(|k| k.frame);
+    if let Some(s) = v.as_str().filter(|s| st.sketches.contains_key(st.fid(s))) {
+        let k = st.sketch(s)?;
+        pts.extend(sketch_marks(k).into_iter().map(|q| (q, Some(k.frame))));
+        if pts.is_empty() {
+            return Err(format!("sketch {s} has no points or circles to mark the copies; draw points where they go"));
+        }
+    } else {
+        let list: Vec<Value> = match &v {
+            Value::Array(a) if a.len() == 3 && a.iter().all(|x| x.is_number()) => vec![v.clone()],
+            Value::Array(a) => a.clone(),
+            Value::String(_) => vec![v.clone()],
+            _ => return Err("'points' must be a sketch or a list of points such as [\"f4.e3\", \"f4.e5.c\", [x,y,z]]".into()),
+        };
+        for q in &list {
+            let at = st.point(q).map_err(|e| match q.as_str() {
+                Some(s) if !s.contains('.') || s.split_once('.').is_some_and(|x| !st.sketches.contains_key(st.fid(x.0)) && x.0.starts_with('e')) => {
+                    format!("{e}. A sketch point is written with its sketch: \"f4.{s}\"")
+                }
+                _ => e,
+            })?;
+            pts.push((at, q.as_str().and_then(sketch_of)));
+        }
+    }
+    if pts.is_empty() {
+        return Err("'points' is empty: give a sketch or a list of points".into());
+    }
+    let sketch = p.str("align") == "sketch";
+    let given = p.has("from");
+    let r = if given { st.point(&p.raw("from")).map_err(|e| format!("from: {e}"))? } else { pattern_centre(st, p)? };
+    let base = if sketch {
+        if !p.has("base_plane") {
+            return Err("align \"sketch\" needs 'base_plane': the plane or flat face the original was made on, for example \"base_plane\": \"f2.end\"".into());
+        }
+        Some(st.plane(&p.raw("base_plane")).map_err(|e| format!("base_plane: {e}"))?)
+    } else {
+        None
+    };
+    let size = {
+        let (lo, hi) = st.bounds();
+        (hi - lo).length().max(1.0)
+    };
+    let mut out = vec![];
+    for (q, fr) in pts {
+        let x = match (&base, fr) {
+            (Some(b), Some(k)) => {
+                // the original's point on its plane goes to the point, its plane onto the sketch plane
+                let r0 = r - b.z * (r - b.o).dot(b.z);
+                Xf::translate(q - r0).mul(&turn(r0, b.z, k.z, k.x))
+            }
+            (Some(_), None) => return Err(format!("align \"sketch\" needs points of a sketch, and [{:.4}, {:.4}, {:.4}] is not one; use align \"none\"", q.x, q.y, q.z)),
+            // without a given point the copies stay at the original's height above the sketch plane
+            (None, Some(k)) if !given => Xf::translate((q - r) - k.z * (q - r).dot(k.z)),
+            _ => Xf::translate(q - r),
+        };
+        if x.is_identity() || (x.0.iter().zip(Xf::IDENTITY.0.iter()).all(|(a, b)| (a - b).abs() < 1e-9 * size)) {
+            continue; // the original is here
+        }
+        out.push((format!("{id}.i{}", out.len() + 2), x));
+    }
+    if out.len() > 2000 {
+        return Err("at most 2000 copies".into());
+    }
+    if out.is_empty() {
+        return Err("every point is where the original already is, so there is nothing to copy; give other points or 'from'".into());
+    }
+    Ok(out)
+}
+
+/// A path as one polyline from its start to its end, densely sampled, for placing copies along it.
+fn path_polyline(st: &State, v: &Value) -> R<(Vec<DVec3>, Option<DVec3>)> {
+    let dense = |c: &Curve| -> Vec<[f64; 2]> {
+        let arc = |c: [f64; 2], r: f64, a0: f64, a1: f64| -> Vec<[f64; 2]> {
+            let n = (((a1 - a0).abs() / 0.5f64.to_radians()).ceil() as usize).max(2);
+            (0..=n).map(|i| a0 + (a1 - a0) * i as f64 / n as f64).map(|t| [c[0] + r * t.cos(), c[1] + r * t.sin()]).collect()
+        };
+        match c {
+            Curve::Circle { c, r } => arc(*c, *r, 0.0, std::f64::consts::TAU),
+            Curve::Arc { c, r, a0, a1 } => arc(*c, *r, *a0, *a1),
+            c => c.sample(),
+        }
+    };
+    let mut parts: Vec<Vec<DVec3>> = vec![];
+    let mut normal = None;
+    let from_sketch = |k: &SketchOut, ids: Option<Vec<String>>| -> Vec<Vec<DVec3>> {
+        k.solved.curves().into_iter().filter(|(n, _)| ids.as_ref().is_none_or(|i| i.contains(n))).map(|(_, c)| dense(&c).into_iter().map(|q| k.frame.at(q[0], q[1])).collect()).collect()
+    };
+    let sk_list: Option<(&str, Vec<String>)> = v.as_array().and_then(|a| {
+        let l: Vec<(&str, &str)> = a.iter().filter_map(|x| x.as_str()).filter_map(|s| s.split_once('.')).filter(|(f, _)| st.sketches.contains_key(st.fid(f))).collect();
+        (!l.is_empty() && l.len() == a.len()).then(|| (l[0].0, l.iter().map(|x| x.1.to_string()).collect()))
+    });
+    if let Some(k) = v.as_str().and_then(|s| st.sketches.get(st.fid(s))) {
+        parts = from_sketch(k, None);
+        normal = Some(k.frame.z);
+    } else if let Some((s, ids)) = sk_list {
+        let k = st.sketch(s)?;
+        parts = from_sketch(k, Some(ids));
+        normal = Some(k.frame.z);
+    } else {
+        let l = st.edges(v).map_err(|e| format!("path: {e}"))?;
+        for a in l {
+            let m = st.bodies[a.body].shape.mesh(0.01, 0.05)?;
+            let (i0, i1) = (m.edge_start[a.idx] as usize, m.edge_start[a.idx + 1] as usize);
+            let pl: Vec<DVec3> = m.epos[i0..i1].iter().map(|q| DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)).collect();
+            if pl.len() >= 2 {
+                parts.push(pl);
+            }
+        }
+    }
+    parts.retain(|x| x.len() >= 2);
+    if parts.is_empty() {
+        return Err("the path has no curves; give edges, a sketch with one chain of curves, or sketch curves such as [\"f4.e1\"]".into());
+    }
+    // join the pieces end to end, starting from a free end
+    let tol = 1e-3;
+    let near = |a: DVec3, b: DVec3| a.distance(b) < tol;
+    let free = |i: usize, at_start: bool| {
+        let q = if at_start { parts[i][0] } else { *parts[i].last().unwrap() };
+        !(0..parts.len()).any(|j| j != i && (near(parts[j][0], q) || near(*parts[j].last().unwrap(), q)))
+    };
+    let first = (0..parts.len()).find(|i| free(*i, true)).map(|i| (i, false)).or_else(|| (0..parts.len()).find(|i| free(*i, false)).map(|i| (i, true))).unwrap_or((0, false));
+    let mut used = vec![false; parts.len()];
+    used[first.0] = true;
+    let mut line = parts[first.0].clone();
+    if first.1 {
+        line.reverse();
+    }
+    loop {
+        let end = *line.last().unwrap();
+        let Some((j, rev)) = (0..parts.len()).filter(|j| !used[*j]).find_map(|j| {
+            if near(parts[j][0], end) {
+                Some((j, false))
+            } else if near(*parts[j].last().unwrap(), end) {
+                Some((j, true))
+            } else {
+                None
+            }
+        }) else {
+            break;
+        };
+        used[j] = true;
+        let mut q = parts[j].clone();
+        if rev {
+            q.reverse();
+        }
+        line.extend(q.into_iter().skip(1));
+    }
+    if used.iter().any(|u| !u) {
+        return Err(format!("the path must be one connected chain of curves; {} of its {} pieces do not join the rest", used.iter().filter(|u| !**u).count(), parts.len()));
+    }
+    line.dedup_by(|a, b| a.distance(*b) < 1e-9);
+    Ok((line, normal))
+}
+
+/// Copies of `pattern_path`: along the path from its start, moved, and turned with its tangent unless align is fixed (decisions/0030).
+fn path_copies(st: &State, p: &P, id: &str) -> R<Vec<(String, Xf)>> {
+    let (mut line, normal) = path_polyline(st, &p.raw("path"))?;
+    if p.flag("reverse") {
+        line.reverse();
+    }
+    let mut acc = vec![0.0];
+    for w in line.windows(2) {
+        acc.push(acc.last().unwrap() + w[0].distance(w[1]));
+    }
+    let len = *acc.last().unwrap();
+    if len < 1e-6 {
+        return Err("the path has no length".into());
+    }
+    let closed = line[0].distance(*line.last().unwrap()) < 1e-3;
+    let at = |s: f64| -> DVec3 {
+        let s = s.clamp(0.0, len);
+        let i = acc.partition_point(|a| *a <= s).clamp(1, acc.len() - 1);
+        let (a, b) = (acc[i - 1], acc[i]);
+        let t = if b - a > 1e-15 { (s - a) / (b - a) } else { 0.0 };
+        line[i - 1].lerp(line[i], t)
+    };
+    // tangents at the samples: central differences, exact on evenly sampled arcs; one-sided of second order at open ends
+    let m = line.len();
+    let tans: Vec<DVec3> = (0..m)
+        .map(|i| {
+            let d = match i {
+                _ if closed && (i == 0 || i == m - 1) => line[1] - line[m - 2],
+                0 if m > 2 => line[1] * 4.0 - line[0] * 3.0 - line[2],
+                0 => line[1] - line[0],
+                _ if i == m - 1 && m > 2 => line[m - 1] * 3.0 - line[m - 2] * 4.0 + line[m - 3],
+                _ if i == m - 1 => line[m - 1] - line[m - 2],
+                _ => line[i + 1] - line[i - 1],
+            };
+            d.normalize_or_zero()
+        })
+        .collect();
+    let tangent = |s: f64| -> DVec3 {
+        let s = s.clamp(0.0, len);
+        let i = acc.partition_point(|a| *a <= s).clamp(1, acc.len() - 1);
+        let (a, b) = (acc[i - 1], acc[i]);
+        let t = if b - a > 1e-15 { (s - a) / (b - a) } else { 0.0 };
+        tans[i - 1].lerp(tans[i], t).normalize_or_zero()
+    };
+    let n = p.int("count")?;
+    if n < 2 {
+        return Err("'count' must be at least 2: the original and one copy".into());
+    }
+    let fill = p.flag("fill") || !p.has("spacing");
+    let step = if fill {
+        if closed { len / n as f64 } else { len / (n - 1) as f64 }
+    } else {
+        p.pos("spacing")?
+    };
+    if !closed && step * (n - 1) as f64 > len + 1e-6 {
+        return Err(format!(
+            "the copies run past the end of the path: {} copies {} apart need {}, the path is {} long; try spacing = {}, or fill: true",
+            n - 1,
+            fmt_mm(step),
+            fmt_mm(step * (n - 1) as f64),
+            fmt_mm(len),
+            fmt_mm(len / (n - 1) as f64)
+        ));
+    }
+    let tangent_align = p.str("align") != "fixed";
+    let (p0, t0) = (at(0.0), tangent(0.0));
+    let side = normal.unwrap_or_else(|| t0.any_orthonormal_vector());
+    let mut out = vec![];
+    for i in 1..n {
+        let s = if closed { (step * i as f64).rem_euclid(len) } else { step * i as f64 };
+        let q = at(s);
+        let x = if tangent_align { Xf::translate(q - p0).mul(&turn(p0, t0, tangent(s), side)) } else { Xf::translate(q - p0) };
+        out.push((format!("{id}.i{}", i + 1), x));
+    }
+    Ok(out)
 }
 
 fn path_of(st: &State, v: &Value) -> R<Shape> {

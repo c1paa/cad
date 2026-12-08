@@ -1622,6 +1622,103 @@ fn polygon_sides_and_slot_moves_undo_cleanly() {
     assert_eq!(count(&a), hex, "undo the sides");
 }
 
+/// End points of the polylines drawn in one colour.
+fn svg_lines(svg: &str, colour: &str) -> Vec<[f64; 4]> {
+    svg.lines()
+        .filter(|l| l.starts_with("<polyline") && l.contains(&format!("stroke=\"{colour}\"")))
+        .filter_map(|l| {
+            let p = l.split("points=\"").nth(1)?.split('"').next()?;
+            let q: Vec<f64> = p.split([' ', ',']).filter_map(|x| x.parse().ok()).collect();
+            Some([q[0], q[1], q[q.len() - 2], q[q.len() - 1]])
+        })
+        .collect()
+}
+
+#[test]
+fn assembly_drawings_carry_balloons_numbered_as_the_parts_list() {
+    let a = A::new("balloons");
+    a.ok("doc_new", json!({"name": "Stand"}));
+    let part = |n: &str, at: Value, f: Value, m: &str| {
+        a.ok("component_add", json!({"name": n, "at": at, "material": m}));
+        a.ok("feature_add", json!({"component": n, "type": f["type"], "params": f["params"]}));
+    };
+    part("base", json!([0, 0, 0]), json!({"type": "box", "params": {"size": [80, 50, 10]}}), "steel");
+    part("post", json!([-25, 0, 10]), json!({"type": "cylinder", "params": {"d": 10, "h": 40}}), "aluminium");
+    a.ok("instance_add", json!({"component": "post", "at": [25, 0, 10]}));
+    part("cap", json!([0, 0, 50]), json!({"type": "box", "params": {"size": [70, 20, 6]}}), "PLA");
+    let bom = a.ok("bom", json!({}));
+    let parts = bom["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 3, "{bom}");
+    let item = |n: &str| parts.iter().find(|p| p["name"] == n).unwrap()["item"].as_u64().unwrap();
+    // numbered as they first appear in the assembly
+    assert_eq!((item("base"), item("post"), item("cap")), (1, 2, 3), "{bom}");
+    assert_eq!(parts.iter().find(|p| p["name"] == "post").unwrap()["quantity"], 2);
+
+    let r = a.ok("drawing", json!({"balloons": true, "bom_table": true}));
+    let svg = r["svg"].as_str().unwrap();
+    assert_eq!(svg.matches("class=\"balloon\"").count(), 3, "{r:#}");
+    let b = r["balloons"].as_array().unwrap();
+    assert_eq!(b.len(), 3, "{r}");
+    for x in b {
+        assert_eq!(x["item"].as_u64().unwrap(), item(x["name"].as_str().unwrap()), "{x}");
+        assert!(svg.contains(&format!("data-item=\"{}\"", x["item"])), "{x}");
+    }
+    for t in [">Qty<", ">Material<", ">aluminium<", ">post<"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+    if let Ok(p) = std::env::var("TENON_DRAWING_OUT") {
+        std::fs::write(p, svg).unwrap();
+    }
+    // by hand, on the front view, and the mistakes said in words
+    let r = a.ok("drawing", json!({"balloons": [{"component": "cap", "view": "front"}, {"component": "post", "view": "front", "at": [25, 0, 30]}]}));
+    assert_eq!(r["balloons"].as_array().unwrap().len(), 2, "{r}");
+    assert!(r["balloons"].to_string().contains("\"view\":\"front\""), "{r}");
+    assert!(a.err("drawing", json!({"balloons": [{"component": "lid"}]})).contains("base, post, cap"));
+    assert!(a.err("drawing", json!({"balloons": [{"component": "cap", "view": "back"}]})).contains("front, top, side or iso"));
+    assert!(a.err("drawing", json!({"balloons": "some"})).contains("\"auto\""));
+    // layers of their own in DXF, and the PDF still comes out
+    let p = a.dir.join("stand.dxf");
+    a.ok("drawing", json!({"balloons": "auto", "centerlines": true, "path": p}));
+    let d = std::fs::read_to_string(&p).unwrap();
+    for l in ["2\nBALLOON\n", "2\nCENTER\n", "8\nBALLOON\n", "8\nCENTER\n"] {
+        assert!(d.contains(l), "{l:?} missing in the DXF");
+    }
+    let p = a.dir.join("stand.pdf");
+    a.ok("drawing", json!({"balloons": true, "bom_table": true, "path": p}));
+    assert!(std::fs::read(&p).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn part_drawings_have_axes_and_centre_marks() {
+    let a = A::new("axes");
+    a.ok("doc_new", json!({"name": "Flange"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [80, 50, 10]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[25, 0]], "d": 8}}));
+    a.ok("feature_add", json!({"type": "cylinder", "params": {"d": 20, "h": 30, "at": [-20, 0, 10]}}));
+    let r = a.ok("drawing", json!({}));
+    let svg = r["svg"].as_str().unwrap();
+    if let Ok(p) = std::env::var("TENON_DRAWING_OUT2") {
+        std::fs::write(p, svg).unwrap();
+    }
+    let scale: f64 = {
+        let s = r["scale"].as_str().unwrap();
+        let (x, y) = s.split_once(':').unwrap();
+        x.parse::<f64>().unwrap() / y.parse::<f64>().unwrap()
+    };
+    let centre = svg_lines(svg, "#3b6fd0");
+    let long = |l: &[f64; 4]| (l[2] - l[0]).hypot(l[3] - l[1]);
+    // the axis of the boss in the front view runs 2.5 mm past both ends
+    assert!(centre.iter().any(|l| (l[0] - l[2]).abs() < 1e-3 && (long(l) - (30.0 * scale + 5.0)).abs() < 0.05), "no axis of the boss: {centre:?}");
+    // the hole through the plate seen from the front: 10 mm and the overrun
+    assert!(centre.iter().any(|l| (l[0] - l[2]).abs() < 1e-3 && (long(l) - (10.0 * scale + 5.0)).abs() < 0.05), "no axis of the hole: {centre:?}");
+    // a cross on the hole and on the boss in the top view
+    assert!(centre.iter().filter(|l| (l[1] - l[3]).abs() < 1e-3).count() >= 2, "{centre:?}");
+    // none when asked so
+    let r = a.ok("drawing", json!({"centerlines": false}));
+    assert!(svg_lines(r["svg"].as_str().unwrap(), "#3b6fd0").is_empty());
+    assert!(a.err("drawing", json!({"centerlines": "yes"})).contains("true or false"));
+}
+
 // --- references keep their history key and signature (decisions/0019)
 
 fn edges_of(a: &A, doc: &str) -> Vec<tenon_kernel::Edge> {

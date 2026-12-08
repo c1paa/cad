@@ -438,3 +438,110 @@ fn an_edge_found_by_its_signature_moves_with_a_warning() {
     assert_eq!(s.pins.len(), 1);
     assert_eq!(s.pins[0].r, "f9.e2|f9.end");
 }
+
+fn error_of(r: &CompResult) -> String {
+    r.status.iter().find(|s| s.state == "error").map(|s| s.messages.join(" ")).unwrap_or_default()
+}
+
+#[test]
+fn extrude_up_to_next_and_body() {
+    // a join from above stops on the boss, the first material in front of the profile
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("box", json!({"size": [20, 20, 10], "at": [0, 0, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "rect", "center": [0, 0], "w": 10, "h": 10}]}));
+    t.add("extrude", json!({"profile": "f3", "extent": "next"}));
+    near(t.vol(), 24000.0 + 4000.0 + 100.0 * 20.0);
+    // a cut from above goes through the first layer of material: boss and plate
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("box", json!({"size": [20, 20, 10], "at": [0, 0, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    t.add("extrude", json!({"profile": "f3", "extent": "next", "op": "cut"}));
+    near(t.vol(), 28000.0 - PI * 25.0 * 20.0);
+    // a cut from the top face stops where the plate ends and leaves the body under the gap alone
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("box", json!({"size": [60, 40, 10], "at": [0, 0, -30], "op": "new"}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    t.add("extrude", json!({"profile": "f3", "extent": "next", "op": "cut"}));
+    near(t.vol(), 48000.0 - PI * 25.0 * 10.0);
+    t.set("f4", "p.offset", json!(-4));
+    near(t.vol(), 48000.0 - PI * 25.0 * 6.0);
+    // up to a lying cylinder: the end takes its round shape
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    let c = t.add("cylinder", json!({"plane": "XZ", "at": [0, 40, -30], "d": 20, "h": 60, "op": "new"}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "rect", "center": [0, 0], "w": 10, "h": 10}]}));
+    let e = t.add("extrude", json!({"profile": "f3", "extent": "to_body", "to_body": format!("{c}/1"), "op": "new"}));
+    let under = 10.0 * (300.0 - (5.0 * 75f64.sqrt() + 100.0 * PI / 6.0));
+    near(t.vol(), 24000.0 + PI * 100.0 * 60.0 + under);
+    t.set(&e, "p.offset", json!(-2));
+    near(t.vol(), 24000.0 + PI * 100.0 * 60.0 + under - 200.0);
+    // errors say what to do instead
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "rect", "center": [100, 0], "w": 10, "h": 10}]}));
+    t.add("extrude", json!({"profile": "f2", "extent": "next"}));
+    let m = error_of(&t.raw());
+    assert!(m.contains("nothing in front of the profile; use through or a distance"), "{m}");
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "rect", "center": [30, 0], "w": 10, "h": 10}]}));
+    t.add("extrude", json!({"profile": "f2", "extent": "next"}));
+    let m = error_of(&t.raw());
+    assert!(m.contains("part of the profile has nothing in front of it"), "{m}");
+    t.set("f3", "p.extent", json!("to_body"));
+    let m = error_of(&t.raw());
+    assert!(m.contains("needs 'to_body'"), "{m}");
+}
+
+#[test]
+fn point_and_path_patterns() {
+    // a hole at one point of a sketch of four: four holes
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "point", "at": [-20, -10]}]}));
+    t.add("hole", json!({"on": "f1.top", "at": "f2", "d": 5}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "point", "at": [-20, -10]}, {"type": "point", "at": [20, -10]}, {"type": "point", "at": [20, 10]}, {"type": "point", "at": [-20, 10]}]}));
+    let pp = t.add("pattern_points", json!({"features": ["f3"], "points": "f4"}));
+    let one = PI * 6.25 * 10.0;
+    near(t.vol(), 24000.0 - 4.0 * one);
+    let r = t.ok();
+    let walls = r.state.bodies[0].shape.topo().faces.iter().filter(|f| f.name.starts_with(&format!("{pp}.i"))).count();
+    assert!(walls >= 3, "the copies are named {pp}.i2 and on");
+    t.set(&pp, "p.points", json!(["f4.e2", "f4.e3"]));
+    near(t.vol(), 24000.0 - 3.0 * one);
+    t.set(&pp, "p.points", json!(["e2"]));
+    let m = error_of(&t.raw());
+    assert!(m.contains("\"f4.e2\""), "{m}");
+    t.set(&pp, "p.points", json!("f4"));
+    t.set(&pp, "p.align", json!("sketch"));
+    let m = error_of(&t.raw());
+    assert!(m.contains("needs 'base_plane'"), "{m}");
+    t.set(&pp, "p.base_plane", json!("f1.top"));
+    near(t.vol(), 24000.0 - 4.0 * one);
+
+    // along a quarter circle: with tangent the copy at the end lies across, fixed keeps it as it was
+    let mut t = T::new(&[]);
+    let b = t.add("box", json!({"size": [2, 10, 2], "at": [50, 0, 0]}));
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "arc", "center": [0, 0], "r": 50, "start": 0, "end": 90}]}));
+    let pp = t.add("pattern_path", json!({"bodies": [format!("{b}/1")], "path": "f2", "count": 2, "fill": true, "op": "new"}));
+    let size = |t: &mut T| {
+        let r = t.ok();
+        let c = r.state.bodies.iter().find(|x| x.by == pp).expect("a copy");
+        let p = c.shape.props();
+        (p.max - p.min, (p.max + p.min) / 2.0)
+    };
+    let (s, c) = size(&mut t);
+    assert!((s.x - 10.0).abs() < 1e-3 && (s.y - 2.0).abs() < 1e-3, "turned with the tangent: {s:?}");
+    assert!(c.x.abs() < 1e-3 && (c.y - 50.0).abs() < 1e-3, "at the end of the arc: {c:?}");
+    t.set(&pp, "p.align", json!("fixed"));
+    let (s, _) = size(&mut t);
+    assert!((s.x - 2.0).abs() < 1e-3 && (s.y - 10.0).abs() < 1e-3, "only moved: {s:?}");
+    t.set(&pp, "p.fill", json!(false));
+    t.set(&pp, "p.count", json!(3));
+    t.set(&pp, "p.spacing", json!(50));
+    let m = error_of(&t.raw());
+    assert!(m.contains("run past the end of the path") && m.contains("try spacing = 39.27"), "{m}");
+}

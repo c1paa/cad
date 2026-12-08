@@ -605,6 +605,13 @@ fn subs(fc: &Fc, o: &Obj, p: &str, r: &Replay) -> R<Vec<Value>> {
     Ok(out)
 }
 
+/// FreeCAD's `Offset` of an extrusion up to a face stops short of it when positive; Tenon's `offset` goes past it.
+fn up_to_offset(o: &Obj, p: &mut Value) {
+    if let Some(x) = o.num("Offset").filter(|x| x.abs() > 1e-12) {
+        p["offset"] = json!(round(-x));
+    }
+}
+
 /// Axis or plane reference of a pattern.
 fn direction(fc: &Fc, o: &Obj, p: &str) -> R<(DVec3, DVec3)> {
     let (n, s) = o.links(p).into_iter().next().ok_or_else(|| format!("'{p}' is missing"))?;
@@ -710,6 +717,16 @@ fn design(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build, made: &HashMap<String
                 (3, ..) => {
                     p["extent"] = json!("to");
                     p["to"] = json!(subs(fc, o, "UpToFace", r)?);
+                    up_to_offset(o, &mut p);
+                }
+                // UpToFirst: the same number in Pad and Pocket (decisions/0030)
+                (2, false, false) => {
+                    p["extent"] = json!("next");
+                    // a cut finds the material by itself; a pad going against the normal says so
+                    if rev && pad {
+                        p["reverse"] = json!(true);
+                    }
+                    up_to_offset(o, &mut p);
                 }
                 _ => return Err(format!("{ty} type {t} is not supported")),
             }
