@@ -91,7 +91,7 @@ fn measure_list(c: &Cx, a: &Value) -> R<Reply> {
 pub const TOOLS: &[Tool] = &[Tool {
     name: "measure_list",
     group: "inspect",
-    doc: "Measurements kept in the document with measure {keep}: name, kind, references, value now and state (ok, lost when a reference is gone, error when the kind does not fit). Use them in expressions as m.<name>.",
+    doc: "Measurements kept with measure {a, b, kind, keep: name}: value now and state (ok; lost when a reference is gone; error when the kind does not fit). They follow every change and are used in parameters, features and requirements as m.<name> (m.<name>.x/.y/.z for position and com). kind auto: two references give distance (angle when they meet), an edge length or radius, a face area or radius, a point position, none volume. A feature gets the value measured just before it, so it may only use measurements of what is built before it. measure {remove: name} deletes one.",
     props: r#"{"doc":null,"component":{"type":"string","description":"only this component"}}"#,
     required: &[],
     read: true,

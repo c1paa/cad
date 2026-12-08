@@ -14,7 +14,7 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 /// Tool groups. A client asks for some of them with a profile; the others stay one step away behind `more`.
 pub const PROFILES: &[(&str, &[&str])] = &[
     ("model", &["guide", "doc_list", "doc_new", "doc_open", "params_set", "describe", "sketch", "feature_types", "feature_add", "feature_edit", "feature_delete", "find_geometry", "measure", "check", "require", "query", "undo", "batch", "script", "export_file"]),
-    ("assembly", &["component_add", "component_edit", "component_claim", "component_link", "instance_add", "instance_edit", "instance_drag", "joint_add", "joint_edit", "configure", "variables", "reference", "bom", "doc_overview", "motion"]),
+    ("assembly", &["component_add", "component_edit", "component_claim", "component_link", "instance_add", "instance_edit", "instance_drag", "joint_add", "joint_edit", "configure", "variables", "reference", "bom", "doc_overview", "motion", "measure_list"]),
     ("sketch", &["sketch_edit", "sketch_get"]),
     ("render", &["render", "animation", "explode", "media_save"]),
     ("sheet", &["flat_pattern"]),
