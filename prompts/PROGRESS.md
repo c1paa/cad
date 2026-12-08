@@ -25,7 +25,7 @@
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
-| 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
+| 16 | live-measurements | tenon/live-measurements | 11 | verifying | 1 |  |  | DONE 6e11c17, decisions 0026; measure_list убран ради лимита размера описаний (через params_set) |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | tenon/datum-modes | 12 | merged | 1 | 4df3500 | 175 passed | DONE 4aa740e, decisions 0042; таблица режимов Attacher |
@@ -122,3 +122,4 @@
 - 2026-12-08 20:10 — 20: попытка 2 готова (04b9536); влит текущий main (конфликт README решён), идёт проверка
 - 2026-12-08 20:19 — 20: влит (78eead4), тег plan/20-modeled-conical-threads
 - 2026-12-08 20:19 — Пуш main в origin: b77f538 (19, 04, 20)
+- 2026-12-08 20:30 — 16: отчёт DONE (6e11c17), идёт проверка; t06 предупреждён о лимитах the_list_is_short
