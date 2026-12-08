@@ -1549,8 +1549,8 @@ fn chol(mut a: Vec<f64>, mut b: Vec<f64>, n: usize, lam: f64) -> Vec<f64> {
 }
 
 /// Components with at least this many free variables are solved and analysed with sparse linear algebra
-/// (decisions/0006, 0049); smaller ones keep the dense code, which is faster there.
-pub const SPARSE_MIN_VARS: usize = 300;
+/// (decisions/0006, 0049); smaller ones keep the dense code: as fast there, and their answers stay exactly as they were.
+pub const SPARSE_MIN_VARS: usize = 60;
 
 /// The Jacobian of a component: dense rows of `n` for a small one, sparse rows for a large one.
 enum Jac {
@@ -2288,5 +2288,26 @@ mod tests {
         c.sparse = Some(true);
         let r = c.solve();
         assert!(r.solved && r.dof == 0, "{r:?}");
+    }
+
+    /// Where the sparse path starts to pay: `cargo test --release -p tenon-core --lib sparse_threshold -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn sparse_threshold() {
+        for k in [5, 10, 20, 30, 40, 50, 60, 80] {
+            let t: Vec<f64> = [false, true]
+                .iter()
+                .map(|sp| {
+                    let mut s = grid(k, false);
+                    s.sparse = Some(*sp);
+                    let t = std::time::Instant::now();
+                    for _ in 0..10 {
+                        s.clone().solve();
+                    }
+                    t.elapsed().as_secs_f64() * 100.0
+                })
+                .collect();
+            println!("{:4} variables: dense {:8.2} ms, sparse {:8.2} ms", 8 * k, t[0], t[1]);
+        }
     }
 }
