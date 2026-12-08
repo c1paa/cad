@@ -29,7 +29,7 @@
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | tenon/datum-modes | 12 | merged | 1 | 4df3500 | 175 passed | DONE 4aa740e, decisions 0042; таблица режимов Attacher |
-| 20 | modeled-conical-threads | tenon/modeled-threads | 13 | running | 1 |  |  |  |
+| 20 | modeled-conical-threads | tenon/modeled-threads | 13 | fixing | 2 |  |  | DONE b192b51, decisions 0038; резьба 1–2 с (цель 1 с, в отчёте); конфликты с main |
 
 ## Пуши в origin
 
@@ -114,3 +114,4 @@
 - 2026-12-08 19:30 — API снова принимает запросы: возобновлены 16, 19, 20 с предупреждением о лимите размера описаний инструментов (the_list_is_short)
 - 2026-12-08 19:38 — 19: отчёт DONE (4aa740e), main влит без конфликтов, идёт проверка
 - 2026-12-08 19:43 — 19: влит (4df3500), тег plan/19-datum-modes
+- 2026-12-08 19:51 — 20: отчёт DONE (b192b51); слияние main — конфликты в tests/model.rs, icons.tsx, panels.tsx (и i18n, README) с 12/19; отменено, отправлено t20 (попытка 2)
