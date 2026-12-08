@@ -327,13 +327,14 @@ export function TopBar() {
         ))}
       </Tabs>
       <div class="drag" />
-      {d && <button class="chip command-search" title={t("Search commands")} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={16} /><span>{t("Search commands")}</span></button>}
       {d && d.may !== "edit" && <button class="chip" style={{ color: "var(--accent)" }} title={lang.value === "ru" ? "Сделать свою копию, чтобы править" : "Make a copy of your own to change it"} onClick={async () => { const r = await S.run("doc_copy"); if (r) { await S.loadState(); S.show(r.doc); } }}><Icon n="eye" size={16} />{lang.value === "ru" ? (d.may === "view" ? "Только просмотр · сделать копию" : "Можно комментировать · сделать копию") : d.may === "view" ? "View only · make a copy" : "Comments only · make a copy"}</button>}
       {!S.online.value && <span class="chip" style={{ color: "var(--err)" }}>{t("offline")}</span>}
       {(S.busy.value > 0 || (d?.busy.length ?? 0) > 0) && <span class="spin" title={t("computing")} />}
       {ppl.map(p => <Ava n={p.name} color={p.color} />)}
       <button class={"chip" + (ai.length ? " live" : "")} onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={16} />{ai.length ? ai.join(", ") : t("Agents")}</button>
       <button class="chip" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={16} />{t("Share")}</button>
+      {/* a small button by History and Settings: the field took a quarter of the bar; ⌘K and S open it too */}
+      {d && <button class="ib command-search" title={t("Search commands") + "  (⌘K)"} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={17} /></button>}
       <button class="ib" title={t("History")} aria-label={t("History")} onClick={() => (S.dialog.value = { kind: "history" })}><Icon n="history" size={17} /></button>
       <button class="ib" title={t("Settings")} aria-label={t("Settings")} onClick={() => (S.dialog.value = { kind: "settings" })}><Icon n="gear" size={17} /></button>
     </div>
