@@ -29,7 +29,7 @@
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
-| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | running | 1 |  |  |  |
+| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | verifying | 1 |  |  | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | | 13 | pending | 0 | | | |
 
@@ -83,3 +83,4 @@
 - 2026-12-08 08:05 — 02, 16, 17, 18: субагенты оборваны лимитом API (сброс 04:00); работа сохранена в worktree
 - 2026-12-08 08:05 — Пуш main в origin: be4dc0d
 - 2026-12-08 08:05 — Продолжение после сброса лимита: t14 (слияние с main), t02, t17, t18 возобновлены; t16 ждёт свободного места
+- 2026-12-08 08:06 — 18: отчёт DONE (ff151ec), начата проверка; t16 возобновлён
