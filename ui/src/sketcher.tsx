@@ -96,7 +96,8 @@ const HINTS: Record<string, string[]> = {
 };
 function stageHint(tool: string, n: number) {
   const h = HINTS[tool]?.[Math.min(n, (HINTS[tool]?.length ?? 1) - 1)];
-  return h ? t(h) + (fieldsOf(tool, n).length ? "  ·  " + t("type a size, Tab for the next") : "") : "";
+  const f = fieldsOf(tool, n).length;
+  return h ? t(h) + (f > 1 ? "  ·  " + t("type a size, Tab for the next") : f ? "  ·  " + t("type a size") : "") : "";
 }
 export function setTool(tool: string) {
   if (tool.startsWith("pat") && !entsOf(skSel.value).length) { S.toast(t("Select what to repeat, then choose the pattern")); tool = "select"; }
@@ -679,15 +680,23 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     if (of.length === 1 && L[0]) { p = L[0].points.a; q = L[0].points.b; }
     else if (of.length === 1) { p = [0, 0]; q = ptOf(v, of[0]); }
     else if (L[0] || L[1]) {
-      const l = L[0] ?? L[1], o: P = L[0] && L[1] ? mid(of[1]) : ptOf(v, L[0] ? of[1] : of[0]), u = dir(l), s0 = (o[0] - l.points.a[0]) * u[0] + (o[1] - l.points.a[1]) * u[1];
+      // between two lines the dimension starts at the far end of the second one, so it sits beside the shape and not across it
+      const l = L[0] ?? L[1], u = dir(l), along = (z: P) => (z[0] - l.points.a[0]) * u[0] + (z[1] - l.points.a[1]) * u[1];
+      const o: P = L[0] && L[1] ? [L[1].points.a, L[1].points.b].reduce((x: P, z: P) => (along(z) > along(x) + 1e-9 ? z : x)) : ptOf(v, L[0] ? of[1] : of[0]), s0 = along(o);
       p = [l.points.a[0] + u[0] * s0, l.points.a[1] + u[1] * s0]; q = o;
     } else { p = ptOf(v, of[0]); q = ptOf(v, of[1]); }
     const n: P = c.type === "distance_x" ? [0, 1] : c.type === "distance_y" ? [1, 0] : (() => { const d = dist(p, q) || 1; return [-(q[1] - p[1]) / d, (q[0] - p[0]) / d] as P; })();
     const m: P = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    // default place: outwards from the middle of the drawing
-    const all = v.entities.flatMap((x: any) => x.lines.flat()), cx = all.reduce((s: number, z: P) => s + z[0], 0) / (all.length || 1), cy = all.reduce((s: number, z: P) => s + z[1], 0) / (all.length || 1);
+    // default place: outwards from the middle of the shape the dimension belongs to (what touches its entities), else of the drawing
+    const near = (() => {
+      const pts = [p, q], own = en.filter(Boolean), touch = (x: any) => own.includes(x) || Object.values(x.points ?? {}).some((z: any) => own.some((y: any) => Object.values(y.points ?? {}).some((w: any) => dist(w, z) < 1e-6)) || pts.some(w => dist(w, z) < 1e-6));
+      return v.entities.filter(touch);
+    })();
+    const mine = near.flatMap((x: any) => x.lines.flat()), all = near.length > 1 ? mine : v.entities.flatMap((x: any) => x.lines.flat()), cx = all.reduce((s: number, z: P) => s + z[0], 0) / (all.length || 1), cy = all.reduce((s: number, z: P) => s + z[1], 0) / (all.length || 1);
     const sg = (m[0] - cx) * n[0] + (m[1] - cy) * n[1] >= 0 ? 1 : -1;
-    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * off;
+    // and clear of that shape, so a dimension from the origin does not run through it
+    const side = mine.map((z: P) => (z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]), clear = sg > 0 ? Math.max(0, ...side) : -Math.min(0, ...side);
+    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * (clear + off * (of.some(r => r === "o" || r === "x" || r === "y") ? 2 : 1));
     const pr = (z: P): P => { const k = h - ((z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]); return [z[0] + n[0] * k, z[1] + n[1] * k]; };
     const a = pr(p), b = pr(q), A = at(a), B = at(b), tight = Math.hypot(A[0] - B[0], A[1] - B[1]) < 34, u = unit(sub(b, a)), k = 13 * scale;
     // room for the arrows: inside the extension lines, or outside pointing in when it is tight
@@ -771,7 +780,13 @@ export async function defineSketch() { await edit({ define: true }, t("Define fu
 export async function closeGaps() { await edit({ fix: ["near"] }, t("Close gaps")); }
 
 /** Removes the constraints the solver found redundant (one per group); conflicting ones are left to the user. */
-export async function removeRedundant() { conHover.value = null; await edit({ remove_redundant: true }, t("Remove redundant")); }
+export async function removeRedundant() {
+  conHover.value = null;
+  // say what goes, so nothing vanishes unexplained
+  const v = view(), gone = (v?.suggest ?? []).map((id: string) => v.constraints.find((c: any) => c.id === id)).filter((c: any) => c?.problem?.startsWith("redundant"));
+  await edit({ remove_redundant: true }, t("Remove redundant"));
+  if (gone.length) S.toast(t("Removed") + ": " + gone.map((c: any) => t(c.type) + (c.value != null ? ` ${typeof c.value === "number" ? U.fmt(c.value, /angle/.test(c.type) ? "angle" : "length") : c.value}` : "")).join(", "));
+}
 
 export function toggleConstruction() {
   const k = S.sketching.value!, v = view(), s = skSel.value.filter(x => v?.entities.some((e: any) => e.id === x));
