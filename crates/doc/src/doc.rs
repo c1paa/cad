@@ -596,9 +596,20 @@ impl Store {
 }
 
 impl View {
+    /// Parameters, with the values of the active configuration, and the named dimensions of sketches (`s1.width`).
     pub fn scope(&self) -> crate::expr::Scope {
+        self.scope_with(None)
+    }
+    /// Like `scope`, with other constraints for one sketch: the edit of that sketch being checked before it is made.
+    pub fn scope_with(&self, sketch: Option<(&str, &[(String, Value)])>) -> crate::expr::Scope {
         let over = self.configs.iter().find(|c| c["name"] == self.config.as_str()).map(|c| c["params"].clone()).unwrap_or(Value::Null);
-        crate::expr::Scope::new(&self.params.iter().map(|p| (p.name.clone(), over[&p.name].as_str().map(String::from).or_else(|| over[&p.name].as_f64().map(|x| x.to_string())).unwrap_or_else(|| p.expr.clone()))).collect::<Vec<_>>())
+        let mut defs: Vec<(String, String)> = self.params.iter().map(|p| (p.name.clone(), over[&p.name].as_str().map(String::from).or_else(|| over[&p.name].as_f64().map(|x| x.to_string())).unwrap_or_else(|| p.expr.clone()))).collect();
+        for d in crate::refs::dim_defs(self, sketch) {
+            if !defs.iter().any(|x| x.0 == d.0) {
+                defs.push(d);
+            }
+        }
+        crate::expr::Scope::new(&defs)
     }
     /// Makes a configuration active: its values and the features it switches off. An unknown name means none.
     pub fn use_config(&mut self, name: &str) {

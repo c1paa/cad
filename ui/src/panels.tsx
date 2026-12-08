@@ -64,7 +64,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     Solid: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("thread"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
-      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
+      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular"), F("pattern_points"), F("pattern_path")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
       ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 2],
     ],
@@ -1050,7 +1050,7 @@ function Params() {
   return (
     <Win title={t("Parameters")} wide>
       <table><thead><tr><th style={{ width: "22%" }}>{t("Name")}</th><th>{t("Expression")}</th><th style={{ width: "14%", textAlign: "right" }}>{t("Value")}</th><th style={{ width: "30%" }}>{t("Note")}</th><th /></tr></thead><tbody>
-        {d.params.map(p => String(p.id).startsWith("link:") ? <tr key={p.id}><td><b>{p.name}</b></td><td style={{ color: "var(--faint)" }}>{p.expr}</td><td class="n">{num(p.value)}</td><td style={{ color: "var(--faint)" }}>↗ {p.note}</td><td /></tr> : <tr key={p.id}><td><b>{p.name}</b></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
+        {d.params.map(p => String(p.id).startsWith("link:") ? <tr key={p.id}><td><b>{p.name}</b></td><td style={{ color: "var(--faint)" }}>{p.expr}</td><td class="n">{num(p.value)}</td><td style={{ color: "var(--faint)" }}>↗ {p.note}</td><td /></tr> : <tr key={p.id}><td><input style={{ fontWeight: 600 }} aria-label={t("Name")} defaultValue={p.name} key={p.name} onChange={x => { const v = x.currentTarget.value.trim(); if (v && v !== p.name) S.run("params_set", { rename: { [p.name]: v } }); }} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
         <tr><td><input placeholder="width" value={n.value} onInput={x => (n.value = x.currentTarget.value)} /></td><td><input value={e.value} onInput={x => (e.value = x.currentTarget.value)} onKeyDown={x => x.key === "Enter" && n.value && set({ [n.value]: e.value }).then(r => r && (n.value = ""))} /></td><td /><td><button class="btn" disabled={!n.value} onClick={() => set({ [n.value]: e.value }).then(r => r && (n.value = ""))}>{t("Add")}</button></td><td /></tr>
       </tbody></table>
       <Configs />
@@ -1484,6 +1484,8 @@ const ALIASES: Record<string, string[]> = {
   mirror: ["SolidWorks: Mirror", "symmetry"],
   pattern_linear: ["Fusion: Rectangular Pattern", "Onshape: Linear pattern", "SolidWorks: Linear Pattern", "array"],
   pattern_circular: ["Fusion: Circular Pattern", "Onshape: Circular pattern", "SolidWorks: Circular Pattern", "polar array"],
+  pattern_points: ["SolidWorks: Sketch Driven Pattern", "Onshape: Sketch pattern", "FreeCAD: PointPattern", "pattern on points"],
+  pattern_path: ["Fusion: Pattern on Path", "Onshape: Curve pattern", "SolidWorks: Curve Driven Pattern", "array along a curve"],
   plane: ["Fusion: Offset Plane", "Onshape: Plane", "SolidWorks: Reference Plane", "datum"],
   axis: ["SolidWorks: Reference Axis", "datum"],
   component: ["Fusion: New Component", "Onshape: Part Studio", "SolidWorks: New Part"],

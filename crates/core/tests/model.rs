@@ -557,3 +557,280 @@ fn external_threads_on_shafts() {
     let v = t.vol();
     assert!(v < cyl(21.336, 30.0) && v > cyl(17.0, 30.0), "{v}");
 }
+
+fn error_of(r: &CompResult) -> String {
+    r.status.iter().find(|s| s.state == "error").map(|s| s.messages.join(" ")).unwrap_or_default()
+}
+
+#[test]
+fn extrude_up_to_next_and_body() {
+    // a join from above stops on the boss, the first material in front of the profile
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("box", json!({"size": [20, 20, 10], "at": [0, 0, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "rect", "center": [0, 0], "w": 10, "h": 10}]}));
+    t.add("extrude", json!({"profile": "f3", "extent": "next"}));
+    near(t.vol(), 24000.0 + 4000.0 + 100.0 * 20.0);
+    // a cut from above goes through the first layer of material: boss and plate
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("box", json!({"size": [20, 20, 10], "at": [0, 0, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    t.add("extrude", json!({"profile": "f3", "extent": "next", "op": "cut"}));
+    near(t.vol(), 28000.0 - PI * 25.0 * 20.0);
+    // a cut from the top face stops where the plate ends and leaves the body under the gap alone
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("box", json!({"size": [60, 40, 10], "at": [0, 0, -30], "op": "new"}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    t.add("extrude", json!({"profile": "f3", "extent": "next", "op": "cut"}));
+    near(t.vol(), 48000.0 - PI * 25.0 * 10.0);
+    t.set("f4", "p.offset", json!(-4));
+    near(t.vol(), 48000.0 - PI * 25.0 * 6.0);
+    // up to a lying cylinder: the end takes its round shape
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    let c = t.add("cylinder", json!({"plane": "XZ", "at": [0, 40, -30], "d": 20, "h": 60, "op": "new"}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "rect", "center": [0, 0], "w": 10, "h": 10}]}));
+    let e = t.add("extrude", json!({"profile": "f3", "extent": "to_body", "to_body": format!("{c}/1"), "op": "new"}));
+    let under = 10.0 * (300.0 - (5.0 * 75f64.sqrt() + 100.0 * PI / 6.0));
+    near(t.vol(), 24000.0 + PI * 100.0 * 60.0 + under);
+    t.set(&e, "p.offset", json!(-2));
+    near(t.vol(), 24000.0 + PI * 100.0 * 60.0 + under - 200.0);
+    // errors say what to do instead
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "rect", "center": [100, 0], "w": 10, "h": 10}]}));
+    t.add("extrude", json!({"profile": "f2", "extent": "next"}));
+    let m = error_of(&t.raw());
+    assert!(m.contains("nothing in front of the profile; use through or a distance"), "{m}");
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("sketch", json!({"plane": "XY", "offset": 40, "shapes": [{"type": "rect", "center": [30, 0], "w": 10, "h": 10}]}));
+    t.add("extrude", json!({"profile": "f2", "extent": "next"}));
+    let m = error_of(&t.raw());
+    assert!(m.contains("part of the profile has nothing in front of it"), "{m}");
+    t.set("f3", "p.extent", json!("to_body"));
+    let m = error_of(&t.raw());
+    assert!(m.contains("needs 'to_body'"), "{m}");
+}
+
+#[test]
+fn point_and_path_patterns() {
+    // a hole at one point of a sketch of four: four holes
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [60, 40, 10]}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "point", "at": [-20, -10]}]}));
+    t.add("hole", json!({"on": "f1.top", "at": "f2", "d": 5}));
+    t.add("sketch", json!({"plane": "f1.top", "shapes": [{"type": "point", "at": [-20, -10]}, {"type": "point", "at": [20, -10]}, {"type": "point", "at": [20, 10]}, {"type": "point", "at": [-20, 10]}]}));
+    let pp = t.add("pattern_points", json!({"features": ["f3"], "points": "f4"}));
+    let one = PI * 6.25 * 10.0;
+    near(t.vol(), 24000.0 - 4.0 * one);
+    let r = t.ok();
+    let walls = r.state.bodies[0].shape.topo().faces.iter().filter(|f| f.name.starts_with(&format!("{pp}.i"))).count();
+    assert!(walls >= 3, "the copies are named {pp}.i2 and on");
+    t.set(&pp, "p.points", json!(["f4.e2", "f4.e3"]));
+    near(t.vol(), 24000.0 - 3.0 * one);
+    t.set(&pp, "p.points", json!(["e2"]));
+    let m = error_of(&t.raw());
+    assert!(m.contains("\"f4.e2\""), "{m}");
+    t.set(&pp, "p.points", json!("f4"));
+    t.set(&pp, "p.align", json!("sketch"));
+    let m = error_of(&t.raw());
+    assert!(m.contains("needs 'base_plane'"), "{m}");
+    t.set(&pp, "p.base_plane", json!("f1.top"));
+    near(t.vol(), 24000.0 - 4.0 * one);
+
+    // along a quarter circle: with tangent the copy at the end lies across, fixed keeps it as it was
+    let mut t = T::new(&[]);
+    let b = t.add("box", json!({"size": [2, 10, 2], "at": [50, 0, 0]}));
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "arc", "center": [0, 0], "r": 50, "start": 0, "end": 90}]}));
+    let pp = t.add("pattern_path", json!({"bodies": [format!("{b}/1")], "path": "f2", "count": 2, "fill": true, "op": "new"}));
+    let size = |t: &mut T| {
+        let r = t.ok();
+        let c = r.state.bodies.iter().find(|x| x.by == pp).expect("a copy");
+        let p = c.shape.props();
+        (p.max - p.min, (p.max + p.min) / 2.0)
+    };
+    let (s, c) = size(&mut t);
+    assert!((s.x - 10.0).abs() < 1e-3 && (s.y - 2.0).abs() < 1e-3, "turned with the tangent: {s:?}");
+    assert!(c.x.abs() < 1e-3 && (c.y - 50.0).abs() < 1e-3, "at the end of the arc: {c:?}");
+    t.set(&pp, "p.align", json!("fixed"));
+    let (s, _) = size(&mut t);
+    assert!((s.x - 2.0).abs() < 1e-3 && (s.y - 10.0).abs() < 1e-3, "only moved: {s:?}");
+    t.set(&pp, "p.fill", json!(false));
+    t.set(&pp, "p.count", json!(3));
+    t.set(&pp, "p.spacing", json!(50));
+    let m = error_of(&t.raw());
+    assert!(m.contains("run past the end of the path") && m.contains("try spacing = 39.27"), "{m}");
+}
+
+// --- datum planes, axes and points on faces and curves (decisions/0042)
+
+fn datum(t: &mut T, id: &str) -> tenon_core::geo::Datum {
+    *t.ok().state.datums.get(id).unwrap_or_else(|| panic!("datum {id}"))
+}
+fn close(a: glam::DVec3, b: [f64; 3]) {
+    assert!(a.distance(glam::DVec3::from(b)) < 1e-6, "{a:?} is not {b:?}");
+}
+fn par(a: glam::DVec3, b: [f64; 3]) {
+    assert!(a.normalize().cross(glam::DVec3::from(b).normalize()).length() < 1e-6, "{a:?} is not along {b:?}");
+}
+fn plane_of(t: &mut T, id: &str) -> tenon_kernel::Frame {
+    match datum(t, id) {
+        tenon_core::geo::Datum::Plane(f) => f,
+        d => panic!("{d:?}"),
+    }
+}
+fn axis_of(t: &mut T, id: &str) -> (glam::DVec3, glam::DVec3) {
+    match datum(t, id) {
+        tenon_core::geo::Datum::Axis(o, d) => (o, d),
+        d => panic!("{d:?}"),
+    }
+}
+fn point_of(t: &mut T, id: &str) -> glam::DVec3 {
+    match datum(t, id) {
+        tenon_core::geo::Datum::Point(p) => p,
+        d => panic!("{d:?}"),
+    }
+}
+
+#[test]
+fn datum_planes_tangent_normal_and_through_a_line() {
+    let mut t = T::new(&[]);
+    t.add("cylinder", json!({"d": 20, "h": 30}));
+    let side = json!({"faces": {"type": "cylinder"}});
+    // tangent to the cylinder on the side of a point, then turned a quarter about its axis
+    let p = t.add("plane", json!({"tangent": side, "at": [20, 0, 5]}));
+    let f = plane_of(&mut t, &p);
+    close(f.o, [10.0, 0.0, 5.0]);
+    close(f.z, [1.0, 0.0, 0.0]);
+    par(f.x, [0.0, 0.0, 1.0]);
+    t.set(&p, "p.angle", json!(90));
+    let f = plane_of(&mut t, &p);
+    close(f.o, [0.0, 10.0, 5.0]);
+    close(f.z, [0.0, 1.0, 0.0]);
+    t.set(&p, "p.offset", json!(3));
+    close(plane_of(&mut t, &p).o, [0.0, 13.0, 5.0]);
+
+    // a cone d 20 → 0 over 30: the plane touches it along the line on the side of x
+    let mut t = T::new(&[]);
+    t.add("cylinder", json!({"d": 20, "d2": 0, "h": 30}));
+    let p = t.add("plane", json!({"tangent": {"faces": {"type": "cone"}}, "at": [50, 0, 15]}));
+    let f = plane_of(&mut t, &p);
+    let (s, c) = (10.0 / 10f64.hypot(30.0), 30.0 / 10f64.hypot(30.0));
+    close(f.z, [c, 0.0, s]);
+    close(f.o, [5.0, 0.0, 15.0]);
+    par(f.x, [10.0, 0.0, -30.0]);
+
+    // through the X axis and a point; a point on the line does not fix the plane
+    let mut t = T::new(&[]);
+    let p = t.add("plane", json!({"line": "X", "at": [3, 5, 5]}));
+    let f = plane_of(&mut t, &p);
+    par(f.z, [0.0, -1.0, 1.0]);
+    close(f.o, [3.0, 0.0, 0.0]);
+    t.set(&p, "p.at", json!([3, 0, 0]));
+    let m = error_of(&t.raw());
+    assert!(m.contains("lies on the line"), "{m}");
+
+    // normal to an axis at a point
+    let mut t = T::new(&[]);
+    let p = t.add("plane", json!({"normal_to": "Z", "at": [4, 4, 7]}));
+    let f = plane_of(&mut t, &p);
+    close(f.o, [0.0, 0.0, 7.0]);
+    close(f.z, [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn plane_normal_to_an_arc_carries_a_sweep_profile() {
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "arc", "center": [0, 0], "r": 20, "start": 0, "end": 180}]}));
+    let p = t.add("plane", json!({"normal_to": "f1.e1", "at": 0.5}));
+    let f = plane_of(&mut t, &p);
+    close(f.o, [0.0, 20.0, 0.0]);
+    close(f.z, [-1.0, 0.0, 0.0]);
+    close(f.y, [0.0, 0.0, 1.0]);
+    // the start of the arc, by fraction and by a point near it
+    t.set(&p, "p.at", json!(0));
+    close(plane_of(&mut t, &p).o, [20.0, 0.0, 0.0]);
+    t.set(&p, "p.at", json!([30, -5, 0]));
+    close(plane_of(&mut t, &p).o, [20.0, 0.0, 0.0]);
+    t.set(&p, "p.at", json!(0.5));
+    let s = t.add("sketch", json!({"plane": p, "shapes": [{"type": "circle", "center": [0, 0], "d": 4}]}));
+    t.add("extrude", json!({"profile": s, "distance": 5}));
+    near(t.vol(), PI * 4.0 * 5.0);
+    // a sweep along the whole arc from a plane at its start
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "arc", "center": [0, 0], "r": 20, "start": 0, "end": 180}]}));
+    let p = t.add("plane", json!({"normal_to": "f1", "at": 0}));
+    let s = t.add("sketch", json!({"plane": p, "shapes": [{"type": "circle", "center": [0, 0], "d": 4}]}));
+    t.add("sweep", json!({"profile": s, "path": "f1"}));
+    let v = t.vol();
+    assert!((v - PI * 4.0 * PI * 20.0).abs() < 1e-3 * v, "{v}");
+    // a fraction outside 0..1 names the length
+    t.set(&p, "p.at", json!(1.5));
+    let m = error_of(&t.raw());
+    assert!(m.contains("fraction") && m.contains("62.8"), "{m}");
+}
+
+#[test]
+fn datum_axes_normal_tangent_and_circle_centres() {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 10]}));
+    t.add("cylinder", json!({"d": 20, "h": 30, "at": [0, 0, 10], "op": "new"}));
+    let a = t.add("axis", json!({"normal_to": "f1.top", "at": [15, 15, 100]}));
+    let (o, d) = axis_of(&mut t, &a);
+    close(o, [15.0, 15.0, 10.0]);
+    close(d, [0.0, 0.0, 1.0]);
+    let a = t.add("axis", json!({"normal_to": {"faces": {"type": "cylinder"}}, "at": [0, 30, 20]}));
+    let (o, d) = axis_of(&mut t, &a);
+    close(o, [0.0, 10.0, 20.0]);
+    close(d, [0.0, 1.0, 0.0]);
+    // through the centre of a circle, perpendicular to its plane: a sketch circle and a circular edge
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XZ", "shapes": [{"type": "circle", "center": [3, 4], "d": 6}, {"type": "arc", "center": [0, 0], "r": 10, "start": 0, "end": 90}]}));
+    let a = t.add("axis", json!({"of": "f1.e1"}));
+    let (o, d) = axis_of(&mut t, &a);
+    close(o, [3.0, 0.0, 4.0]);
+    par(d, [0.0, 1.0, 0.0]);
+    let a = t.add("axis", json!({"tangent": "f1.e2", "at": 0}));
+    let (o, d) = axis_of(&mut t, &a);
+    close(o, [10.0, 0.0, 0.0]);
+    par(d, [0.0, 0.0, 1.0]);
+    let mut t = T::new(&[]);
+    t.add("cylinder", json!({"d": 20, "h": 30, "at": [5, 0, 0]}));
+    let a = t.add("axis", json!({"of": {"edges": {"type": "circle", "nearest": [5, 0, 30]}}}));
+    let (o, d) = axis_of(&mut t, &a);
+    close(o, [5.0, 0.0, 30.0]);
+    par(d, [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn datum_points_on_curves_crossings_and_centres() {
+    let mut t = T::new(&[]);
+    t.add("sketch", json!({"plane": "XY", "shapes": [{"type": "arc", "center": [0, 0], "r": 20, "start": 0, "end": 180}]}));
+    let p = t.add("point", json!({"on": "f1.e1", "at": 0.5}));
+    close(point_of(&mut t, &p), [0.0, 20.0, 0.0]);
+    // where the arc crosses the plane x = 10; none when the plane is past it
+    let x = t.add("plane", json!({"base": "YZ", "offset": 10}));
+    let q = t.add("point", json!({"on": "f1.e1", "plane": x}));
+    close(point_of(&mut t, &q), [10.0, 300f64.sqrt(), 0.0]);
+    t.set(&x, "p.offset", json!(30));
+    let m = error_of(&t.raw());
+    assert!(m.contains("does not cross"), "{m}");
+    // edges of a body, and the centre of mass of a face and of the body
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 20, 10], "centered": false}));
+    let p = t.add("point", json!({"on": {"edges": {"parallel": "X", "nearest": [20, 0, 10]}}, "at": 0.25}));
+    let q = point_of(&mut t, &p);
+    assert!((q.x - 10.0).abs() < 1e-6 || (q.x - 30.0).abs() < 1e-6, "{q:?}");
+    assert!(q.y.abs() < 1e-6 && (q.z - 10.0).abs() < 1e-6, "{q:?}");
+    let c = t.add("point", json!({"center_of": "f1.top"}));
+    close(point_of(&mut t, &c), [20.0, 10.0, 10.0]);
+    let c = t.add("point", json!({"center_of": "f1/1"}));
+    close(point_of(&mut t, &c), [20.0, 10.0, 5.0]);
+    // the Z axis crossing a plane
+    let pl = t.add("plane", json!({"base": "XY", "offset": 7}));
+    let z = t.add("point", json!({"on": "Z", "plane": pl}));
+    close(point_of(&mut t, &z), [0.0, 0.0, 7.0]);
+}

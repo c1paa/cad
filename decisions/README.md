@@ -62,5 +62,8 @@
 | [0021](0021-drawing-balloons-centerlines.md) | Позиции на чертеже нумеруются как в `bom`; осевые и выноски на слоях `CENTER`, `BALLOON` | proposed |
 | [0022](0022-solver-fallback-details.md) | Запасная цепочка решателя: алгоритмы, проверки геометрии (`ArcSense` по размаху), тексты ошибок | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
+| [0024](0024-expression-renames-and-sketch-dims.md) | Переименование переписывает выражения документа; размеры эскиза в выражениях как `s1.width` | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
+| [0030](0030-extrude-up-to-and-point-path-patterns.md) | Выдавливание `next`/`to_body` с `offset`; массивы `pattern_points` и `pattern_path`; импорт `UpToFirst` | proposed |
 | [0038](0038-modeled-threads-and-taper-pipe.md) | Конические трубные резьбы NPT и R/Rc/Rp; моделируемая резьба `hole {modeled}` и операция `thread`; имена `.thread`, `.runout`, `.crest`, `.taper` | proposed |
+| [0042](0042-datum-attach-modes.md) | Плоскости, оси, точки: касательная, нормальная к кривой, через прямую и точку, нормаль к грани, точка на кривой, пересечение, центр масс | proposed |
