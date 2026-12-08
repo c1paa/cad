@@ -1772,6 +1772,45 @@ fn part_drawings_give_every_size_once() {
 }
 
 #[test]
+fn hole_patterns_are_placed_by_their_pitch() {
+    let a = A::new("patterns");
+    let add = |t: &str, p: Value| a.ok("feature_add", json!({"type": t, "params": p}))["id"].as_str().unwrap().to_string();
+    // a grid of 4 by 3 holes: the first hole placed, then 3×50 and 2×30
+    a.ok("doc_new", json!({"name": "Grid"}));
+    let b = add("box", json!({"size": [200, 100, 10]}));
+    let at: Vec<Value> = [-75, -25, 25, 75].iter().flat_map(|x| [-30, 0, 30].map(|y| json!([x, y]))).collect();
+    add("hole", json!({"on": format!("{b}.top"), "at": at, "d": 8}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_GRID") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    for t in ["3\u{d7}50 (=150)", "2\u{d7}30 (=60)", "12x \u{2300}8", "25", "20", "200", "100"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+    for t in ["75", "125", "175", "50", "80"] {
+        assert_eq!(n(t), 0, "{t}: the pitch places that hole");
+    }
+    // six holes on a circle round a bore: EQS and the diameter of the circle, no position per hole
+    a.ok("doc_new", json!({"name": "Flange"}));
+    let c = add("cylinder", json!({"d": 120, "h": 10}));
+    let at: Vec<Value> = (0..6).map(|i| { let t = (i as f64 * 60f64).to_radians(); json!([40.0 * t.cos(), 40.0 * t.sin()]) }).collect();
+    add("hole", json!({"on": format!("{c}.top"), "at": at, "d": 10}));
+    add("hole", json!({"on": format!("{c}.top"), "at": [[0, 0]], "d": 30}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_PCD") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    for t in ["6x \u{2300}10 EQS", "\u{2300}80", "\u{2300}30", "\u{2300}120"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+    for t in ["20", "40", "100", "25.36", "94.64"] {
+        assert_eq!(n(t), 0, "{t}: the circle of holes places that hole");
+    }
+}
+
+#[test]
 fn part_drawings_have_axes_and_centre_marks() {
     let a = A::new("axes");
     a.ok("doc_new", json!({"name": "Flange"}));

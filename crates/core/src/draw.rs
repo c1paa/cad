@@ -212,14 +212,16 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     };
     // the tolerance written after the overall sizes
     let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", fmt_len(per, n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
+    // rows, grids and circles of equal holes: the first one placed, then the pitch (decisions/0029)
+    let pats: Vec<Vec<Pat>> = (0..3).map(|i| if ord_on && part { patterns(&views[i]) } else { vec![] }).collect();
     let ords: Vec<Option<Ords>> = match (ord_on, part) {
-        (true, true) => ordinates(&views, per, &dt),
+        (true, true) => ordinates(&views, &pats, per, &dt),
         (true, false) if opts["explode"].is_null() => placements(&views, &shapes.iter().map(|s| { let p = s.props(); (p.min, p.max) }).collect::<Vec<_>>(), per, &dt),
         _ => (0..3).map(|_| None).collect(),
     };
     let fit = opts["hole_fit"].as_str().unwrap_or("");
     let threads = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
-    let notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], per, fit, &threads, ord_on && part)).collect();
+    let notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], &pats[i], per, fit, &threads, ord_on && part)).collect();
     // bands and notes take room on the sheet whatever the scale: left of a view, below it and above it
     let pad_l = |i: usize| ords[i].as_ref().filter(|o| !o.ys.is_empty()).map_or(0.0, |o| ORD_OFF + o.ly + 2.0);
     let pad_b = |i: usize| ords[i].as_ref().filter(|o| !o.xs.is_empty()).map_or(0.0, |o| ORD_OFF + o.lx + 2.0);
@@ -359,6 +361,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         if let Some(o) = &ords[i] {
             ordinate(&mut sh, &views[i], o, x, y, scale);
         }
+        pattern_dims(&mut sh, &views[i], &pats[i], x, y, scale);
         if axes_on {
             axes(&mut sh, &shapes, &views[i], x, y, scale);
         }
@@ -573,7 +576,7 @@ fn key(w: f64) -> i64 {
 /// goes on the view that shows it best: a hole centre where the hole is a circle, an edge where it is visible rather than
 /// hidden, the far edge on the band that already carries that axis. What a note says is left out: the sides of a hole or a
 /// round part (its diameter), the ends of a 45° chamfer (its note), the centre of a round outline.
-fn ordinates(views: &[View], per: f64, dt: &str) -> Vec<Option<Ords>> {
+fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> Vec<Option<Ords>> {
     use std::collections::{BTreeMap, HashSet};
     let ax: Vec<[(usize, f64); 2]> = views[..3].iter().map(|v| { let f = view_frame(v.name); [axis_of(f.x), axis_of(f.y)] }).collect();
     let near = |a: f64, b: f64| (a - b).abs() < 0.002;
@@ -591,11 +594,29 @@ fn ordinates(views: &[View], per: f64, dt: &str) -> Vec<Option<Ords>> {
     let mut said: HashSet<(usize, i64)> = HashSet::new();
     let mut round = [false; 3];
     let mut cham: Vec<(usize, usize, i64)> = vec![];
+    // holes of a pattern past the first: their pitch places them
+    let mut by_pitch: HashSet<(usize, i64)> = HashSet::new();
     for (i, v) in views[..3].iter().enumerate() {
         let mut add = |dir: usize, u: f64, from: f64, rank: u8| {
             let (a, sg) = ax[i][dir];
             cands.entry((a, key(u * sg))).or_default().push((i, dir, u, from, rank));
         };
+        for p in &pats[i] {
+            match p {
+                Pat::Lin { dir, vals, .. } => vals[1..].iter().for_each(|u| { by_pitch.insert((ax[i][*dir].0, key(u * ax[i][*dir].1))); }),
+                Pat::Circ { c, r, holes, .. } => {
+                    for h in holes {
+                        for dir in 0..2 {
+                            by_pitch.insert((ax[i][dir].0, key(h[dir] * ax[i][dir].1)));
+                        }
+                    }
+                    // the centre of the circle of holes is placed instead
+                    for dir in 0..2 {
+                        add(dir, c[dir], c[1 - dir] - r, 0);
+                    }
+                }
+            }
+        }
         for dir in 0..2 {
             for e in [v.lo[dir], v.hi[dir]] {
                 add(dir, e, v.lo[1 - dir], 1);
@@ -702,7 +723,7 @@ fn ordinates(views: &[View], per: f64, dt: &str) -> Vec<Option<Ords>> {
     };
     for ((a, k), cs) in &cands {
         let w = *k as f64 / 1000.0;
-        if near(w, ext[*a][0]) || said.contains(&(*a, *k)) {
+        if near(w, ext[*a][0]) || said.contains(&(*a, *k)) || by_pitch.contains(&(*a, *k)) && !cs.iter().any(|c| c.4 == 1) {
             continue;
         }
         if near(w, ext[*a][1]) {
@@ -812,7 +833,7 @@ struct Note {
 
 /// The notes of a view: "4x ⌀5.5" or "4x M8" for groups of equal visible circles, and on a part radii of fillets ("4x R5")
 /// and 45° chamfers ("4x 1×45°").
-fn notes_of(v: &View, per: f64, fit: &str, threads: &[(f64, String)], part: bool) -> Vec<Note> {
+fn notes_of(v: &View, pats: &[Pat], per: f64, fit: &str, threads: &[(f64, String)], part: bool) -> Vec<Note> {
     use std::collections::BTreeMap;
     let mut out = vec![];
     // groups by size: points to pick the leader from, and centres so a circle split in pieces counts once
@@ -837,12 +858,21 @@ fn notes_of(v: &View, per: f64, fit: &str, threads: &[(f64, String)], part: bool
     }
     group(&mut out, holes, 6, &|d| d / 2.0, &|d| {
         let thread = threads.iter().find(|n| (n.0 - d).abs() < 0.005).map(|n| n.1.clone());
-        match thread {
+        let t = match thread {
             Some(t) => t,
             None if !fit.is_empty() => format!("\u{2300}{} {fit}", fmt_len(per, d)),
             None => format!("\u{2300}{}", fmt_len(per, d)),
-        }
+        };
+        // equally spaced on a circle: ISO 129-1 says EQS
+        if pats.iter().any(|p| matches!(p, Pat::Circ { d: pd, .. } if (pd - d).abs() < 0.001)) { format!("{t} EQS") } else { t }
     });
+    // the diameter of each circle of holes, on a leader to that circle
+    for p in pats {
+        if let Pat::Circ { c, r, .. } = p {
+            let a = std::f64::consts::FRAC_PI_4;
+            out.push(Note { at: [c[0] + r * a.cos(), c[1] + r * a.sin()], r: 0.0, text: format!("\u{2300}{}", fmt_len(per, 2.0 * r)) });
+        }
+    }
     if !part {
         return out;
     }
@@ -863,6 +893,106 @@ fn notes_of(v: &View, per: f64, fit: &str, threads: &[(f64, String)], part: bool
     group(&mut out, radii, 3, &|_| 0.0, &|r| format!("R{}", fmt_len(per, r)));
     group(&mut out, chamfers, 2, &|_| 0.0, &|c| format!("{}\u{d7}45\u{b0}", fmt_len(per, c)));
     out
+}
+
+/// A pattern of equal holes on a view, placed by its first hole and its pitch instead of a position per hole (decisions/0029).
+#[derive(Clone)]
+enum Pat {
+    /// equally spaced along a view direction: the positions in order, the lowest edge of the holes across it
+    Lin { dir: usize, vals: Vec<f64>, from: f64 },
+    /// equally spaced on a circle: its centre and radius, the hole diameter, the hole centres
+    Circ { c: [f64; 2], r: f64, d: f64, holes: Vec<[f64; 2]> },
+}
+
+/// Patterns among the visible holes of a view: three or more equal holes equally spaced on a circle, or on a full grid whose
+/// rows or columns are equally spaced. At most two rows per direction: that is the room between a view and its band.
+fn patterns(v: &View) -> Vec<Pat> {
+    use std::collections::BTreeMap;
+    let mut g: BTreeMap<i64, Vec<[f64; 3]>> = BTreeMap::new();
+    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
+        let e = g.entry((d.p[2] * 2000.0).round() as i64).or_default();
+        if !e.iter().any(|q| (q[0] - d.p[0]).hypot(q[1] - d.p[1]) < 0.01) {
+            e.push([d.p[0], d.p[1], d.p[2]]);
+        }
+    }
+    let (mut out, mut lins) = (vec![], vec![]);
+    for (k, cs) in g.into_iter().rev() {
+        let n = cs.len();
+        if n < 3 {
+            continue;
+        }
+        let c = [cs.iter().map(|q| q[0]).sum::<f64>() / n as f64, cs.iter().map(|q| q[1]).sum::<f64>() / n as f64];
+        let r = (cs[0][0] - c[0]).hypot(cs[0][1] - c[1]);
+        if r > 1e-3 && cs.iter().all(|q| ((q[0] - c[0]).hypot(q[1] - c[1]) - r).abs() < 0.002) {
+            let mut an: Vec<f64> = cs.iter().map(|q| (q[1] - c[1]).atan2(q[0] - c[0])).collect();
+            an.sort_by(f64::total_cmp);
+            let step = std::f64::consts::TAU / n as f64;
+            if (0..n).all(|j| ((if j + 1 < n { an[j + 1] } else { an[0] + std::f64::consts::TAU }) - an[j] - step).abs() < 1e-3) {
+                out.push(Pat::Circ { c, r, d: k as f64 / 1000.0, holes: cs.iter().map(|q| [q[0], q[1]]).collect() });
+                continue;
+            }
+        }
+        let uniq = |dir: usize| {
+            let mut u: Vec<f64> = cs.iter().map(|q| q[dir]).collect();
+            u.sort_by(f64::total_cmp);
+            u.dedup_by(|a, b| (*a - *b).abs() < 0.002);
+            u
+        };
+        let u = [uniq(0), uniq(1)];
+        if u[0].len() * u[1].len() != n {
+            continue;
+        }
+        for dir in 0..2 {
+            let l = &u[dir];
+            let p = if l.len() >= 3 { l[1] - l[0] } else { 0.0 };
+            if p > 1e-3 && l.windows(2).all(|w| (w[1] - w[0] - p).abs() < 0.002) {
+                lins.push(Pat::Lin { dir, vals: l.clone(), from: cs.iter().map(|q| q[1 - dir] - q[2]).fold(f64::INFINITY, f64::min) });
+            }
+        }
+    }
+    for dir in 0..2 {
+        out.extend(lins.iter().filter(|p| matches!(p, Pat::Lin { dir: d, .. } if *d == dir)).take(2).cloned());
+    }
+    out
+}
+
+/// The pitch of each row of holes as "4×25 (=100)" from the first hole to the last, between the view and its band of
+/// ordinates; a chain line through the centres of each circle of holes.
+fn pattern_dims(sh: &mut Sheet, v: &View, pats: &[Pat], x: f64, y: f64, s: f64) {
+    let sx = |u: f64| x + (u - v.lo[0]) * s;
+    let sy = |u: f64| y + (v.hi[1] - u) * s;
+    let mut row = [0usize; 2];
+    for p in pats {
+        match p {
+            Pat::Circ { c, r, .. } => sh.items.push(Item::Circle("center", [sx(c[0]), sy(c[1])], r * s)),
+            Pat::Lin { dir, vals, from } => {
+                let (a, b) = (vals[0], vals[vals.len() - 1]);
+                let k = vals.len() - 1;
+                let t = format!("{k}\u{d7}{} (={})", sh.len((b - a) / k as f64), sh.len(b - a));
+                let off = 6.0 + 4.5 * row[*dir] as f64;
+                row[*dir] += 1;
+                if *dir == 0 {
+                    let (pa, pb, start, d) = (sx(a), sx(b), sy(*from) + 1.0, sy(v.lo[1]) + off);
+                    for q in [pa, pb] {
+                        sh.items.push(Item::Path("dim", vec![[q, start], [q, d + 1.5]], false));
+                    }
+                    sh.items.push(Item::Path("dim", vec![[pa, d], [pb, d]], false));
+                    sh.items.push(Item::Arrow([pa, d], [-1.0, 0.0]));
+                    sh.items.push(Item::Arrow([pb, d], [1.0, 0.0]));
+                    sh.items.push(Item::Text([(pa + pb) / 2.0, d - 1.0], 3.0, t, "middle", 0.0));
+                } else {
+                    let (pa, pb, start, d) = (sy(a), sy(b), sx(*from) - 1.0, x - off);
+                    for q in [pa, pb] {
+                        sh.items.push(Item::Path("dim", vec![[start, q], [d - 1.5, q]], false));
+                    }
+                    sh.items.push(Item::Path("dim", vec![[d, pa], [d, pb]], false));
+                    sh.items.push(Item::Arrow([d, pa], [0.0, 1.0]));
+                    sh.items.push(Item::Arrow([d, pb], [0.0, -1.0]));
+                    sh.items.push(Item::Text([d - 1.0, (pa + pb) / 2.0], 3.0, t, "middle", -90.0));
+                }
+            }
+        }
+    }
 }
 
 /// Room the notes of a view take above it, in sheet mm.
@@ -888,7 +1018,11 @@ fn marks(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
 /// The notes of a view on leaders, stacked above its top right corner.
 fn leaders(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, notes: &[Note]) {
     let right = x + (v.hi[0] - v.lo[0]) * s;
-    for (i, n) in notes.iter().enumerate() {
+    // the lowest point gets the lowest row: leaders fan out without crossing
+    let mut order: Vec<&Note> = notes.iter().collect();
+    let tip = |n: &Note| n.at[1] + n.r * 0.7;
+    order.sort_by(|a, b| tip(a).total_cmp(&tip(b)).then(b.at[0].total_cmp(&a.at[0])));
+    for (i, n) in order.into_iter().enumerate() {
         let q = [x + (n.at[0] - v.lo[0]) * s, y + (v.hi[1] - n.at[1]) * s];
         let r = n.r * s;
         let ey = y - 3.0 - NOTE_ROW * i as f64;
