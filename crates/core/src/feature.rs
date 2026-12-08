@@ -132,11 +132,15 @@ fn inside_point(f: &Shape) -> DVec3 {
     m.idx.chunks(3).map(|t| (v(t[0]), v(t[1]), v(t[2]))).max_by(|a, b| (a.1 - a.0).cross(a.2 - a.0).length().total_cmp(&(b.1 - b.0).cross(b.2 - b.0).length())).map_or(c, |t| (t.0 + t.1 + t.2) / 3.0)
 }
 
-fn pick_regions(k: &SketchOut, sel: &Value, scope: &Scope) -> R<Vec<usize>> {
+fn pick_regions(name: &str, k: &SketchOut, sel: &Value, scope: &Scope) -> R<Vec<usize>> {
     let (_, regs) = k.regions()?;
     if regs.is_empty() {
-        let open = if k.solved.curves().is_empty() { "the sketch has no curves" } else { "the sketch has no closed region: check that the curves meet at their ends" };
-        return Err(open.into());
+        if k.solved.curves().is_empty() {
+            return Err(format!("sketch {name} has no curves"));
+        }
+        // which ends do not meet and the call that joins them
+        let a = crate::sketch_check::analyse(&k.solved, crate::sketch_check::default_tol(&k.solved));
+        return Err(crate::sketch_check::no_region_message(name, &a));
     }
     let hit = |p: [f64; 2]| -> R<usize> {
         // smallest region whose outline contains the point
@@ -224,7 +228,7 @@ fn profile(st: &State, v: &Value, regions: &Value, scope: &Scope, prefix: &str) 
         if st.sketches.contains_key(st.fid(s)) || v["sketch"].is_string() || (!s.contains('.') && !s.contains('(')) {
             let k = st.sketch(s)?;
             let sel = if v["regions"].is_null() { regions } else { &v["regions"] };
-            let idx = pick_regions(k, sel, scope)?;
+            let idx = pick_regions(st.names.get(st.fid(s)).map_or(s, |n| n.as_str()), k, sel, scope)?;
             let (shape, regs) = k.regions()?;
             let faces = idx.iter().map(|i| shape.face(*i)).collect::<R<Vec<_>>>()?;
             let pts = idx.iter().map(|i| k.frame.at(regs[*i].point[0], regs[*i].point[1])).collect();

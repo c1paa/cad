@@ -573,6 +573,7 @@ export function SketchLayer() {
           return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 3 : hv ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
         })}
         {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
+        {(v.analysis?.open ?? []).map((e: any) => { const q = at(e.at); return <g class="skopen"><circle cx={q[0]} cy={q[1]} r="8" fill="none" stroke="var(--warn)" stroke-width="2" /><path d={`M${q[0] - 4} ${q[1] - 4}L${q[0] + 4} ${q[1] + 4}M${q[0] + 4} ${q[1] - 4}L${q[0] - 4} ${q[1] + 4}`} stroke="var(--warn)" stroke-width="1.6" /><title>{t("Open end") + " " + e.point}</title></g>; })}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
         {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} places={places} />)}
         {v.entities.filter((e: any) => e.group?.shape === "polygon" && e.group.role === "vertices").map((e: any) => <Sides e={e} at={at} />)}
@@ -756,6 +757,9 @@ export function offsetSel() {
 
 /** Adds what is missing so that the sketch is fully defined, without moving anything. */
 export async function defineSketch() { await edit({ define: true }, t("Define fully")); }
+
+/** Joins the ends that almost meet (the analysis' near pairs) with coincident constraints. */
+export async function closeGaps() { await edit({ fix: ["near"] }, t("Close gaps")); }
 
 /** Removes the constraints the solver found redundant (one per group); conflicting ones are left to the user. */
 export async function removeRedundant() { conHover.value = null; await edit({ remove_redundant: true }, t("Remove redundant")); }

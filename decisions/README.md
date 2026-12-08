@@ -59,3 +59,4 @@
 | [0018](0018-freecad-corpus-pin-and-report.md) | Корпус FreeCAD: закреплённый коммит, проверка по хешам, отчёт импорта о потерях | proposed |
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
 | [0020](0020-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |
+| [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |

@@ -9,7 +9,9 @@ export interface Feature { id: string; component: string; type: string; name: st
 export interface Status { id: string; state: "ok" | "warning" | "error" | "suppressed"; messages?: string[]; ms: number }
 export interface Instance { id: string; name: string; component: string; xf: number[]; at: V3; rot: V3; fixed: boolean; hidden: boolean }
 export interface Joint { id: string; name: string; type: string; params: any; free: string[]; problem?: string }
-export interface SketchView { entities: any[]; constraints: any[]; dof: number; solved: boolean; errors: string[]; groups?: string[][]; suggest?: string[]; frame: Frame; regions?: any[]; region_mesh?: any[] }
+/** what keeps a sketch from closing (crates/core/src/sketch_check.rs) */
+export interface SketchAnalysis { tol: number; open?: { point: string; at: [number, number]; nearest?: { point: string; distance: number } }[]; near?: { a: string; b: string; distance: number }[]; almost_hv?: { line: string; angle: number; want: string }[]; degenerate?: { entity: string; why: string }[] }
+export interface SketchView { entities: any[]; constraints: any[]; dof: number; solved: boolean; errors: string[]; groups?: string[][]; suggest?: string[]; analysis?: SketchAnalysis; frame: Frame; regions?: any[]; region_mesh?: any[] }
 export interface Comp {
   id: string; name: string; color: string; material: string; note: string; features: Feature[]; bodies: BodyInfo[]; status: Status[];
   sketches: Record<string, SketchView>; datums: Record<string, any>; instances: Instance[]; joints: Joint[]; claim?: { by: string; note: string };

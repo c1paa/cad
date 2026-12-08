@@ -13,6 +13,7 @@ pub mod plugin;
 pub mod publish;
 pub mod sheet;
 pub mod sketch;
+pub mod sketch_check;
 pub mod solver;
 pub mod spec;
 pub mod strength;
