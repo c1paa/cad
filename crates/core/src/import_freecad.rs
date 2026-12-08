@@ -34,6 +34,8 @@ struct Fc<'a> {
     sheets: Vec<String>,
     /// per sketch label: constraint kinds that were not carried over, and how many
     lost: RefCell<BTreeMap<String, BTreeMap<String, usize>>>,
+    /// per sketch label: how many `Weight` constraints became the fixed weights of B-splines (decisions/0048)
+    weights: RefCell<BTreeMap<String, usize>>,
 }
 
 impl<'a> Obj<'a> {
@@ -98,6 +100,9 @@ impl Fc<'_> {
                 *all.entry(t.clone()).or_insert(0) += n;
             }
         }
+        for (k, n) in self.weights.borrow().iter() {
+            notes.push(format!("{k}: {n} weight constraints are kept as fixed weights of the B-splines"));
+        }
         all
     }
     fn get(&self, n: &str) -> Option<&Obj<'_>> {
@@ -157,7 +162,7 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, by: &str, into: Option
             Some(Obj { name: n.into(), ty: o.attribute("type").unwrap_or("").into(), props: p })
         })
         .collect();
-    let mut fc = Fc { by: objs.iter().enumerate().map(|(i, o)| (o.name.clone(), i)).collect(), objs, files, params: vec![], sheets: vec![], lost: RefCell::default() };
+    let mut fc = Fc { by: objs.iter().enumerate().map(|(i, o)| (o.name.clone(), i)).collect(), objs, files, params: vec![], sheets: vec![], lost: RefCell::default(), weights: RefCell::default() };
     for o in fc.objs.iter().filter(|o| o.ty == "Spreadsheet::Sheet") {
         fc.sheets.push(o.name.clone());
         fc.sheets.push(o.label().to_string());
@@ -416,6 +421,7 @@ fn external(fc: &Fc, obj: &str, sub: &str, r: &Replay, fr: &Frame) -> Option<(Va
 fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Option<(String, String)>], scope: &crate::expr::Scope) -> Items {
     let mut out: Items = vec![];
     let mut lost: BTreeMap<String, usize> = BTreeMap::new();
+    let mut weights = 0;
     let geo = |g: i64| -> Option<&(String, String)> {
         if g <= -3 {
             ext.get(usize::try_from(-g - 3).ok()?)?.as_ref()
@@ -523,19 +529,30 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
             // Block: the whole entity stays where it is (Constraint.h, ConstraintType::Block = 17)
             17 => push("block", vec![cv(f)], None),
             // the inner ties of an ellipse or an arc of one: its axes and foci (Constraint.h, InternalAlignmentType;
-            // decisions/0047); those of hyperbolas, parabolas and B-splines are not carried over
+            // decisions/0047); a pole of a B-spline is the centre of a construction circle (BSplineControlPoint,
+            // decisions/0048); those of hyperbolas, parabolas and the knots of B-splines are not carried over
             15 => match c.attribute("InternalAlignmentType").and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) {
                 1 => push("major_axis", vec![cv(f), cv(s)], None),
                 2 => push("minor_axis", vec![cv(f), cv(s)], None),
                 3 | 4 => push("focus", vec![pt(f, fp), cv(s)], None),
+                9 => {
+                    let k = c.attribute("InternalAlignmentIndex").and_then(|t| t.parse::<usize>().ok());
+                    let pole = cv(s).filter(|_| geo(s).is_some_and(|x| x.1 == "bspline")).zip(k).map(|(e, k)| format!("{e}.p{k}"));
+                    push("coincident", vec![pt(f, 3), pole], None)
+                }
                 _ => *lost.entry(kind_name(kind).to_string()).or_insert(0) += 1,
             },
+            // the weight of a pole is the radius of its circle in FreeCAD; here weights are numbers of the spline
+            19 => weights += 1,
             18 => push("diameter", vec![cv(f)], Some(val(v))),
             0 => {}
             k => *lost.entry(kind_name(k).to_string()).or_insert(0) += 1,
         }
     }
     fc.lost.borrow_mut().insert(o.label().to_string(), lost);
+    if weights > 0 {
+        fc.weights.borrow_mut().insert(o.label().to_string(), weights);
+    }
     out
 }
 

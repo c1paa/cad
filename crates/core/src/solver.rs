@@ -5,7 +5,9 @@
 //! constraint is just a residual formula. Independent parts of a sketch are solved separately.
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-const W: usize = 14; // most variables one residual may touch
+/// Most variables one residual may touch: the widest are the tangency of a cubic B-spline with an ellipse away from
+/// the ends (8 poles, the parameter, the point, the ellipse's 5) and of two cubic splines at a shared end (decisions/0048).
+pub const W: usize = 16;
 
 #[derive(Clone, Copy)]
 struct D {
@@ -138,6 +140,62 @@ pub enum Curve2 {
     Arc(Pt, Pt, Pt),
     /// centre, the end of the major semi-axis and the variable of the minor semi-axis; parameter is the eccentric angle
     Ellipse { c: Pt, m: Pt, rb: usize },
+    /// the B-spline `s` of the system (`System::splines`) with the variable of its parameter `u`: its point is taken at
+    /// the parameter given, its normal at `u` (a spline has no equation of its own to find the parameter of a point)
+    BSpline { s: usize, u: usize },
+}
+
+/// A B-spline (decisions/0007, 0048): its poles are points of the system, the weights and knots are numbers.
+#[derive(Clone, Debug)]
+pub struct Spline {
+    pub poles: Vec<Pt>,
+    /// one per pole; empty when all are 1
+    pub weights: Vec<f64>,
+    /// flat, `poles + degree + 1` of them
+    pub knots: Vec<f64>,
+    pub degree: usize,
+}
+impl Spline {
+    /// The range of the parameter.
+    pub fn range(&self) -> (f64, f64) {
+        (self.knots[self.degree], self.knots[self.poles.len()])
+    }
+    /// The span `k` of a parameter, `knots[k] <= u < knots[k + 1]` with `degree <= k < poles`; a parameter outside
+    /// the range takes the first or the last span. Only `degree + 1` poles, `k - degree ..= k`, shape the curve there.
+    pub fn span(&self, u: f64) -> usize {
+        let (p, n, t) = (self.degree, self.poles.len(), &self.knots);
+        let mut k = None;
+        for j in p..n {
+            if t[j] < t[j + 1] && (k.is_none() || t[j] <= u) {
+                k = Some(j);
+            }
+        }
+        k.unwrap_or(p)
+    }
+    fn weight(&self, i: usize) -> f64 {
+        self.weights.get(i).copied().unwrap_or(1.0)
+    }
+}
+
+/// de Boor's algorithm on homogeneous points (x·w, y·w, w): `d` holds the `p + 1` poles of span `k` and ends with the point.
+fn de_boor(d: &mut [[D; 3]], t: &[f64], k: usize, p: usize, u: D) {
+    for r in 1..=p {
+        for j in (r..=p).rev() {
+            let i = j + k - p;
+            let a = (u - D::c(t[i])) / D::c(t[i + p + 1 - r] - t[i]);
+            let b = D::c(1.0) - a;
+            for q in 0..3 {
+                d[j][q] = d[j - 1][q] * b + d[j][q] * a;
+            }
+        }
+    }
+}
+
+/// Where a curve's normal is wanted: a point of the system, registered only by the curves that need it, or a place.
+#[derive(Clone, Copy)]
+enum At {
+    Var(Pt),
+    Val(V2),
 }
 
 /// Residuals. Signs and branches are fixed when the system is built, from the starting geometry.
@@ -215,6 +273,8 @@ pub struct System {
     pub checks: Vec<Check>,
     /// only the first algorithm, no fallbacks: dragging, where speed matters more
     pub quick: bool,
+    /// the B-splines that `Curve2::BSpline` refers to
+    pub splines: Vec<Spline>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -312,6 +372,10 @@ impl System {
     }
     pub fn add(&mut self, r: Res, owner: usize) {
         self.res.push((r, owner));
+    }
+    pub fn spline(&mut self, s: Spline) -> usize {
+        self.splines.push(s);
+        self.splines.len() - 1
     }
 
     fn d(&self, v: usize, l: &mut Loc) -> D {
@@ -416,6 +480,11 @@ impl System {
             }
             Res::OnCurve(p, c, u) => {
                 let p = self.v2(p, l);
+                // a spline is held through its own parameter
+                let u = u.or(match c {
+                    Curve2::BSpline { u, .. } => Some(u),
+                    _ => None,
+                });
                 match u {
                     Some(u) => {
                         let q = self.curve_at(c, self.d(u, l), l);
@@ -427,9 +496,9 @@ impl System {
                 }
             }
             Res::AngleViaPoint(c1, c2, p, deg) => {
-                let p = self.v2(p, l);
-                let (n1, k1) = self.normal(c1, p, l);
-                let (n2, k2) = self.normal(c2, p, l);
+                // the point only counts for the curves whose normal depends on it, so that a spline fits in `W`
+                let (n1, k1) = self.normal(c1, At::Var(p), l);
+                let (n2, k2) = self.normal(c2, At::Var(p), l);
                 let (s, co) = deg.to_radians().sin_cos();
                 // as in `Angle`: the second normal turned back by the target has to lie along the first
                 let w = V2(n2.0 * D::c(co) + n2.1 * D::c(s), n2.1 * D::c(co) - n2.0 * D::c(s));
@@ -458,13 +527,13 @@ impl System {
     /// what picks the branch of `AngleViaPoint` when a constraint is built.
     pub fn normals_angle(&self, c1: Curve2, c2: Curve2, p: Pt) -> f64 {
         let l = &mut Loc { vars: [0; W], n: 0 };
-        let p = V2(D::c(self.val(p)), D::c(self.val(p + 1)));
+        let p = At::Val(V2(D::c(self.val(p)), D::c(self.val(p + 1))));
         let (n1, n2) = (self.normal(c1, p, l).0, self.normal(c2, p, l).0);
         n1.cross(n2).v.atan2(n1.dot(n2).v).to_degrees()
     }
     /// The normal of a curve at a place now (not of unit length).
     pub fn normal_now(&self, c: Curve2, p: [f64; 2]) -> [f64; 2] {
-        let n = self.normal(c, V2(D::c(p[0]), D::c(p[1])), &mut Loc { vars: [0; W], n: 0 }).0;
+        let n = self.normal(c, At::Val(V2(D::c(p[0]), D::c(p[1]))), &mut Loc { vars: [0; W], n: 0 }).0;
         [n.0.v, n.1.v]
     }
 
@@ -498,25 +567,76 @@ impl System {
                 let (c, e, a, b) = self.ellipse(c, m, rb, l);
                 c.add(e.scale(a * u.cos())).add(e.perp().scale(b * u.sin()))
             }
+            Curve2::BSpline { s, .. } => {
+                let ([x, y, w], _) = self.spline_at(s, u, false, l);
+                V2(x / w, y / w)
+            }
         }
     }
 
+    /// The homogeneous point (x·w, y·w, w) of a spline at a parameter and, if asked, its derivative by the parameter.
+    fn spline_at(&self, s: usize, u: D, deriv: bool, l: &mut Loc) -> ([D; 3], [D; 3]) {
+        let sp = &self.splines[s];
+        let (p, t) = (sp.degree, &sp.knots);
+        let k = sp.span(u.v);
+        let mut d: Vec<[D; 3]> = (k - p..=k)
+            .map(|i| {
+                let (q, w) = (self.v2(sp.poles[i], l), sp.weight(i));
+                [q.0 * D::c(w), q.1 * D::c(w), D::c(w)]
+            })
+            .collect();
+        // the derivative is a spline of one degree less over the differences of the same poles
+        let mut e: Vec<[D; 3]> = vec![];
+        if deriv && p > 0 {
+            e = (0..p)
+                .map(|j| {
+                    let i = k - p + j;
+                    let f = D::c(p as f64 / (t[i + p + 1] - t[i + 1]));
+                    [0, 1, 2].map(|q| (d[j + 1][q] - d[j][q]) * f)
+                })
+                .collect();
+            de_boor(&mut e, &t[1..], k - 1, p - 1, u);
+        }
+        de_boor(&mut d, t, k, p, u);
+        (d[p], e.last().copied().unwrap_or([D::c(0.0); 3]))
+    }
+
     /// The normal of a curve at a point near it (its length does not matter) and the size of the curve.
-    fn normal(&self, c: Curve2, p: V2, l: &mut Loc) -> (V2, f64) {
+    fn normal(&self, c: Curve2, at: At, l: &mut Loc) -> (V2, f64) {
+        let p = |s: &Self, l: &mut Loc| match at {
+            At::Var(p) => s.v2(p, l),
+            At::Val(v) => v,
+        };
         match c {
             Curve2::Line(a, b) => {
                 let a = self.v2(a, l);
                 let u = self.v2(b, l).sub(a);
                 (u.perp(), u.len().v)
             }
-            Curve2::Circle(c, r) => (p.sub(self.v2(c, l)), self.r(r, l).v),
-            Curve2::Arc(c, a, _) => self.normal(Curve2::Circle(c, Rad::To(c, a)), p, l),
+            // the size is a plain number: the radius need not take a place in `Loc`
+            Curve2::Circle(c, r) => (p(self, l).sub(self.v2(c, l)), self.rad(r)),
+            Curve2::Arc(c, a, _) => self.normal(Curve2::Circle(c, Rad::To(c, a)), at, l),
             Curve2::Ellipse { c, m, rb } => {
                 // the gradient of (x/a)² + (y/b)² in the frame of the ellipse
                 let (c, e, a, b) = self.ellipse(c, m, rb, l);
-                let q = p.sub(c);
+                let q = p(self, l).sub(c);
                 let (x, y) = (q.dot(e), q.dot(e.perp()));
                 (e.scale(x / (a * a)).add(e.perp().scale(y / (b * b))), a.v)
+            }
+            Curve2::BSpline { s, u } => {
+                // along the derivative of x/w, y/w: A'·w − w'·A has its direction, A = (x·w, y·w)
+                let ([x, y, w], [dx, dy, dw]) = self.spline_at(s, self.d(u, l), true, l);
+                let tan = V2(dx * w - dw * x, dy * w - dw * y);
+                // its size: the diagonal of the box round its poles
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for q in &self.splines[s].poles {
+                    let q = self.pt(*q);
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(q[k]);
+                        hi[k] = hi[k].max(q[k]);
+                    }
+                }
+                (tan.perp(), (hi[0] - lo[0]).hypot(hi[1] - lo[1]))
             }
         }
     }
@@ -538,6 +658,8 @@ impl System {
                 let (f1, f2) = (c0.add(ax.scale(f)), c0.sub(ax.scale(f)));
                 (p.sub(f1).len() + p.sub(f2).len()) * D::c(0.5) - big
             }
+            // no equation of its own: the distance to its point at its parameter
+            Curve2::BSpline { u, .. } => p.sub(self.curve_at(c, self.d(u, l), l)).len(),
         }
     }
 
@@ -1572,5 +1694,109 @@ mod tests {
         let n = s.normal_now(e, a);
         let d = [b[0] - a[0], b[1] - a[1]];
         assert!((d[0] * n[1] - d[1] * n[0]).abs() < 1e-7 && d[0] * n[0] + d[1] * n[1] > 0.0, "{d:?} {n:?}");
+    }
+
+    /// What raising `W` costs: `cargo test --release -p tenon-core --lib time_of_a_large_sketch -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn time_of_a_large_sketch() {
+        let mut s = System::default();
+        for k in 0..150 {
+            rectangle(&mut s, [k as f64 * 30.0, (k % 7) as f64]);
+        }
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            let mut c = s.clone();
+            assert!(c.solve().solved);
+        }
+        println!("W = {W}: {:?} per solve", t.elapsed() / 20);
+    }
+
+    fn cubic(s: &mut System, poles: &[[f64; 2]], weights: Vec<f64>) -> usize {
+        let poles = poles.iter().map(|p| s.point(*p)).collect();
+        s.spline(Spline { poles, weights, knots: vec![0., 0., 0., 0., 0.5, 1., 1., 1., 1.], degree: 3 })
+    }
+    const POLES: [[f64; 2]; 5] = [[0., 0.], [3., 4.], [7., 5.], [10., 1.], [14., 2.]];
+
+    #[test]
+    fn spline_points_and_normals_match_the_kernel() {
+        let mut s = System::default();
+        let w = vec![1., 2., 0.5, 1.5, 1.];
+        let sp = cubic(&mut s, &POLES, w.clone());
+        let u = s.var(0.0);
+        let k = Curve2::BSpline { s: sp, u };
+        let c = tenon_kernel::Curve::Bspline { degree: 3, poles: POLES.to_vec(), weights: w, knots: s.splines[sp].knots.clone() };
+        let pts = c.sample();
+        let n = pts.len() - 1;
+        for (i, q) in pts.iter().enumerate() {
+            let t = i as f64 / n as f64;
+            let p = s.curve_point(k, t);
+            assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 1e-9, "{t}: {p:?} {q:?}");
+            // the normal is square to the curve
+            s.x[u] = t;
+            let (a, b) = (s.curve_point(k, t - 1e-6), s.curve_point(k, t + 1e-6));
+            let nn = s.normal_now(k, p);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let cos = (d[0] * nn[0] + d[1] * nn[1]) / d[0].hypot(d[1]) / nn[0].hypot(nn[1]);
+            assert!(cos.abs() < 1e-6, "{t}: {cos}");
+        }
+        assert!((s.curve_point(k, 0.0)[0] - POLES[0][0]).abs() < 1e-12);
+        assert!((s.curve_point(k, 1.0)[0] - POLES[4][0]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_spline_end_turns_tangent_to_an_arc() {
+        let mut s = System::default();
+        let c = fixed(&mut s, [-5., 0.]);
+        let a = fixed(&mut s, [-5., -5.]);
+        let sp = cubic(&mut s, &POLES, vec![]);
+        let poles = s.splines[sp].poles.clone();
+        // the arc ends at the first pole; the last pole stays where it is
+        let b = poles[0];
+        s.fix(poles[4]);
+        s.fix(poles[4] + 1);
+        s.add(Res::EqLen(c, a, c, b), 0);
+        let u0 = s.var(0.0);
+        s.fix(u0);
+        let (arc, k) = (Curve2::Arc(c, a, b), Curve2::BSpline { s: sp, u: u0 });
+        let now = s.normals_angle(arc, k, b);
+        let t = if now.abs() <= 90.0 { 0.0 } else { -180.0 };
+        s.add(Res::AngleViaPoint(arc, k, b, t), 1);
+        let rep = s.solve();
+        assert!(rep.solved, "{rep:?}");
+        // the arc's tangent at its end runs along the first leg of the poles
+        let (pc, pb, p1) = (s.pt(c), s.pt(b), s.pt(poles[1]));
+        let (r, l) = ([pb[0] - pc[0], pb[1] - pc[1]], [p1[0] - pb[0], p1[1] - pb[1]]);
+        let ang = (r[0] * l[0] + r[1] * l[1]).atan2(r[0] * l[1] - r[1] * l[0]).abs();
+        assert!(ang < 1e-6 || (std::f64::consts::PI - ang) < 1e-6, "{ang}");
+        assert!(((pb[0] - pc[0]).hypot(pb[1] - pc[1]) - 5.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_point_on_a_spline_is_dragged_along_it() {
+        let mut s = System::default();
+        let sp = cubic(&mut s, &POLES, vec![1., 1., 3., 1., 1.]);
+        for p in s.splines[sp].poles.clone() {
+            s.fix(p);
+            s.fix(p + 1);
+        }
+        let p = s.point([6., 3.]);
+        let u = s.var(0.4);
+        let k = Curve2::BSpline { s: sp, u };
+        s.add(Res::OnCurve(p, k, None), 0);
+        assert!(s.solve().solved);
+        let mut last = s.val(u);
+        for to in [[9., 8.], [12., 8.], [13., 2.5]] {
+            s.add(Res::Pull(p, to[0], to[1], 0.02), HELD);
+            s.solve();
+            s.res.pop();
+            let rep = s.solve();
+            assert!(rep.solved && rep.dof == 1, "{rep:?}");
+            let q = s.curve_point(k, s.val(u));
+            assert!((q[0] - s.pt(p)[0]).hypot(q[1] - s.pt(p)[1]) < 1e-9);
+            assert!(s.val(u) > last, "{} {last}", s.val(u));
+            last = s.val(u);
+        }
+        assert!(s.pt(p)[0] > 12.0, "{:?}", s.pt(p));
     }
 }

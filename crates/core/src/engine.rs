@@ -990,7 +990,9 @@ fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, Str
 pub fn read_store(p: &Path, actor: &str) -> R<Store> {
     let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let v: Value = serde_json::from_str(&t).map_err(|e| format!("{} is not a Tenon document: {e}", p.display()))?;
-    Store::from_json(&v, actor)
+    let mut s = Store::from_json(&v, actor)?;
+    crate::sketch::hold_old_spline_poles(&mut s);
+    Ok(s)
 }
 
 pub fn write_atomic(p: &Path, data: &[u8]) -> R<()> {
