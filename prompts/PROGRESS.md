@@ -13,9 +13,9 @@
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
-| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | fixing | 3 |  |  | красная: mcp::tests::the_list_is_short — профиль model 17817 > 17500 (main 17460); нужно сократить описания схем; ждёт t04 после сброса лимита |
+| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | merged | 3 | 0e9abe7 | 179 passed | попытка 3: описания сокращены, профиль model 16915; HEAD e3491aa |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
-| 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
+| 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | running | 1 |  |  |  |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
@@ -115,3 +115,6 @@
 - 2026-12-08 19:38 — 19: отчёт DONE (4aa740e), main влит без конфликтов, идёт проверка
 - 2026-12-08 19:43 — 19: влит (4df3500), тег plan/19-datum-modes
 - 2026-12-08 19:51 — 20: отчёт DONE (b192b51); слияние main — конфликты в tests/model.rs, icons.tsx, panels.tsx (и i18n, README) с 12/19; отменено, отправлено t20 (попытка 2)
+- 2026-12-08 19:53 — 04: попытка 3 готова (e3491aa, профиль model 16915), идёт проверка
+- 2026-12-08 20:02 — 04: влит (0e9abe7), тег plan/04-constraint-active-block; 06 можно запускать
+- 2026-12-08 20:03 — 06: запущен (t06)
