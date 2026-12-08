@@ -65,4 +65,5 @@
 | [0024](0024-expression-renames-and-sketch-dims.md) | Переименование переписывает выражения документа; размеры эскиза в выражениях как `s1.width` | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
 | [0030](0030-extrude-up-to-and-point-path-patterns.md) | Выдавливание `next`/`to_body` с `offset`; массивы `pattern_points` и `pattern_path`; импорт `UpToFirst` | proposed |
+| [0034](0034-constraint-active-and-block.md) | Ограничения: `active: false` (выключить, не удаляя) и `block` (элемент на месте, двигается с фигурой) | proposed |
 | [0042](0042-datum-attach-modes.md) | Плоскости, оси, точки: касательная, нормальная к кривой, через прямую и точку, нормаль к грани, точка на кривой, пересечение, центр масс | proposed |

@@ -193,7 +193,7 @@ pub fn analyse(s: &Solved, tol: f64) -> Analysis {
     let mut on_curve = vec![false; ends.len()];
     let index = |r: &str| ends.iter().position(|x| x.id == r);
     let mut hv: Vec<(String, &str)> = vec![];
-    for c in &s.cons {
+    for c in s.cons.iter().filter(|c| c.active) {
         match c.ty.as_str() {
             "coincident" if c.of.len() == 2 => {
                 let (a, b) = (norm(s, &c.of[0]), norm(s, &c.of[1]));
