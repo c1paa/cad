@@ -348,6 +348,38 @@ fn sketch_remove_redundant() {
     assert!(er.contains(&format!("{big}: conflict: {big} contradicts")) && er.contains("or change"), "{er}");
 }
 
+#[test]
+fn sketch_gaps_named_and_fixed() {
+    let a = A::new("gaps");
+    a.ok("doc_new", json!({"name": "G"}));
+    // a rectangle drawn as four lines whose last end misses the first by 0.01 mm
+    let r = a.ok("sketch", json!({"name": "S", "plane": "XY", "shapes": [{"type": "polyline", "pts": [[0, 0], [20, 0], [20, 10], [0, 10], [0, 0.01]]}]}));
+    let e: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    let gaps: Vec<&Value> = g["analysis"]["near"].as_array().unwrap().iter().filter(|n| n["distance"].as_f64().unwrap() > 0.0).collect();
+    assert_eq!(gaps.len(), 1, "{g}");
+    near(&gaps[0]["distance"], 0.01);
+    assert_eq!(g["analysis"]["open"].as_array().map(|o| o.len()), Some(2), "{g}");
+    let er = a.err("feature_add", json!({"type": "extrude", "params": {"profile": "S", "distance": 5}}));
+    let (first, last) = (format!("{}.a", e[0]), format!("{}.b", e[3]));
+    assert!(er.contains(&format!("ends {first} and {last} are 0.01 mm apart")) || er.contains(&format!("ends {last} and {first} are 0.01 mm apart")), "{er}");
+    assert!(er.contains("sketch_edit {sketch:\"S\", fix:true}"), "{er}");
+    // one call joins the ends; the outline closes and extrudes
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "fix": ["near"]}));
+    let fixed = r["fixed"].as_array().unwrap();
+    assert!(fixed.iter().any(|f| f["type"] == "coincident" && f["of"].as_array().unwrap().contains(&json!(first))), "{r}");
+    assert!(r["analysis"]["open"].is_null() && r["regions"].as_array().is_some_and(|l| l.len() == 1), "{r}");
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "S", "distance": 5}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["size"][0], 20.0);
+    near(&m["size"][2], 5.0);
+    // an end far from everything is named with its coordinates and the end to join it to
+    a.ok("sketch", json!({"name": "T", "plane": "XY", "shapes": [{"type": "polyline", "pts": [[0, 0], [10, 0], [10, 10]]}]}));
+    let er = a.err("feature_add", json!({"type": "extrude", "params": {"profile": "T", "distance": 5}}));
+    assert!(er.contains("meets nothing") && er.contains("at [10, 10]") && er.contains("coincident"), "{er}");
+    assert!(a.err("sketch_edit", json!({"sketch": "S", "fix": "all"})).contains("\"near\""));
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {
@@ -1306,6 +1338,22 @@ fn surfaces_are_offset_and_their_joins_graded() {
     assert_eq!(q["counts"]["G1"], 2, "{q}");
     assert!(q["counts"]["G0"].as_u64().unwrap() >= 9, "{q}");
     near(&q["edges"][0]["radius_min"], 4.0);
+}
+
+#[test]
+fn drawings_name_threaded_holes() {
+    let a = A::new("drawthread");
+    a.ok("doc_new", json!({"name": "Flange"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 60, 12]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[30, 15], [-30, 15]], "thread": "M8x1"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[30, -15]], "screw": "1/4-20 UNC", "fit": "tap"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[-30, -15]], "screw": "M5"}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[0, 0]], "screw": "G1/2"}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    for t in ["2x M8x1", "1/4-20 UNC", "\u{2300}5.5", "G1/2"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+    assert!(!svg.contains("\u{2300}7<") && !svg.contains("\u{2300}19<"), "tapped holes keep their drill size off the note");
 }
 
 #[test]
