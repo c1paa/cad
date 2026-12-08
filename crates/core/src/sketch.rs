@@ -1042,6 +1042,8 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
     Ok(None)
 }
 
+mod ops;
+
 // --- ready-made shapes ------------------------------------------------------------------------
 
 /// Turns shapes such as `rect` or `slot` into entities with constraints and dimensions.
@@ -1056,6 +1058,12 @@ pub struct Maker<'a> {
     pub made: Vec<Vec<String>>,
     /// the shape the entities made now belong to
     group: Option<Value>,
+    /// what an operation changed that the caller should be told (a length that became a reference, an expression not scaled)
+    pub notes: Vec<String>,
+    /// after an in-place rotate or scale: where its points must end up, what may hold them back, and which operation it was
+    targets: Vec<(String, [f64; 2])>,
+    holders: Vec<String>,
+    held_by: String,
 }
 
 fn ex(v: &Value) -> String {
@@ -1074,7 +1082,7 @@ fn half(v: &Value) -> Value {
 impl<'a> Maker<'a> {
     pub fn new(ents: Items, cons: Items, scope: &'a Scope, tag: &str) -> Maker<'a> {
         let max = |l: &Items| l.iter().filter_map(|(k, _)| k[1..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<usize>().ok()).max().unwrap_or(0) + 1;
-        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![], group: None }
+        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![], group: None, notes: vec![], targets: vec![], holders: vec![], held_by: String::new() }
     }
     pub fn ent(&mut self, v: Value) -> String {
         let id = format!("e{}{}", self.next_e, self.tag);
@@ -2093,6 +2101,12 @@ impl<'a> Maker<'a> {
 
     /// Rounds the corner between two lines that share an end. Returns the arc.
     pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
+        self.fillet_at(l1, l2, r, dim, false)
+    }
+
+    /// A fillet that, with `keep_corner`, always leaves the sharp corner as a construction point on both lines
+    /// (decisions/0046); without it the point is left only when constraints measure to the corner.
+    pub fn fillet_at(&mut self, l1: &str, l2: &str, r: &Value, dim: bool, keep_corner: bool) -> Result<String, String> {
         let rad = self.num(r, "radius")?;
         let ends = |m: &Self, id: &str| -> Result<[[f64; 2]; 2], String> {
             let v = &m.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1;
@@ -2143,8 +2157,12 @@ impl<'a> Maker<'a> {
         // dimensions keep measuring to the sharp corner, which lives on as a point
         let (o1, o2) = (format!("{l1}.{}", end[1 - i]), format!("{l2}.{}", end[1 - k]));
         let touches = |c: &Value| c["of"].as_array().is_some_and(|f| f.iter().any(|x| *x == r1.as_str() || *x == r2.as_str()) || (c["type"] == "distance" && f.len() == 1 && (f[0] == l1 || f[0] == l2)));
-        if self.cons.iter().any(|(_, c)| touches(c)) {
-            let p = self.ent(json!({"type": "point", "p": c}));
+        if keep_corner || self.cons.iter().any(|(_, c)| touches(c)) {
+            let mut pv = json!({"type": "point", "p": c});
+            if keep_corner {
+                pv["construction"] = json!(true);
+            }
+            let p = self.ent(pv);
             for (_, c) in self.cons.iter_mut().filter(|(_, c)| touches(c)) {
                 let f = c["of"].as_array().cloned().unwrap_or_default();
                 c["of"] = if c["type"] == "distance" && f.len() == 1 {

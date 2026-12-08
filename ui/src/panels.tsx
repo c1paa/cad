@@ -6,7 +6,7 @@ import * as api from "./api";
 import * as C from "./commands";
 import { Icon } from "./icons";
 import { lang, setLang, t } from "./i18n";
-import { closeGaps, constrain, defineSketch, mirrorSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
+import { closeGaps, constrain, defineSketch, mirrorSel, moveSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
 import * as Keys from "./keys";
 import * as Lesson from "./lesson";
 import { filterOf } from "./pickfilter";
@@ -109,7 +109,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), Vr("rect"), Vr("circle"), Vr("arc"), Vr("slot"), Vr("polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
-      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), Vr("pattern"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 6],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), K("ssplit", "Split"), { id: "srotate", label: "Rotate", icon: "srotate", run: () => moveSel("srotate") }, { id: "sscale", label: "Scale", icon: "sscale", run: () => moveSel("sscale") }, Vr("pattern"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 6],
       ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix", "block"].map(Z), 8],
     ],
   };
@@ -1319,10 +1319,11 @@ function KeysDlg() {
 }
 /** A question with one answer, such as a distance. */
 function Ask() {
-  const d = S.dialog.value, v = useSignal(d.value ?? ""), go = () => { S.dialog.value = null; d.ok(v.value); };
+  const d = S.dialog.value, v = useSignal(d.value ?? ""), ck = useSignal(!!d.checked), go = () => { S.dialog.value = null; d.ok(v.value, ck.value); };
   useEffect(() => () => { if (S.dialog.value !== d) d.cancel?.(); }, []);
   return <Win title={d.title} foot={<><button class="btn" onClick={() => (S.dialog.value = null)}>{t("Cancel")}</button><button class="btn pri" onClick={go}>{t("OK")}</button></>}>
     <div class="fld"><label>{d.label}</label><input list="params" ref={x => { x?.focus(); }} value={v.value} onInput={e => (v.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} /></div>
+    {d.check && <label class="chk"><input type="checkbox" checked={ck.value} onChange={e => (ck.value = e.currentTarget.checked)} /> {d.check}</label>}
     {d.note && <p style={{ color: "var(--dim)" }}>{d.note}</p>}
   </Win>;
 }

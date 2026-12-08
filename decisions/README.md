@@ -69,3 +69,4 @@
 | [0034](0034-constraint-active-and-block.md) | Ограничения: `active: false` (выключить, не удаляя) и `block` (элемент на месте, двигается с фигурой) | proposed |
 | [0038](0038-modeled-threads-and-taper-pipe.md) | Конические трубные резьбы NPT и R/Rc/Rp; моделируемая резьба `hole {modeled}` и операция `thread`; имена `.thread`, `.runout`, `.crest`, `.taper` | proposed |
 | [0042](0042-datum-attach-modes.md) | Плоскости, оси, точки: касательная, нормальная к кривой, через прямую и точку, нормаль к грани, точка на кривой, пересечение, центр масс | proposed |
+| [0046](0046-sketch-split-rotate-scale.md) | Эскиз: `split` с переносом ограничений, `rotate`/`scale` с копиями, `keep_corner` у скругления | proposed |
