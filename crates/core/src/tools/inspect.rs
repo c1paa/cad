@@ -173,6 +173,9 @@ fn describe(c: &Cx, a: &Value) -> R<Reply> {
 }
 
 fn measure(c: &Cx, a: &Value) -> R<Reply> {
+    if super::measures::wants(a) {
+        return super::measures::measure(c, a);
+    }
     let d = c.doc(a)?;
     let s = d.snap();
     let (comp, xf) = target(&s, a)?;
@@ -318,7 +321,7 @@ fn require(c: &Cx, a: &Value) -> R<Reply> {
         // catch typing errors now, not on every change
         let o = crate::req::evaluate(&s, if comp.is_empty() { ROOT } else { &comp }, e, a["study"].as_str(), true);
         if let Some(err) = o.error.as_ref().filter(|x| x.contains("unknown parameter") || x.contains("unexpected") || x.contains("unknown function") || x.contains("unknown unit")) {
-            return Err(format!("{err}. A condition uses the document's parameters and {}", crate::req::MEASURES.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
+            return Err(format!("{err}. A condition uses the document's parameters, kept measurements as m.<name> and {}", crate::req::MEASURES.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
         }
         let edit = a["id"].as_str().map(String::from);
         c.e.edit(&d, "requirement", c.by(), |st, v| {
@@ -657,8 +660,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "measure", group: "inspect",
-        doc: "No a, b: size, volume, area, centre of mass, mass of a component. With a: one body, face, edge or point. With a and b: distance, closest points, angle.",
-        props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance that 'a' belongs to"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"reference, body id or [x,y,z]"},"b_instance":{"type":"string","description":"instance of b, if different"}}"#, required: &[], read: true, run: measure,
+        doc: "No a: size, volume, area, centre of mass, mass. a: one body, face, edge or point. a, b: distance, closest points, angle.",
+        props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"of a"},"a":{"description":"ref, body or [x,y,z]"},"b":{"description":"like a"},"b_instance":{"type":"string","description":"of b"},"keep":{"type":"string","description":"as m.<name>"},"kind":{"type":"string","description":"default auto"}}"#, required: &[], read: false, run: measure,
     },
     Tool {
         name: "require", group: "inspect",
