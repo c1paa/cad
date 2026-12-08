@@ -9,7 +9,7 @@ keys = set(re.findall(r'"((?:[^"\\]|\\.)*)"\s*:', body)) | set(re.findall(r'(?:^
 used = {}
 for f in glob.glob("ui/src/*.ts*"):
     s = open(f).read()
-    for pat in [r'\bt\("((?:[^"\\]|\\.)*)"\)', r'\b[AK]\("[a-z0-9_]+",\s*"([^"]+)"', r'label: "([^"]+)"']:
+    for pat in [r'\bt\("((?:[^"\\]|\\.)*)"\)', r'\b[AK]\("[a-z0-9_]+",\s*"([^"]+)"', r'label: "([^"]+)"', r'\bhint: "([^"]+)"']:
         for m in re.findall(pat, s):
             used.setdefault(m, f)
 spec = open("crates/core/src/spec.rs").read()

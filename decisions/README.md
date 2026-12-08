@@ -60,3 +60,4 @@
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
 | [0020](0020-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
+| [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
