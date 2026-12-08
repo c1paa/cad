@@ -13,7 +13,7 @@
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
-| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | fixing | 2 |  |  | DONE 02444ca, decisions 0034; конфликт tools/model.rs с main (17) |
+| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | fixing | 3 |  |  | красная: mcp::tests::the_list_is_short — профиль model 17817 > 17500 (main 17460); нужно сократить описания схем; ждёт t04 после сброса лимита |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
@@ -28,13 +28,14 @@
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
-| 19 | datum-attach-modes | tenon/datum-modes | 12 | running | 1 |  |  |  |
+| 19 | datum-attach-modes | tenon/datum-modes | 12 | merged | 1 | 4df3500 | 175 passed | DONE 4aa740e, decisions 0042; таблица режимов Attacher |
 | 20 | modeled-conical-threads | tenon/modeled-threads | 13 | running | 1 |  |  |  |
 
 ## Пуши в origin
 
 | Когда | Коммит main | Результат |
 |---|---|---|
+| 2026-12-08 19:17 | bfb9758 | ok (0cba7c0..bfb9758): 17, 12 (пауза до сброса лимита) |
 | 2026-12-08 13:39 | 0cba7c0 | ok (be4dc0d..0cba7c0): 18, 02, 14 |
 | 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
@@ -106,3 +107,10 @@
 - 2026-12-08 14:08 — Пауза по просьбе человека (лимиты): остановлены агенты 04, 16, 19, 20; продолжить после обновления лимитов
 - 2026-12-08 18:18 — Продолжение после паузы: агенты 04, 16, 19, 20 возобновлены
 - 2026-12-08 18:35 — 04: отчёт DONE (02444ca); слияние main — конфликт в crates/core/src/tools/model.rs, отменено, отправлено t04 (попытка 2)
+- 2026-12-08 19:09 — 04: отчёт DONE (c9e429e), идёт проверка. Агенты 16, 19, 20 остановлены недельным лимитом API (сброс 13 декабря 12:00 Asia/Nicosia)
+- 2026-12-08 19:16 — 04: проверка красная — crates/app/src/mcp.rs the_list_is_short: профиль model 17817 символов > 17500 (на main 17460, запас 40). Попытка 3 для t04 после сброса недельного лимита
+- 2026-12-08 19:17 — Пуш main в origin: bfb9758 (17, 12) перед паузой до 13 декабря
+- 2026-12-08 19:30 — Продолжение по просьбе человека: t04 отправлена попытка 3 (сократить описания схем до ≤17450 символов профиля model)
+- 2026-12-08 19:30 — API снова принимает запросы: возобновлены 16, 19, 20 с предупреждением о лимите размера описаний инструментов (the_list_is_short)
+- 2026-12-08 19:38 — 19: отчёт DONE (4aa740e), main влит без конфликтов, идёт проверка
+- 2026-12-08 19:43 — 19: влит (4df3500), тег plan/19-datum-modes

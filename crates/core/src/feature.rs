@@ -1395,7 +1395,9 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             }
         }
         "plane" => {
-            let fr = if let Some(a) = p.raw("points").as_array().filter(|a| a.len() == 3) {
+            let fr = if p.has("tangent") || p.has("normal_to") || p.has("line") {
+                datum_plane(st, &p)?.offset(p.num("offset")?)
+            } else if let Some(a) = p.raw("points").as_array().filter(|a| a.len() == 3) {
                 let q = a.iter().map(|v| st.point(v)).collect::<R<Vec<_>>>()?;
                 let n = (q[1] - q[0]).cross(q[2] - q[0]);
                 if n.length() < 1e-9 {
@@ -1421,7 +1423,14 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             st.datums.insert(id.into(), Datum::Plane(fr));
         }
         "axis" => {
-            let d = if let Some(a) = p.raw("planes").as_array().filter(|a| a.len() == 2) {
+            let d = if p.has("normal_to") {
+                let at = if p.has("at") { Some(st.point(&p.raw("at"))?) } else { None };
+                let (q, n, _) = crate::datum::on_face(st, &p.raw("normal_to"), at, 0.0, "normal_to")?;
+                (q, n)
+            } else if p.has("tangent") {
+                let c = crate::datum::curve_of(st, &p.raw("tangent"), "tangent")?;
+                c.at(crate::datum::curve_t(st, cx.scope, &c, &p.raw("at"), "a tangent axis")?)
+            } else if let Some(a) = p.raw("planes").as_array().filter(|a| a.len() == 2) {
                 let (x, y) = (st.plane(&a[0])?, st.plane(&a[1])?);
                 let d = x.z.cross(y.z);
                 if d.length() < 1e-9 {
@@ -1446,7 +1455,37 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             st.datums.insert(id.into(), Datum::Axis(d.0, d.1));
         }
         "point" => {
-            let q = st.point(&p.raw("at"))?;
+            let q = if p.has("center_of") {
+                center_of(st, &p.raw("center_of"))?
+            } else if p.has("on") {
+                let c = crate::datum::curve_of(st, &p.raw("on"), "on")?;
+                if p.has("plane") {
+                    let pl = st.plane(&p.raw("plane"))?;
+                    let ts = c.crossings(&pl);
+                    let t = match (ts.as_slice(), p.has("at")) {
+                        ([], _) => {
+                            let (a, b) = (c.at(0.0).0, c.at(1.0).0);
+                            return Err(format!(
+                                "the curve does not cross the plane: its ends are {} and {} from it; pick a plane between them or a longer curve",
+                                fmt_mm((a - pl.o).dot(pl.z)),
+                                fmt_mm((b - pl.o).dot(pl.z))
+                            ));
+                        }
+                        (ts, true) => {
+                            let near = st.point(&p.raw("at"))?;
+                            *ts.iter().min_by(|x, y| c.at(**x).0.distance(near).total_cmp(&c.at(**y).0.distance(near))).unwrap()
+                        }
+                        (ts, false) => ts[0],
+                    };
+                    c.at(t).0
+                } else {
+                    c.at(crate::datum::curve_t(st, cx.scope, &c, &p.raw("at"), "a point on a curve")?).0
+                }
+            } else if p.has("at") {
+                st.point(&p.raw("at"))?
+            } else {
+                return Err("the point needs 'at' (a point), 'on' (a curve) with 'at' or 'plane', or 'center_of' (faces or a body)".into());
+            };
             st.datums.insert(id.into(), Datum::Point(q));
         }
         "import" => {
@@ -1711,8 +1750,56 @@ fn points_copies(st: &State, p: &P, id: &str) -> R<Vec<(String, Xf)>> {
     Ok(out)
 }
 
+/// The datum plane modes on faces, curves and lines (decisions/0042), before `offset`.
+fn datum_plane(st: &State, p: &P) -> R<Frame> {
+    use crate::datum::*;
+    let a = p.num("angle")?;
+    let at = |what: &str| -> R<Option<DVec3>> { if p.has("at") { st.point(&p.raw("at")).map(Some).map_err(|e| format!("{what}: {e}")) } else { Ok(None) } };
+    if p.has("tangent") {
+        let (q, n, along) = on_face(st, &p.raw("tangent"), at("at")?, a, "tangent")?;
+        return Ok(match along {
+            Some(g) => Frame::from_zx(q, n, g),
+            None => Frame::from_normal(q, n),
+        });
+    }
+    if p.has("normal_to") {
+        let c = curve_of(st, &p.raw("normal_to"), "normal_to")?;
+        let t = curve_t(st, p.cx.scope, &c, &p.raw("at"), "a plane normal to a curve")?;
+        let f = normal_plane(&c, t);
+        return Ok(Xf::rotate(f.o, f.z, a).frame_xf(&f));
+    }
+    let (o, d) = st.axis(&p.raw("line")).map_err(|e| format!("line: {e}"))?;
+    let q = at("at")?.ok_or("a plane through a line needs a point 'at' off the line; to turn a plane about a line use base, axis and angle")?;
+    let n = d.cross(q - o);
+    if n.length() < 1e-9 * (1.0 + (q - o).length()) {
+        return Err("the point 'at' lies on the line, so the plane is not fixed; give a point off the line, or base, axis and angle".into());
+    }
+    let f = Frame::from_zx(o + d * (q - o).dot(d), n, d);
+    Ok(Xf::rotate(f.o, d, a).frame_xf(&f))
+}
+
+/// Centre of mass of faces (by area) or of a body (by volume).
+fn center_of(st: &State, v: &Value) -> R<DVec3> {
+    if let Some(s) = v.as_str().filter(|s| s.contains('/')) {
+        if let Ok(b) = st.bodies_of(&json!(s)) {
+            return Ok(st.bodies[b[0]].shape.props().com);
+        }
+    }
+    let l = st.faces(v).map_err(|e| format!("center_of: {e}; give faces or a body such as f1/1"))?;
+    let (mut a, mut c) = (0.0, DVec3::ZERO);
+    for x in l {
+        let f = &st.topo(x.body).faces[x.idx];
+        a += f.area;
+        c += f.center * f.area;
+    }
+    if a < 1e-12 {
+        return Err("center_of: the faces have no area".into());
+    }
+    Ok(c / a)
+}
+
 /// A path as one polyline from its start to its end, densely sampled, for placing copies along it.
-fn path_polyline(st: &State, v: &Value) -> R<(Vec<DVec3>, Option<DVec3>)> {
+pub(crate) fn path_polyline(st: &State, v: &Value) -> R<(Vec<DVec3>, Option<DVec3>)> {
     let dense = |c: &Curve| -> Vec<[f64; 2]> {
         let arc = |c: [f64; 2], r: f64, a0: f64, a1: f64| -> Vec<[f64; 2]> {
             let n = (((a1 - a0).abs() / 0.5f64.to_radians()).ceil() as usize).max(2);
