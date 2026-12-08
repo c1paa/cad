@@ -1704,6 +1704,10 @@ fn assembly_drawing_sets_give_every_part_a_sheet() {
         assert!(s1.contains(t), "{t} missing on the part sheet");
     }
     assert!(!s0.contains(">65<"), "no hole positions on the assembly sheet");
+    // where the posts stand on the base: 10 and 60 along x, 20 along y, on top of it at 10
+    for t in [">10<", ">60<", ">20<", ">50<"] {
+        assert!(s0.contains(t), "{t}: the assembly sheet places its parts");
+    }
     if let Ok(p) = std::env::var("TENON_DRAWING_SET") {
         for (i, x) in sheets.iter().enumerate() {
             std::fs::write(format!("{p}-{i}.svg"), x["svg"].as_str().unwrap()).unwrap();

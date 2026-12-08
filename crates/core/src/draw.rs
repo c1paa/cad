@@ -203,19 +203,23 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let (gap, m) = (26.0, 12.0);
     let unit = if snap.view.units.is_empty() { "mm".to_string() } else { snap.view.units.clone() };
     let per = crate::tools::docs::LENGTH_UNITS.iter().find(|u| u.0 == unit).map_or(1.0, |u| u.1);
-    // on a part every size, once, as ordinates from one side per axis (decisions/0028); an assembly gets its overall sizes
+    // on a part every size, once, as ordinates from one side per axis; on an assembly where each part sits (decisions/0028)
     let part = comps.iter().all(|c| c == top);
     let ord_on = match &opts["ordinates"] {
-        Value::Null => part,
+        Value::Null => true,
         Value::Bool(b) => *b,
         _ => return Err("'ordinates' is true or false".into()),
     };
     // the tolerance written after the overall sizes
     let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", fmt_len(per, n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
-    let ords: Vec<Option<Ords>> = if ord_on { ordinates(&views, per, &dt) } else { (0..3).map(|_| None).collect() };
+    let ords: Vec<Option<Ords>> = match (ord_on, part) {
+        (true, true) => ordinates(&views, per, &dt),
+        (true, false) if opts["explode"].is_null() => placements(&views, &shapes.iter().map(|s| { let p = s.props(); (p.min, p.max) }).collect::<Vec<_>>(), per, &dt),
+        _ => (0..3).map(|_| None).collect(),
+    };
     let fit = opts["hole_fit"].as_str().unwrap_or("");
     let threads = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
-    let notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], per, fit, &threads, ord_on)).collect();
+    let notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], per, fit, &threads, ord_on && part)).collect();
     // bands and notes take room on the sheet whatever the scale: left of a view, below it and above it
     let pad_l = |i: usize| ords[i].as_ref().filter(|o| !o.ys.is_empty()).map_or(0.0, |o| ORD_OFF + o.ly + 2.0);
     let pad_b = |i: usize| ords[i].as_ref().filter(|o| !o.xs.is_empty()).map_or(0.0, |o| ORD_OFF + o.lx + 2.0);
@@ -671,6 +675,8 @@ fn ordinates(views: &[View], per: f64, dt: &str) -> Vec<Option<Ords>> {
                                 }
                             }
                         }
+                    } else if (dx.min(dy) / dx.max(dy) - 31f64.to_radians().tan()).abs() < 0.01 {
+                        // the 118° point of a drilled hole: standard, the depth to the full diameter says it
                     } else {
                         for z in [p, q] {
                             add(0, z[0], z[1], rank);
@@ -715,6 +721,39 @@ fn ordinates(views: &[View], per: f64, dt: &str) -> Vec<Option<Ords>> {
         t.far = true;
         out[best.0][best.1].push(t);
     }
+    pack(views, &ax, out, per, dt)
+}
+
+/// Where each part of an assembly sits: the near side of every part along each world axis, once, from the near side of the
+/// whole, and the overall size. Lengths along X and Y go on the top view, heights on the front view.
+fn placements(views: &[View], parts: &[(DVec3, DVec3)], per: f64, dt: &str) -> Vec<Option<Ords>> {
+    let ax: Vec<[(usize, f64); 2]> = views[..3].iter().map(|v| { let f = view_frame(v.name); [axis_of(f.x), axis_of(f.y)] }).collect();
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for (a, b) in parts {
+        lo = lo.min(*a);
+        hi = hi.max(*b);
+    }
+    let mut out: Vec<[Vec<Tick>; 2]> = (0..3).map(|_| [vec![], vec![]]).collect();
+    for a in 0..3 {
+        // the view and direction that carry this axis: the top view for X and Y, the front for heights
+        let Some((i, dir)) = [1usize, 0, 2].iter().find_map(|&i| (0..2).find(|&d| ax[i][d].0 == a).map(|d| (i, d))) else { continue };
+        let (sg, (b, so)) = (ax[i][dir].1, ax[i][1 - dir]);
+        let mut seen = std::collections::HashSet::new();
+        let mut ticks = vec![];
+        for (p, q) in parts {
+            let w = p[a];
+            if (w - lo[a]).abs() < 0.002 || (w - hi[a]).abs() < 0.002 || !seen.insert(key(w)) {
+                continue;
+            }
+            ticks.push(Tick { v: w * sg, from: (p[b] * so).min(q[b] * so), far: false });
+        }
+        ticks.push(Tick { v: hi[a] * sg, from: (lo[b] * so).min(hi[b] * so), far: true });
+        out[i][dir] = ticks;
+    }
+    pack(views, &ax, out, per, dt)
+}
+
+fn pack(views: &[View], ax: &[[(usize, f64); 2]], out: Vec<[Vec<Tick>; 2]>, per: f64, dt: &str) -> Vec<Option<Ords>> {
     out.into_iter()
         .enumerate()
         .map(|(i, [xs, ys])| {
