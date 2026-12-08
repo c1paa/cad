@@ -1421,8 +1421,8 @@ function Cam() {
 const GDT = ["flatness", "straightness", "circularity", "cylindricity", "profile_line", "profile_surface", "parallelism", "perpendicularity", "angularity", "position", "concentricity", "symmetry", "runout", "total_runout"];
 /** A drawing sheet with what a workshop needs on it: tolerances, fits, datums, frames, surface finish, a detail. */
 function DrawingDlg() {
-  const o = useSignal<any>({ size: "", projection: "first", section: "", tolerance: "ISO 2768-m", dim_tol: "", hole_fit: "", roughness: "", note: "", author: "", balloons: false, bom_table: false, centerlines: true });
-  const datums = useSignal<any[]>([]), gdt = useSignal<any[]>([]), detail = useSignal<any>(null), svg = useSignal(""), sym = useSignal("flatness"), val = useSignal(0.05), dat = useSignal("A");
+  const o = useSignal<any>({ size: "", projection: "first", section: "", tolerance: "ISO 2768-m", dim_tol: "", hole_fit: "", roughness: "", note: "", author: "", balloons: false, bom_table: false, centerlines: true, hole_positions: true, set: false });
+  const datums = useSignal<any[]>([]), gdt = useSignal<any[]>([]), detail = useSignal<any>(null), pages = useSignal<{ title: string; sheet: string; scale: string; svg: string }[]>([]), page = useSignal(0), sym = useSignal("flatness"), val = useSignal(0.05), dat = useSignal("A");
   const face = () => { const f = S.sel.value.find(s => s.kind === "face"); if (!f) S.toast(t("Select a face first")); return f && S.asRef(f); };
   const args = () => {
     const v = o.value, a: any = { component: S.active.value.comp, projection: v.projection, tolerance: v.tolerance || undefined };
@@ -1431,6 +1431,8 @@ function DrawingDlg() {
     if (v.balloons) a.balloons = "auto";
     if (v.bom_table) a.bom_table = true;
     if (!v.centerlines) a.centerlines = false;
+    if (!v.hole_positions) a.hole_positions = false;
+    if (v.set) a.set = true;
     if (v.dim_tol) a.dim_tol = isNaN(+v.dim_tol) ? v.dim_tol : +v.dim_tol;
     if (v.roughness) a.roughness = isNaN(+v.roughness) ? v.roughness : +v.roughness;
     if (datums.value.length) a.datums = datums.value;
@@ -1438,9 +1440,9 @@ function DrawingDlg() {
     if (detail.value && !v.section) a.detail = detail.value;
     return a;
   };
-  const show = async () => { const r = await S.run("drawing", args()); if (r) svg.value = r.svg; };
+  const show = async () => { const r = await S.run("drawing", args()); if (r) { pages.value = r.sheets ?? [{ title: "", sheet: r.sheet, scale: r.scale, svg: r.svg }]; page.value = Math.min(page.value, pages.value.length - 1); } };
   useEffect(() => { show(); }, [o.value, datums.value, gdt.value, detail.value]);
-  const save = async (ext: string) => { const c = S.comp.value; const p = await api.pickSave(t("Drawing"), `${c?.id === "root" ? S.doc.value?.name : c?.name}.${ext}`, [ext]); if (p) { const r = await S.run("drawing", { ...args(), path: p }); if (r) S.toast(r.path ?? p); } };
+  const save = async (ext: string) => { const c = S.comp.value; const p = await api.pickSave(t("Drawing"), `${c?.id === "root" ? S.doc.value?.name : c?.name}.${ext}`, [ext]); if (p) { const r = await S.run("drawing", { ...args(), path: p }); if (r) S.toast(r.paths ? `${r.paths.length} ${t("files")}: ${r.paths[0]} …` : r.path ?? p); } };
   const set = (k: string, v: any) => (o.value = { ...o.value, [k]: v });
   const txt = (k: string, ph = "") => <input value={o.value[k]} placeholder={ph} onChange={e => set(k, e.currentTarget.value)} />;
   // an empty field leaves it off the sheet; the grey text is an example, not a value
@@ -1449,7 +1451,7 @@ function DrawingDlg() {
   return <Win title={t("Drawing")} wide foot={<><button onClick={() => save("dxf")}>DXF…</button><button onClick={() => save("svg")}>SVG…</button><span class="sp" /><button class="pri" onClick={() => save("pdf")}>PDF…</button></>}>
     <div class="drw">
       <div class="drw-opts">
-        <div class="fld"><label>{t("Sheet")}</label><select value={o.value.size} onChange={e => set("size", e.currentTarget.value)}><option value="">{t("Automatic")}</option>{["A4", "A3", "A2", "A1"].map(x => <option value={x}>{x}</option>)}</select></div>
+        <div class="fld"><label>{t("Sheet")}</label><select value={o.value.size} onChange={e => set("size", e.currentTarget.value)}><option value="">{t("Automatic")}</option>{["A4", "A3", "A2", "A1", "A0"].map(x => <option value={x}>{x}</option>)}</select></div>
         <div class="fld"><label>{t("Projection")}</label><select value={o.value.projection} onChange={e => set("projection", e.currentTarget.value)}><option value="first">{t("First angle")}</option><option value="third">{t("Third angle")}</option></select></div>
         <div class="fld"><label>{t("Section")}</label><select value={o.value.section} onChange={e => set("section", e.currentTarget.value)}><option value="">—</option>{["XZ", "YZ", "XY"].map(x => <option value={x}>{x}</option>)}</select></div>
         <div class="fld"><label>{t("General tolerances")}</label>{txt("tolerance")}</div>
@@ -1458,7 +1460,7 @@ function DrawingDlg() {
         <div class="fld"><label>{t("Roughness")}, Ra</label>{txt("roughness", ph("3.2"))}</div>
         <div class="fld"><label>{t("Author")}</label>{txt("author")}</div>
         <div class="fld"><label>{t("Note")}</label>{txt("note")}</div>
-        {([["balloons", t("Item numbers")], ["bom_table", t("Parts list on the sheet")], ["centerlines", t("Centre lines")]] as const).map(([k, l]) => <label class="row"><input type="checkbox" checked={o.value[k]} onChange={e => set(k, e.currentTarget.checked)} /><span>{l}</span></label>)}
+        {([["set", t("Set: assembly and every part")], ["balloons", t("Item numbers")], ["bom_table", t("Parts list on the sheet")], ["centerlines", t("Centre lines")], ["hole_positions", t("Hole positions")]] as const).map(([k, l]) => <label class="row"><input type="checkbox" checked={o.value[k]} onChange={e => set(k, e.currentTarget.checked)} /><span>{l}</span></label>)}
         <div class="hd">{t("Datums")}</div>
         {datums.value.map((d, i) => <div class="row"><b>{d.label}</b><span class="grow" /><button class="ib" aria-label={t("Delete")} onClick={() => (datums.value = datums.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
         <button class="lnk" onClick={() => { const f = face(); if (f) datums.value = [...datums.value, { label: next, face: f }]; }}>+ {t("Datum")} {next} {t("from selection")}</button>
@@ -1470,7 +1472,14 @@ function DrawingDlg() {
         {detail.value ? <div class="row"><span class="grow">B, R{detail.value.radius ?? "…"}</span><button class="ib" aria-label={t("Delete")} onClick={() => (detail.value = null)}><Icon n="close" size={13} /></button></div>
           : <button class="lnk" onClick={() => { const f = face(); if (f) detail.value = { face: f }; }}>+ {t("Detail around the selected face")}</button>}
       </div>
-      <div class="drw-sheet" dangerouslySetInnerHTML={{ __html: svg.value }} />
+      <div class="drw-view">
+        {pages.value.length > 1 && <div class="drw-pages">
+          <button class="ib" aria-label={t("Previous sheet")} title={t("Previous sheet")} disabled={page.value === 0} onClick={() => page.value--}><Icon n="chev" size={14} /></button>
+          <span>{t("Sheet")} {page.value + 1} / {pages.value.length} · {pages.value[page.value]?.title} · {pages.value[page.value]?.sheet} {pages.value[page.value]?.scale}</span>
+          <button class="ib nx" aria-label={t("Next sheet")} title={t("Next sheet")} disabled={page.value >= pages.value.length - 1} onClick={() => page.value++}><Icon n="chev" size={14} /></button>
+        </div>}
+        <div class="drw-sheet" dangerouslySetInnerHTML={{ __html: pages.value[page.value]?.svg ?? "" }} />
+      </div>
     </div>
   </Win>;
 }
