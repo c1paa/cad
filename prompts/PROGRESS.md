@@ -24,7 +24,7 @@
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | merged | 1 | 683bba8 | 171 passed | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
-| 15 | sketch-intersection-external |  | 09 | running | 0 |  |  | агент t15 запущен после 09; decisions 0050+ |
+| 15 | sketch-intersection-external |  | 09 | verifying | 0 |  |  | DONE 9c55cc0, decisions 0050 |
 | 16 | live-measurements | tenon/live-measurements | 11 | merged | 1 |  |  | 187 тестов; decisions 0026; measure_list убран, список/удаление через params_set |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
@@ -137,3 +137,4 @@
 - 2026-12-09 00:30 — 09: отчёт DONE (283d365), идёт проверка
 - 2026-12-09 00:37 — 09: проверка зелёная (213 тестов), влита, тег plan/09-bspline-poles
 - 2026-12-09 00:37 — 10 и 15: агенты запущены параллельно, база 103faf1
+- 2026-12-09 00:57 — 15: отчёт DONE (9c55cc0), идёт проверка
