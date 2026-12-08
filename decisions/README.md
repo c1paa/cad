@@ -62,4 +62,5 @@
 | [0021](0021-drawing-balloons-centerlines.md) | Позиции на чертеже нумеруются как в `bom`; осевые и выноски на слоях `CENTER`, `BALLOON` | proposed |
 | [0022](0022-solver-fallback-details.md) | Запасная цепочка решателя: алгоритмы, проверки геометрии (`ArcSense` по размаху), тексты ошибок | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
+| [0024](0024-expression-renames-and-sketch-dims.md) | Переименование переписывает выражения документа; размеры эскиза в выражениях как `s1.width` | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
