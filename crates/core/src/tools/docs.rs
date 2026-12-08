@@ -302,6 +302,7 @@ fn params_set(c: &Cx, a: &Value) -> R<Reply> {
     let m = a["set"].as_object().unwrap_or(&empty);
     let notes = a["notes"].as_object().unwrap_or(&empty);
     if !m.is_empty() || !notes.is_empty() {
+        let mvals: Vec<(String, String)> = d.snap().scope.vals.iter().filter(|(k, _)| k.starts_with(crate::measure::PREFIX)).map(|(k, v)| (k.clone(), v.as_ref().map_or("0".to_string(), |x| format!("{x}")))).collect();
         c.e.edit(&d, &format!("set {}", m.keys().chain(notes.keys()).take(4).cloned().collect::<Vec<_>>().join(", ")), c.by(), |s, v| {
             let mut sets = vec![];
             let mut defs: Vec<(String, String)> = v.params.iter().map(|p| (p.name.clone(), p.expr.clone())).collect();
@@ -344,6 +345,9 @@ fn params_set(c: &Cx, a: &Value) -> R<Reply> {
                     sets.push(set(&id, "note", t.clone()));
                 }
             }
+            // kept measurements as they are now (decisions/0026); a lost one does not stop a parameter from using it
+            let mut defs = defs.clone();
+            defs.extend(mvals.iter().cloned());
             let sc = crate::expr::Scope::new(&defs);
             for n in m.keys() {
                 if let Some(Err(e)) = sc.vals.get(n) {

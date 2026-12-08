@@ -2502,7 +2502,8 @@ dependencies = [
 [[package]]
 name = "objc2-app-kit"
 version = "0.3.2"
-source = "git+https://github.com/c1paa/objc2-patched?rev=ab4eb4f173e0c04caa844b846ca5f4a924354d0a#ab4eb4f173e0c04caa844b846ca5f4a924354d0a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags 2.13.2",
  "block2",
@@ -2540,7 +2541,8 @@ dependencies = [
 [[package]]
 name = "objc2-foundation"
 version = "0.3.2"
-source = "git+https://github.com/c1paa/objc2-patched?rev=ab4eb4f173e0c04caa844b846ca5f4a924354d0a#ab4eb4f173e0c04caa844b846ca5f4a924354d0a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
  "objc2",
@@ -2562,7 +2564,8 @@ dependencies = [
 [[package]]
 name = "objc2-web-kit"
 version = "0.3.2"
-source = "git+https://github.com/c1paa/objc2-patched?rev=ab4eb4f173e0c04caa844b846ca5f4a924354d0a#ab4eb4f173e0c04caa844b846ca5f4a924354d0a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2e5aaab980c433cf470df9d7af96a7b46a9d892d521a2cbbb2f8a4c16751e7f"
 dependencies = [
  "bitflags 2.13.2",
  "block2",
