@@ -28,7 +28,7 @@
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
-| 19 | datum-attach-modes | | 12 | pending | 0 | | | |
+| 19 | datum-attach-modes | tenon/datum-modes | 12 | running | 1 |  |  |  |
 | 20 | modeled-conical-threads | tenon/modeled-threads | 13 | running | 1 |  |  |  |
 
 ## Пуши в origin
@@ -102,3 +102,4 @@
 - 2026-12-08 13:49 — 17: влит (016648b), тег plan/17-expr-rename
 - 2026-12-08 13:53 — 12: отчёт DONE (1c5a5d9), main влит без конфликтов; диск 12 ГБ — target-verify очищен; идёт проверка
 - 2026-12-08 14:01 — 12: влит (683bba8), тег plan/12-extrude-upto-patterns
+- 2026-12-08 14:02 — 19: запущен (t19)
