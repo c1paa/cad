@@ -661,6 +661,28 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     out
 }
 
+/// Splines written before their poles moved (decisions/0048): every pole gets a `fix` (`fix_e5_p0`, ...) and the spline
+/// `free_poles: true`, so the geometry stays where it was until a `fix` is removed. The new fields take the stamp of the
+/// entity, so two copies of one old file come out the same.
+pub fn hold_old_spline_poles(st: &mut crate::doc::Store) {
+    for f in st.objs.values_mut() {
+        if f.get("kind").map(|x| &x.0) != Some(&json!("feature")) {
+            continue;
+        }
+        let old: Vec<(String, Value, crate::doc::Stamp)> = f.iter().filter(|(k, (v, _))| k.starts_with("e.") && v["type"] == "bspline" && v.get("free_poles").is_none()).map(|(k, (v, t))| (k.clone(), v.clone(), t.clone())).collect();
+        for (k, mut v, t) in old {
+            let id = &k[2..];
+            if v["fixed"] != true {
+                for i in 0..v["poles"].as_array().map_or(0, |a| a.len()) {
+                    f.entry(format!("c.fix_{id}_p{i}")).or_insert((json!({"type": "fix", "of": [format!("{id}.p{i}")]}), t.clone()));
+                }
+            }
+            v["free_poles"] = json!(true);
+            f.insert(k, (v, t));
+        }
+    }
+}
+
 /// A constraint takes part in the solve unless it says `active: false` (decisions/0034).
 pub fn active(v: &Value) -> bool {
     v.get("active").and_then(|a| a.as_bool()).unwrap_or(true)
@@ -1801,6 +1823,10 @@ impl<'a> Maker<'a> {
                     if let Some(p) = m.remove("points") {
                         m.insert("pts".into(), p);
                     }
+                    // a new spline's poles move (decisions/0048)
+                    if ty == "bspline" {
+                        m.entry("free_poles").or_insert(json!(true));
+                    }
                 }
                 self.ent(v);
             }
@@ -2253,15 +2279,16 @@ impl<'a> Maker<'a> {
                     n[*k] = json!(f(p));
                 }
             }
-            "spline" => {
-                let l = v["pts"].as_array().ok_or("a spline needs 'pts'")?.clone();
+            "spline" | "bspline" => {
+                let key = if ty == "spline" { "pts" } else { "poles" };
+                let l = v[key].as_array().ok_or_else(|| format!("a {ty} needs '{key}'"))?.clone();
                 let mut moved = vec![];
                 for (i, q) in l.iter().enumerate() {
-                    let p = self.xy(q, "pts")?;
+                    let p = self.xy(q, key)?;
                     pts.push((format!("p{i}"), p));
                     moved.push(json!(f(p)));
                 }
-                n["pts"] = Value::Array(moved);
+                n[key] = Value::Array(moved);
             }
             t => return Err(format!("'{id}' is a {t}: patterns take lines, arcs, circles, points and splines")),
         }
@@ -3168,6 +3195,31 @@ mod splines {
         ents.push(("e4".into(), json!({"type": "bspline", "degree": 2, "poles": [[0, 10], [5, 12], [9, 10]], "knots": [0, 0, 0, 1, 1, 1]})));
         let r = run(&ents, &cons, None);
         assert!(r.errors.iter().any(|e| e.contains("shared end")), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn an_old_spline_keeps_its_place() {
+        let mut st = crate::doc::Store::new("t", "me");
+        let mut old = cubic();
+        old.as_object_mut().unwrap().remove("free_poles");
+        st.commit("t", "me", vec![("f1".into(), "kind".into(), json!("feature")), ("f1".into(), "e.e5".into(), old), ("f1".into(), "e.e6".into(), cubic())]).unwrap();
+        hold_old_spline_poles(&mut st);
+        let part = |p: &str| -> Items { st.objs["f1"].iter().filter_map(|(k, v)| k.strip_prefix(p).map(|k| (k.to_string(), v.0.clone()))).collect() };
+        let (ents, cons) = (part("e."), part("c."));
+        // five poles of the old one are held, the new one is left alone
+        let held: Vec<&String> = cons.iter().filter(|c| c.1["type"] == "fix").map(|c| &c.0).collect();
+        assert_eq!(held.len(), 5, "{held:?}");
+        assert!(ents.iter().all(|e| e.1["free_poles"] == true));
+        let r = run(&ents, &cons, None);
+        assert!(r.solved && r.ent("e5").unwrap().fixed && !r.ent("e6").unwrap().fixed, "{:?}", r.errors);
+        // dragging moves only the free one; the same file read again comes out the same
+        let r = run(&ents, &cons, Some(("e5.p2", [7., 9.])));
+        assert!((r.point("e5.p2").unwrap()[1] - 5.).abs() < 1e-9);
+        let r = run(&ents, &cons, Some(("e6.p2", [7., 9.])));
+        assert!(r.point("e6.p2").unwrap()[1] > 6.);
+        let mut again = st.clone();
+        hold_old_spline_poles(&mut again);
+        assert_eq!(again.to_json(), st.to_json());
     }
 
     #[test]

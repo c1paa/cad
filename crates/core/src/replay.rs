@@ -58,7 +58,11 @@ impl Replay {
     }
 
     /// Adds a sketch. Constraints that do not hold are left out; when nothing helps the geometry is kept as drawn.
-    pub fn sketch(&mut self, b: &mut Build, name: &str, p: Value, ents: Items, mut cons: Items) -> R<String> {
+    pub fn sketch(&mut self, b: &mut Build, name: &str, p: Value, mut ents: Items, mut cons: Items) -> R<String> {
+        // imported splines are new ones: their poles move (decisions/0048)
+        for (_, v) in ents.iter_mut().filter(|(_, v)| v["type"] == "bspline") {
+            v["free_poles"] = json!(true);
+        }
         let fr = feature::sketch_frame(&self.st, p.as_object().unwrap(), &self.scope)?;
         let st = self.st.clone();
         let ext = |v: &Value| feature::external(&st, &fr, v);

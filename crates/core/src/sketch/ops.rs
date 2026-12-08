@@ -29,7 +29,7 @@ fn point_keys(ty: &str) -> Option<&'static [&'static str]> {
         "arc3" => &["a", "m", "b"],
         "ellipse" => &["c", "m"],
         "point" => &["p"],
-        "spline" => &[],
+        "spline" | "bspline" => &[],
         _ => return None,
     })
 }
@@ -402,14 +402,19 @@ impl<'a> Maker<'a> {
                 n[*k] = json!(p);
                 targets.push((format!("{id}.{k}"), p));
             }
-            if ty == "spline" {
-                let l = v["pts"].as_array().ok_or("a spline needs 'pts'")?;
+            if ty == "spline" || ty == "bspline" {
+                // the points of a spline, the poles of a B-spline (they are its points `p0`, ... in the solver)
+                let key = if ty == "spline" { "pts" } else { "poles" };
+                let l = v[key].as_array().ok_or_else(|| format!("a {ty} needs '{key}'"))?;
                 let mut pts = vec![];
                 for (i, q) in l.iter().enumerate() {
-                    let p = f(num_xy(q, &format!("pts[{i}]"))?);
+                    let p = f(num_xy(q, &format!("{key}[{i}]"))?);
+                    if ty == "bspline" {
+                        targets.push((format!("{id}.p{i}"), p));
+                    }
                     pts.push(json!(p));
                 }
-                n["pts"] = Value::Array(pts);
+                n[key] = Value::Array(pts);
             }
             if let Move::Scale(k) = mv {
                 for r in ["r", "rb"] {
@@ -835,5 +840,20 @@ mod tests {
         let e = r.ent(&n[0]).unwrap();
         let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
         assert!(near(e.points["m"], [0., 10.]) && near(e.points["a"], [0., 10.]) && near(e.points["b"], [-5., 0.]), "{:?}", e.points);
+    }
+
+    #[test]
+    fn a_bspline_turns_and_grows_by_its_poles() {
+        let sc = Scope::default();
+        let ents = vec![("e1".to_string(), json!({"type": "bspline", "degree": 2, "poles": [[1, 0], [2, 2], [4, 0]], "knots": [0, 0, 0, 1, 1, 1], "free_poles": true}))];
+        let mut m = Maker::new(ents, vec![], &sc, "");
+        m.rotate(&["e1".to_string()], &json!([0, 0]), 90.0, false).unwrap();
+        let n = m.scale(&["e1".to_string()], &json!([0, 0]), 2.0, true).unwrap();
+        let r = solved(&m);
+        ok(&r);
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+        let (e, c) = (r.ent("e1").unwrap(), r.ent(&n[0]).unwrap());
+        assert!(near(e.points["p1"], [-2., 2.]) && near(e.points["b"], [0., 4.]), "{:?}", e.points);
+        assert!(near(c.points["p1"], [-4., 4.]) && near(c.points["a"], [0., 2.]), "{:?}", c.points);
     }
 }
