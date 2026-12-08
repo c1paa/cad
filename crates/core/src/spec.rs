@@ -174,21 +174,37 @@ pub static SPECS: &[Spec] = &[
     },
     Spec {
         ty: "hole", label: "Hole", group: "modify",
-        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw or thread size fills in the right diameters from the standard tables: ISO metric coarse (M1.6..M64) and fine (M8x1..M64x4), UNC and UNF (#2..1\"), pipe G (G1/8..G2).",
+        doc: "Drilled holes at points of a face: plain, counterbored or countersunk. A screw or thread size fills in the right diameters from the standard tables: ISO metric coarse (M1.6..M64) and fine (M8x1..M64x4), UNC and UNF (#2..1\"), pipe G (G1/8..G2), taper pipe NPT (1/16..2 NPT) and ISO 7-1 Rc / Rp (1/16..2). A taper thread (NPT, Rc) is drilled as a cone 1:16 over the thread length of its standard. The thread is cosmetic (a note on drawings) unless 'modeled' is true: then the helical groove is cut, for 3D printing, renderings and checking a screw against its nut; it is heavy to rebuild, so model only the threads that need it.",
         params: &[
             req("on", Ty::Plane, "Face", "flat face or plane where the holes start; they go into the material"),
             req("at", Ty::Any, "Positions", "list of [x,y] in plane coordinates, or a sketch whose points and circle centres mark the holes"),
             en("kind", "Type", "simple,counterbore,countersink", "\"simple\"", "head shape"),
-            en("series", "Thread series", "iso,iso_fine,unc,unf,g", "", "thread family; only needed for a bare size such as \"1/4\" with unc, since a full designation says its series"),
-            p("screw", Ty::Text, "Screw", "", "thread designation that sets the diameters: M8, M8x1, 1/4-20 UNC, #10-32 UNF, G1/2; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw (ISO 273, ASME B18.2.8), or tap for a hole drilled to cut the thread; default tap for pipe threads"),
+            en("series", "Thread series", "iso,iso_fine,unc,unf,g,npt,rc,rp", "", "thread family; only needed for a bare size such as \"1/4\" with unc, since a full designation says its series"),
+            p("screw", Ty::Text, "Screw", "", "thread designation that sets the diameters: M8, M8x1, 1/4-20 UNC, #10-32 UNF, G1/2, 1/2 NPT, Rc1/2; explicit values win"), en("fit", "Fit", "close,normal,loose,tap", "\"normal\"", "clearance for the screw (ISO 273, ASME B18.2.8), or tap for a hole drilled to cut the thread; default tap for pipe threads"),
             p("d", Ty::Length, "Diameter", "", "hole diameter"), p("depth", Ty::Length, "Depth", "", "depth of the cylindrical part; empty means through"),
             p("tip", Ty::Angle, "Drill tip", "118", "tip angle of a blind hole; 180 is flat"),
             when(p("head_d", Ty::Length, "Head diameter", "", "counterbore or countersink diameter"), "kind=counterbore,countersink"),
             when(p("head_depth", Ty::Length, "Head depth", "", "counterbore depth"), "kind=counterbore"),
             when(p("head_angle", Ty::Angle, "Head angle", "90", "countersink angle"), "kind=countersink"),
-            p("thread", Ty::Text, "Thread note", "", "thread cut in the hole, for example M5 or 1/4-20 UNC: shown on drawings, not modelled. Without 'screw' and 'd' it also sizes the hole for tapping"), TARGETS,
+            p("thread", Ty::Text, "Thread note", "", "thread cut in the hole, for example M5, 1/4-20 UNC or 1/2 NPT: shown on drawings, modelled only with 'modeled'. Without 'screw' and 'd' it also sizes the hole for tapping"),
+            p("modeled", Ty::Bool, "Model thread", "false", "cut the real helical thread instead of a cosmetic one; needs a hole drilled for tapping ('thread', or 'screw' with fit tap)"),
+            p("thread_depth", Ty::Length, "Thread depth", "", "length of the modelled thread from the face; default: the hole depth less one pitch, the whole plate for a through hole, the standard's thread length for a taper thread"),
+            p("left", Ty::Bool, "Left-hand thread", "false", "a modelled thread turns the other way"), TARGETS,
         ],
         example: r#"{"on":"f2.end","at":[[10,10],[-10,10]],"kind":"counterbore","screw":"M4"}"#,
+    },
+    Spec {
+        ty: "thread", label: "Thread", group: "modify",
+        doc: "Cuts a real helical thread into a cylindrical face: outside a shaft (a bolt, a pipe end) or inside a hole. For 3D printing, renderings and checking a screw against its nut; a thread that only has to be named on drawings can stay cosmetic (modeled false), which is light. Starts at the free end of the face (the shaft end, the mouth of the hole) and fades out over its last two turns; a taper pipe thread (NPT, R) grows 1:16 from its small end there. Its faces are named <id>.thread, <id>.runout (the fade-out) and <id>.crest (where a taper thread trims a parallel pipe).",
+        params: &[
+            req("face", Ty::Faces, "Face", "the cylindrical face of a shaft or of a hole"),
+            p("thread", Ty::Text, "Thread", "", "designation: M20, M20x1.5, 1/2-13 UNC, G1/2, 1/2 NPT, R1/2 (a shaft) or Rc1/2 (a hole); default: the metric coarse thread of the shaft's diameter, or the one whose tap drill the hole is"),
+            p("length", Ty::Length, "Length", "", "length of thread from the free end; default: the whole face, or the standard's thread length for a taper thread"),
+            p("modeled", Ty::Bool, "Model thread", "true", "false keeps it cosmetic: drawings show it, the body is not cut"),
+            p("left", Ty::Bool, "Left-hand thread", "false", "turn the other way"),
+            p("reverse", Ty::Bool, "From the other end", "false", "start at the other end of the face"),
+        ],
+        example: r#"{"face":"f2.side","thread":"M20","length":30}"#,
     },
     Spec {
         ty: "fillet", label: "Fillet", group: "modify", doc: "Rounds edges. Tangent neighbours follow along.",
@@ -420,7 +436,7 @@ pub fn describe(s: &Spec) -> Value {
                 m.insert("when".into(), json!(q.when));
             }
             m.insert("doc".into(), json!(q.doc));
-            if s.ty == "hole" && q.name == "screw" {
+            if (s.ty == "hole" && q.name == "screw") || (s.ty == "thread" && q.name == "thread") {
                 // the sizes of each series, for the dialog
                 m.insert("sizes".into(), crate::threads::sizes());
             }

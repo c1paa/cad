@@ -428,16 +428,95 @@ pub fn hole_thread(screw: &str, thread: &str, series: &str, has_d: bool) -> Resu
     let se = if series.is_empty() {
         None
     } else {
-        Some(crate::threads::Series::from_id(series).ok_or_else(|| format!("unknown thread series '{series}'. Series: iso, iso_fine, unc, unf, g"))?)
+        Some(crate::threads::Series::from_id(series).ok_or_else(|| format!("unknown thread series '{series}'. Series: {}", crate::threads::Series::ids()))?)
     };
     if !screw.trim().is_empty() {
-        let t = crate::threads::lookup(screw, se)?;
+        // a hole for an R taper pipe thread is cut Rc
+        let t = crate::threads::lookup(screw, se)?.side(true)?;
         return Ok(Some((t, t.clearance.is_none())));
     }
     if !thread.trim().is_empty() && !has_d {
-        return Ok(Some((crate::threads::lookup(thread, se)?, true)));
+        return Ok(Some((crate::threads::lookup(thread, se)?.side(true)?, true)));
     }
     Ok(None)
+}
+
+/// Diameter where a hole drilled for tapping opens: the drill, or for a taper thread the wide end of the cone drilled
+/// 1:16 from `cone_drill` at the depth of the thread length (`depth` caps it no further: the cone keeps its mouth).
+pub fn hole_mouth(t: &crate::threads::Thread, drill: f64) -> f64 {
+    match t.length() {
+        Some(l) if t.taper > 0.0 => t.cone_drill() + l * t.taper,
+        _ => drill,
+    }
+}
+
+/// The cutter of a modelled thread (decisions/0038). `fr`: origin on the axis where the thread starts, z along the thread
+/// (into the material), x across. The groove of `Thread::groove` is swept along one helix on the pitch cone from one
+/// pitch before the start to `len`; unless the thread runs out of the material (`exits`), it fades out over the last
+/// two turns, so that no sharp step is left in the material. Faces are named `prefix.thread` and `prefix.runout`.
+pub fn thread_cutter(t: &crate::threads::Thread, internal: bool, fr: &Frame, len: f64, exits: bool, left: bool, prefix: &str) -> R<Shape> {
+    let p = t.pitch;
+    // pitch radius at z
+    let rp = |z: f64| if internal { t.pitch_d_in(z) / 2.0 } else { t.pitch_d_out(z) / 2.0 };
+    let g = t.groove(internal);
+    let (lo, hi) = (g[0][0], g[1][0]);
+    let z0 = -p;
+    let z1 = len + p;
+    let slope = (rp(1.0) - rp(0.0)).atan().to_degrees();
+    let hf = Frame::from_zx(fr.o + fr.z * z0, fr.z, fr.x);
+    let spine = Shape::helix(&hf, rp(z0), p, (z1 - z0) / p, slope, left)?;
+    let sf = Frame { o: hf.o + hf.x * rp(z0), x: hf.x, y: hf.z, z: hf.x.cross(hf.z) };
+    let cs: Vec<(String, Curve)> = (0..g.len()).map(|i| ("thread".to_string(), Curve::Line { a: g[i], b: g[(i + 1) % g.len()] })).collect();
+    let groove = Shape::regions(&sf, &cs)?.0.sweep(&spine, 1, prefix).map_err(|e| format!("the thread could not be swept along its helix ({e}); try a shorter length"))?;
+    if exits {
+        return Ok(groove);
+    }
+    // what stays uncut: outside a cone that closes in on the groove over the last turns (internal), or inside one
+    // that grows through it (external)
+    let lr = (2.0 * p).min(len / 2.0);
+    let (a, b) = (-3.0 * p, len + 3.0 * p);
+    let e = 0.05 * p;
+    let poly: Vec<[f64; 2]> = if internal {
+        let big = rp(a).max(rp(b)) + hi + 2.0 * p;
+        vec![[big, a], [rp(a) + hi + e, a], [rp(len - lr) + hi + e, len - lr], [rp(len) + lo - e, len], [rp(len) + lo - e, b], [big, b]]
+    } else {
+        vec![[0.0, a], [rp(a) + lo - e, a], [rp(len - lr) + lo - e, len - lr], [rp(len) + hi + e, len], [rp(len) + hi + e, b], [0.0, b]]
+    };
+    let af = Frame { o: fr.o, x: fr.x, y: fr.z, z: fr.x.cross(fr.z) };
+    let cs: Vec<(String, Curve)> = (0..poly.len()).map(|i| ("runout".to_string(), Curve::Line { a: poly[i], b: poly[(i + 1) % poly.len()] })).collect();
+    let keep = Shape::regions(&af, &cs)?.0.revolve(fr.o, fr.z, 360.0, prefix)?;
+    Shape::boolean(BoolOp::Cut, &[groove], &[keep], false).map_err(|e| format!("the end of the thread could not be faded out ({e}); try a longer length"))
+}
+
+/// For an external thread on a shaft wider than the thread's crest (a taper thread on a parallel pipe): the ring
+/// outside the crest cone up to `len`, to be cut with the groove. None when the shaft is not wider.
+pub fn thread_crest(t: &crate::threads::Thread, fr: &Frame, len: f64, shaft_r: f64, prefix: &str) -> R<Option<Shape>> {
+    let f = t.form();
+    let major = |z: f64| t.pitch_d_out(z) / 2.0 + f.h_v / 2.0 - f.t_major;
+    if shaft_r <= major(0.0).min(major(len)) + 0.01 * t.pitch {
+        return Ok(None);
+    }
+    let a = -3.0 * t.pitch;
+    let big = shaft_r + 2.0 * t.pitch;
+    let poly = [[major(a), a], [big, a], [big, len], [major(len), len]];
+    let af = Frame { o: fr.o, x: fr.x, y: fr.z, z: fr.x.cross(fr.z) };
+    let cs: Vec<(String, Curve)> = (0..4).map(|i| ("crest".to_string(), Curve::Line { a: poly[i], b: poly[(i + 1) % 4] })).collect();
+    Ok(Some(Shape::regions(&af, &cs)?.0.revolve(fr.o, fr.z, 360.0, prefix)?))
+}
+
+/// The standard thread for a shaft of diameter `d` (its major diameter), or for a hole drilled `d` for tapping; metric
+/// coarse first.
+pub fn thread_for(d: f64, internal: bool) -> Option<&'static crate::threads::Thread> {
+    use crate::threads::Series;
+    crate::threads::all()
+        .iter()
+        .filter(|t| if internal { t.series != Series::R && (t.tap_drill - d).abs() <= 0.02 * d } else { !matches!(t.series, Series::Rc | Series::Rp) && (t.d - d).abs() <= 0.01 * d })
+        .min_by(|a, b| (a.series != Series::IsoCoarse).cmp(&(b.series != Series::IsoCoarse)).then(if internal { (a.tap_drill - d).abs().total_cmp(&(b.tap_drill - d).abs()) } else { (a.d - d).abs().total_cmp(&(b.d - d).abs()) }))
+}
+
+/// How far a ray along `dir` from `q` stays in solid bodies before it leaves them for good.
+fn through_len(st: &State, q: DVec3, dir: DVec3, far: f64) -> f64 {
+    st.bodies.iter().filter(|b| b.solid() && !b.reference).filter_map(|b| b.shape.ray(q + dir * far, -dir).map(|h| far - h.0)).fold(0.0, f64::max)
 }
 
 fn far(st: &State, o: DVec3) -> f64 {
@@ -767,18 +846,38 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
             let given_d = p.opt("d")?;
             let th = hole_thread(&p.str("screw"), &p.str("thread"), &p.str("series"), given_d.is_some())?;
             let tb = th.map(|x| x.0);
-            let d = match (given_d, th) {
-                (Some(d), _) => d,
+            // the size, and the thread when the hole is drilled for tapping it
+            let (d, tapped) = match (given_d, th) {
+                (Some(d), _) => (d, None),
                 (None, Some((t, tap))) => {
                     let fit = p.str("fit");
                     let fit = if !p.given("fit") && tap { "tap" } else { fit.as_str() };
                     match (fit, t.clearance) {
-                        ("tap", _) => t.tap_drill,
-                        (f, Some(c)) => c[match f { "close" => 0, "loose" => 2, _ => 1 }],
+                        // a taper thread is drilled as a cone, from the reamer drill at its small end
+                        ("tap", _) if t.taper > 0.0 => (t.cone_drill(), Some(t)),
+                        ("tap", _) => (t.tap_drill, Some(t)),
+                        (f, Some(c)) => (c[match f { "close" => 0, "loose" => 2, _ => 1 }], None),
                         (f, None) => return Err(format!("{} is a pipe thread with no screw clearance, so fit '{f}' has no size. Use fit \"tap\" or give 'd'", t.name)),
                     }
                 }
                 _ => return Err("the hole needs 'd', 'screw' or 'thread' (for example \"screw\": \"M5\")".into()),
+            };
+            // the thread to model: the `thread` note, else the thread the hole is drilled for
+            let modeled = if p.flag("modeled") {
+                let note = p.str("thread");
+                let se = crate::threads::Series::from_id(&p.str("series"));
+                let t = if note.trim().is_empty() { tapped } else { Some(crate::threads::lookup(&note, se)?.side(true)?) };
+                let t = t.ok_or("a modelled thread needs a hole drilled for tapping: give 'thread' (for example \"thread\": \"M8\") or fit \"tap\" with 'screw'")?;
+                let major = t.pitch_d_in(0.0) + 2.0 * (t.form().h_v / 2.0 - t.form().t_major);
+                if d >= major - 1e-6 {
+                    return Err(format!("the hole is {} mm wide, as wide as the thread {} (major {} mm): nothing is left to cut. Drill it for tapping: leave out 'd', or try d = {}", fmt_mm(d), t.name, fmt_mm(major), fmt_mm(t.tap_drill)));
+                }
+                if d < t.pitch_d_in(0.0) - t.form().depth() * 1.5 {
+                    return Err(format!("the hole is {} mm wide, too narrow for {}: the thread would not reach it. Try d = {}", fmt_mm(d), t.name, fmt_mm(t.tap_drill)));
+                }
+                Some(t)
+            } else {
+                None
             };
             let r = d / 2.0;
             if r <= 1e-6 {
@@ -825,10 +924,24 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     names.push("wall");
                 }
             }
-            v.push([r, dep]);
+            // a taper pipe thread: a cone 1:16 over the thread length from the drill at its small end, then the drill
+            let mut r_end = r;
+            if let Some(t) = tapped.filter(|t| t.taper > 0.0) {
+                let lt = t.length().unwrap_or(0.0);
+                let (k, zs) = (v.len() - 1, v[v.len() - 1][1]);
+                v[k][0] = r + lt * t.taper / 2.0;
+                *names.last_mut().expect("the wall") = "taper";
+                if zs + lt < dep - 1e-9 {
+                    v.push([r, zs + lt]);
+                    names.push("wall");
+                } else {
+                    r_end = r + (zs + lt - dep) * t.taper / 2.0;
+                }
+            }
+            v.push([r_end, dep]);
             let tip = p.num("tip")?;
             if depth.is_some() && tip > 1.0 && tip < 179.0 {
-                v.push([0., dep + r / (tip / 2.0).to_radians().tan()]);
+                v.push([0., dep + r_end / (tip / 2.0).to_radians().tan()]);
                 names.extend(["tip", "axis"]);
             } else {
                 v.push([0., dep]);
@@ -840,8 +953,126 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                 let cs: Vec<(String, Curve)> = (0..v.len()).map(|k| (names[k].to_string(), Curve::Line { a: v[k], b: v[(k + 1) % v.len()] })).collect();
                 let px = if pts.len() == 1 { id.to_string() } else { format!("{id}.h{}", i + 1) };
                 tools.push(Shape::regions(&pf, &cs)?.0.revolve(*q, -fr.z, 360.0, &px)?);
+                if let Some(t) = modeled {
+                    let tp = t.pitch;
+                    let taper_len = t.length().filter(|_| t.taper > 0.0);
+                    let (len, exits) = match (p.opt("thread_depth")?, depth) {
+                        (Some(x), _) if x <= 1e-6 => return Err(format!("'thread_depth' must be greater than zero, it is {x}")),
+                        (Some(x), Some(dp)) if x > dp + 1e-9 => {
+                            return Err(format!("the thread ({} mm) is deeper than the hole ({} mm): try thread_depth = {}", fmt_mm(x), fmt_mm(dp), fmt_mm((dp - tp).max(tp))))
+                        }
+                        (Some(x), Some(_)) => (x, false),
+                        (Some(x), None) => {
+                            let thick = through_len(st, *q, -fr.z, l);
+                            if x >= thick - 1e-6 { (thick + 2.0 * tp, true) } else { (x, false) }
+                        }
+                        (None, Some(dp)) => {
+                            let x = taper_len.map_or(dp - tp, |lt| lt.min(dp - tp));
+                            if x < 2.0 * tp {
+                                return Err(format!("the hole ({} mm) is too shallow for a modelled {} thread: make it at least {} mm deep or leave 'modeled' out", fmt_mm(dp), t.name, fmt_mm(3.0 * tp)));
+                            }
+                            (x, false)
+                        }
+                        (None, None) => {
+                            let thick = through_len(st, *q, -fr.z, l);
+                            match taper_len {
+                                Some(lt) if lt < thick - 1e-6 => (lt, false),
+                                _ => (thick + 2.0 * tp, true),
+                            }
+                        }
+                    };
+                    tools.push(thread_cutter(t, true, &Frame::from_zx(*q, -fr.z, fr.x), len, exits, p.flag("left"), &px)?);
+                }
             }
             apply(st, id, tools, Some(BoolOp::Cut), &targets, &mut warn)?;
+        }
+        "thread" => {
+            let a = st.faces(&p.raw("face"))?;
+            if a.len() != 1 {
+                return Err(format!("'face' must be one cylindrical face, it found {}", a.len()));
+            }
+            let a = a[0];
+            need_solid(st, a.body)?;
+            let topo = st.topo(a.body);
+            let fc = &topo.faces[a.idx];
+            let (Some(ax), Some(o), Some(rad), "cylinder") = (fc.axis, fc.origin, fc.radius, fc.kind.as_str()) else {
+                return Err(format!("face '{}' is a {}: pick the cylindrical face of a shaft or of a hole", fc.name, fc.kind));
+            };
+            let internal = fc.inner;
+            let d = 2.0 * rad;
+            let note = p.str("thread");
+            let t = if note.trim().is_empty() {
+                thread_for(d, internal).ok_or_else(|| format!("no standard thread fits {} ⌀{}: give 'thread', for example \"thread\": \"M{}\"", if internal { "the hole" } else { "the shaft" }, fmt_mm(d), fmt_mm(d.round())))?
+            } else {
+                crate::threads::lookup(&note, None)?.side(internal)?
+            };
+            let f = t.form();
+            if internal {
+                let major = t.pitch_d_in(0.0) + 2.0 * (f.h_v / 2.0 - f.t_major);
+                if d >= major - 1e-6 || d < t.pitch_d_in(0.0) - f.depth() * 1.5 {
+                    return Err(format!("the hole is ⌀{}, but {} is tapped from ⌀{}: make the hole that size or name the thread that fits it", fmt_mm(d), t.name, fmt_mm(t.tap_drill)));
+                }
+            } else if (d - t.d).abs() > (0.03 * t.d).max(t.pitch / 2.0) {
+                let near: Vec<&str> = {
+                    let mut l: Vec<&crate::threads::Thread> = crate::threads::all().iter().filter(|x| x.series != crate::threads::Series::Rc && x.series != crate::threads::Series::Rp).collect();
+                    l.sort_by(|x, y| (x.d - d).abs().total_cmp(&(y.d - d).abs()));
+                    l.into_iter().take(3).map(|x| x.name).collect()
+                };
+                return Err(format!("the shaft is ⌀{}, but {} needs ⌀{}: make the shaft that size or name a thread for it: {}", fmt_mm(d), t.name, fmt_mm(t.d), near.join(", ")));
+            }
+            // where along the axis the face lies, and which end is free (a shaft end or the mouth of the hole)
+            let ax = ax.normalize();
+            let ts: Vec<f64> = fc.edges.iter().flat_map(|e| { let e = &topo.edges[*e]; [e.start, e.end, e.mid] }).map(|q| (q - o).dot(ax)).collect();
+            let (t0, t1) = (ts.iter().copied().fold(f64::INFINITY, f64::min), ts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+            let full = t1 - t0;
+            if full <= 1e-6 {
+                return Err(format!("face '{}' has no length along its axis", fc.name));
+            }
+            let free = |at: f64, out: f64| {
+                fc.edges.iter().any(|e| {
+                    let e = &topo.edges[*e];
+                    ((e.mid - o).dot(ax) - at).abs() < 1e-6 && e.faces.iter().any(|g| *g != a.idx && topo.faces[*g].kind == "plane" && topo.faces[*g].normal.dot(ax) * out > 0.9)
+                })
+            };
+            // a shaft is free where its end cap faces away; a hole opens where the face around it faces away
+            let (f0, f1) = (free(t0, -1.0), free(t1, 1.0));
+            let mut from_top = f1 || !f0;
+            if p.flag("reverse") {
+                from_top = !from_top;
+            }
+            let (start, dir, other_free) = if from_top { (o + ax * t1, -ax, f0) } else { (o + ax * t0, ax, f1) };
+            let len = match p.opt("length")? {
+                Some(x) if x <= 1e-6 => return Err(format!("'length' must be greater than zero, it is {x}")),
+                Some(x) if x > full + 1e-6 => return Err(format!("the thread ({} mm) is longer than the face ({} mm): try length = {}", fmt_mm(x), fmt_mm(full), fmt_mm(full))),
+                Some(x) => x,
+                None => t.length().filter(|_| t.taper > 0.0).map_or(full, |l| l.min(full)),
+            };
+            if len < 2.0 * t.pitch {
+                return Err(format!("the thread is shorter ({} mm) than two turns of {} ({} mm): try length = {}", fmt_mm(len), t.name, fmt_mm(2.0 * t.pitch), fmt_mm(full.min(3.0 * t.pitch))));
+            }
+            if !p.flag("modeled") {
+                // cosmetic: drawings write it, the body stays as it is
+                return Ok(warn);
+            }
+            let exits = len >= full - 1e-6 && other_free;
+            let fr = Frame::from_zx(start, dir, fc.center - o - ax * (fc.center - o).dot(ax));
+            let px = id.to_string();
+            let (len, exits) = if exits { (len + 2.0 * t.pitch, true) } else { (len, false) };
+            let mut tools = vec![thread_cutter(t, internal, &fr, len, exits, p.flag("left"), &px)?];
+            if !internal {
+                tools.extend(thread_crest(t, &fr, len.min(full), rad, &px)?);
+            }
+            let b = a.body;
+            let s = st.bodies[b].shape.clone();
+            let v0 = s.props().volume;
+            let r = Shape::boolean(BoolOp::Cut, &[s], &tools, false)?.with_names(id);
+            if (r.props().volume - v0).abs() <= v0 * 1e-9 {
+                return Err("the thread cuts nothing: check the face and the thread size".into());
+            }
+            if let Some(e) = r.check() {
+                return Err(format!("the threaded body is not valid ({e}): try a shorter length or a cosmetic thread (modeled false)"));
+            }
+            replace_body(st, b, &r, id)?;
         }
         "fillet" | "chamfer" => {
             let l = st.edges(&p.raw("edges"))?;

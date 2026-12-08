@@ -63,3 +63,4 @@
 | [0022](0022-solver-fallback-details.md) | Запасная цепочка решателя: алгоритмы, проверки геометрии (`ArcSense` по размаху), тексты ошибок | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
+| [0038](0038-modeled-threads-and-taper-pipe.md) | Конические трубные резьбы NPT и R/Rc/Rp; моделируемая резьба `hole {modeled}` и операция `thread`; имена `.thread`, `.runout`, `.crest`, `.taper` | proposed |
