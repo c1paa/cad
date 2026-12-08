@@ -23,7 +23,7 @@
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
 | 10 | solver-sparse-large | | 09 | pending | 0 | | | |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
-| 12 | extrude-upto-patterns | | 11 | pending | 0 | | | |
+| 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | running | 1 |  |  |  |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | fixing | 2 |  |  | конфликты в коде с 13 (draw.rs, tests/tools.rs) — вернётся к t14, когда освободится место |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
@@ -86,3 +86,4 @@
 - 2026-12-08 08:06 — 18: отчёт DONE (ff151ec), начата проверка; t16 возобновлён
 - 2026-12-08 08:07 — 18: main влит в ветку (конфликт только в decisions/README.md, решён), идёт полная проверка
 - 2026-12-08 08:14 — 18: влит (7f4d283), тег plan/18-viewport-pivot-selection-filter; 02: отчёт DONE (be25a0f), начата проверка
+- 2026-12-08 08:15 — 12: запущен (t12); 20 ждёт слияния 14 (оба трогают draw.rs)
