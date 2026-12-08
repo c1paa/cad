@@ -101,6 +101,8 @@ struct Ent {
     rv: Option<usize>,
     rb: Option<usize>,
     extra: Option<Curve>,
+    /// a B-spline with its poles in the solver: its index in `System::splines`
+    spl: Option<usize>,
     val: Map<String, Value>,
     external: bool,
 }
@@ -209,6 +211,37 @@ impl B<'_> {
         match self.ellipse(r) {
             Ok((_, _, rb)) => Ok(Rad::Var(rb)),
             Err(_) => self.circle(r).map(|c| c.1).map_err(|_| format!("'{r}' is a {}, a circle, an arc or an ellipse is needed", self.ent(r).map_or("line", |e| e.ty.as_str()))),
+        }
+    }
+    /// a B-spline whose poles are in the solver (decisions/0048)
+    fn spline(&self, r: &str) -> Option<usize> {
+        self.ent(r).ok().and_then(|e| e.spl)
+    }
+    /// The parameter of the point of a spline nearest a place.
+    fn nearest_u(&self, s: usize, at: [f64; 2]) -> f64 {
+        let sp = &self.s.splines[s];
+        let ((t0, t1), n) = (sp.range(), (sp.poles.len() * 16).clamp(64, 4000));
+        let far = |t: f64| {
+            let q = self.s.curve_point(Curve2::BSpline { s, u: 0 }, t);
+            (q[0] - at[0]).hypot(q[1] - at[1])
+        };
+        let mut t = (0..=n).map(|k| t0 + (t1 - t0) * k as f64 / n as f64).min_by(|x, y| far(*x).total_cmp(&far(*y))).unwrap();
+        // closer between the neighbouring samples
+        let mut h = (t1 - t0) / n as f64;
+        for _ in 0..30 {
+            h *= 0.5;
+            t = [t - h, t, t + h].into_iter().map(|x| x.clamp(t0, t1)).min_by(|x, y| far(*x).total_cmp(&far(*y))).unwrap();
+        }
+        t
+    }
+    /// How many free values one equation of a curve takes in the solver, and whether its normal needs the point
+    /// (`solver::W` bounds them; decisions/0048).
+    fn width(&self, k: Curve2) -> (usize, bool) {
+        match k {
+            Curve2::Line(..) => (4, false),
+            Curve2::Circle(..) | Curve2::Arc(..) => (2, true),
+            Curve2::Ellipse { .. } => (5, true),
+            Curve2::BSpline { s, u } => (2 * (self.s.splines[s].degree + 1) + !self.s.fixed[self.s.root(u)] as usize, false),
         }
     }
     /// any curve, for the residuals that take every kind (decisions/0047)
@@ -575,9 +608,10 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 }
             }
         };
+        let list = if e.ty == "bspline" { "poles" } else { "pts" };
         for (k, p) in &e.pts {
             if let Some(i) = k.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) {
-                put("pts", *p, Some(i));
+                put(list, *p, Some(i));
             } else {
                 put(k, *p, None);
             }
@@ -636,7 +670,7 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
     let m = v.as_object().ok_or("an entity must be an object")?;
     let ty = v["type"].as_str().ok_or("the entity has no type")?.to_string();
     let fx = v["fixed"].as_bool().unwrap_or(false);
-    let mut e = Ent { id: id.into(), ty: ty.clone(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, val: m.clone(), external: false };
+    let mut e = Ent { id: id.into(), ty: ty.clone(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, spl: None, val: m.clone(), external: false };
     let pt = |b: &mut B, e: &mut Ent, k: &str| -> Result<(), String> {
         let p = b.point(&v[k], fx, k)?;
         e.pts.insert(k.into(), p);
@@ -685,18 +719,50 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
             e.pts.insert("b".into(), e.pts[&format!("p{}", pts.len() - 1)]);
         }
         "bspline" => {
+            // the poles are points of the solver, `e5.p0` ... (decisions/0048); weights and knots are numbers
             let nums = |k: &str| -> Vec<f64> { v[k].as_array().map_or(vec![], |a| a.iter().filter_map(|x| x.as_f64()).collect()) };
-            let poles: Vec<[f64; 2]> = v["poles"].as_array().ok_or("a bspline needs 'poles'")?.iter().map(|p| [p[0].as_f64().unwrap_or(0.), p[1].as_f64().unwrap_or(0.)]).collect();
+            let poles = v["poles"].as_array().ok_or("a bspline needs 'poles': [[x, y], ...]")?;
             let degree = v["degree"].as_u64().unwrap_or(3) as usize;
-            let knots = nums("knots");
+            let (knots, weights) = (nums("knots"), nums("weights"));
+            if degree < 1 || poles.len() < degree + 1 {
+                return Err(format!("a bspline of degree {degree} needs degree 1 or more and at least degree + 1 poles, got {}", poles.len()));
+            }
             if knots.len() != poles.len() + degree + 1 {
                 return Err(format!("a bspline of degree {degree} with {} poles needs {} knots, got {}", poles.len(), poles.len() + degree + 1, knots.len()));
             }
-            let c = Curve::Bspline { degree, poles, weights: nums("weights"), knots };
-            let s = c.sample();
-            e.pts.insert("a".into(), b.fixed_point(s[0]));
-            e.pts.insert("b".into(), b.fixed_point(*s.last().unwrap()));
-            e.extra = Some(c);
+            if knots.windows(2).any(|w| w[1] < w[0]) || knots[degree] >= knots[poles.len()] {
+                return Err("the knots of a bspline must not decrease and must leave a range between knots[degree] and knots[poles]".into());
+            }
+            if !weights.is_empty() && (weights.len() != poles.len() || weights.iter().any(|w| *w <= 0.0)) {
+                return Err(format!("a bspline needs one positive weight per pole in 'weights' ({}), or none", poles.len()));
+            }
+            let mut ps = vec![];
+            for (i, p) in poles.iter().enumerate() {
+                let q = b.point(p, fx, "poles")?;
+                e.pts.insert(format!("p{i}"), q);
+                ps.push(q);
+            }
+            let n = knots.len();
+            let clamped = knots[..=degree].iter().all(|k| *k == knots[0]) && knots[n - degree - 1..].iter().all(|k| *k == knots[n - 1]);
+            let sp = Spline { poles: ps.clone(), weights, knots, degree };
+            let (t0, t1) = sp.range();
+            let s = b.s.spline(sp);
+            if clamped {
+                // a clamped spline starts at its first pole and ends at its last
+                e.pts.insert("a".into(), ps[0]);
+                e.pts.insert("b".into(), ps[ps.len() - 1]);
+            } else {
+                // otherwise its ends are points held on it at the ends of its range
+                for (k, t) in [("a", t0), ("b", t1)] {
+                    let u = b.s.var(t);
+                    b.s.fix(u);
+                    let c = Curve2::BSpline { s, u };
+                    let p = b.s.point(b.s.curve_point(c, t));
+                    b.s.add(Res::OnCurve(p, c, None), usize::MAX);
+                    e.pts.insert(k.into(), p);
+                }
+            }
+            e.spl = Some(s);
         }
         "text" => {
             let p = b.point(v.get("at").unwrap_or(&json!([0, 0])), true, "at")?;
@@ -828,7 +894,13 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
                 vec![tenon_kernel::interpolate(&pts, closed).ok_or("the spline points coincide")?]
             }
         }
-        "bspline" => e.extra.iter().cloned().collect(),
+        "bspline" => match e.spl {
+            Some(s) => {
+                let sp = &b.s.splines[s];
+                vec![Curve::Bspline { degree: sp.degree, poles: sp.poles.iter().map(|p| b.s.pt(*p)).collect(), weights: sp.weights.clone(), knots: sp.knots.clone() }]
+            }
+            None => e.extra.iter().cloned().collect(),
+        },
         "text" => {
             let g = |k: &str| e.val.get(k).and_then(|v| v.as_str()).unwrap_or("");
             let size = e.val.get("size").map_or(Ok(10.0), |v| b.scope.num(v))?;
@@ -1007,6 +1079,15 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             } else if b.is_ellipse(c) {
                 let k = b.curve2(c)?;
                 b.s.add(Res::OnCurve(p, k, None), i);
+            } else if let Some(s) = b.spline(c) {
+                // a point on a spline: through a parameter of its own, which the solver keeps to itself
+                let u = b.s.var(b.nearest_u(s, b.s.pt(p)));
+                let k = Curve2::BSpline { s, u };
+                let n = 2 + b.width(k).0;
+                if n > W {
+                    return Err(too_wide(c, &b.s.splines[s], n));
+                }
+                b.s.add(Res::OnCurve(p, k, None), i);
             } else {
                 let (c, r) = b.circle(c)?;
                 b.s.add(Res::OnCircle(p, c, r), i);
@@ -1018,7 +1099,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 b.s.add(if ty == "horizontal" { Res::EqY(p, q) } else { Res::EqX(p, q) }, i);
             }
         }
-        "perpendicular" | "tangent" if o.len() >= 2 && (b.is_ellipse(&o[0]) || b.is_ellipse(&o[1])) => {
+        "perpendicular" | "tangent" if o.len() >= 2 && [&o[0], &o[1]].iter().any(|r| b.is_ellipse(r) || b.spline(r).is_some()) => {
             via_point(b, &o[0], &o[1], if ty == "tangent" { 0.0 } else { 90.0 }, i, on_circle)?;
         }
         "parallel" | "perpendicular" | "collinear" => {
@@ -1152,11 +1233,10 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
     Ok(None)
 }
 
-/// Tangency (0°) or perpendicularity (90°) of two curves, one of them an ellipse, as the angle between their normals
-/// at a common point (decisions/0047): a shared end, an end held on the other curve, or else a point the solver keeps to
-/// itself, on both curves.
+/// Tangency (0°) or perpendicularity (90°) of two curves, one of them an ellipse or a B-spline, as the angle between
+/// their normals at a common point (decisions/0047, 0048): a shared end, an end held on the other curve, or else a point
+/// the solver keeps to itself, on both curves. A spline is taken at its end there, or at a parameter of its own.
 fn via_point(b: &mut B, r1: &str, r2: &str, deg: f64, i: usize, on_curve: &[(Pt, Pt, String)]) -> Result<(), String> {
-    let (k1, k2) = (b.curve2(r1)?, b.curve2(r2)?);
     let ends = |b: &B, r: &str| -> Vec<Pt> { b.ent(r).map_or(vec![], |e| ["a", "b"].iter().filter_map(|k| e.pts.get(*k).copied()).collect()) };
     let centre = |b: &B, r: &str| b.pt(r).ok();
     let (e1, e2) = (ends(b, r1), ends(b, r2));
@@ -1164,23 +1244,86 @@ fn via_point(b: &mut B, r1: &str, r2: &str, deg: f64, i: usize, on_curve: &[(Pt,
         // an end of one held on the other with `coincident`
         on_curve.iter().find(|(p, c, k)| (k == r2 && centre(b, r2) == Some(*c) && e1.iter().any(|q| b.s.same_point(*p, *q))) || (k == r1 && centre(b, r1) == Some(*c) && e2.iter().any(|q| b.s.same_point(*p, *q)))).map(|x| x.0)
     });
-    let p = match shared {
+    let (s1, s2) = (b.spline(r1), b.spline(r2));
+    if s1.is_some() && s2.is_some() && shared.is_none() {
+        return Err(format!("two splines touch at a shared end only: join an end of {r1} to an end of {r2} with 'coincident' first"));
+    }
+    // a spline at the shared end: its parameter is the end of its range, held
+    let at_end = |b: &mut B, r: &str, s: usize, p: Pt| -> Curve2 {
+        let (t0, t1) = b.s.splines[s].range();
+        let first = b.ent(r).is_ok_and(|e| b.s.same_point(e.pts["a"], p));
+        let u = b.s.var(if first { t0 } else { t1 });
+        b.s.fix(u);
+        Curve2::BSpline { s, u }
+    };
+    let (k1, k2, p) = match shared {
+        Some(p) => {
+            let k1 = match s1 {
+                Some(s) => at_end(b, r1, s, p),
+                None => b.curve2(r1)?,
+            };
+            let k2 = match s2 {
+                Some(s) => at_end(b, r2, s, p),
+                None => b.curve2(r2)?,
+            };
+            (k1, k2, Some(p))
+        }
+        None => {
+            // a spline is the one sampled, else the ellipse
+            let first = s1.is_some() || (s2.is_none() && b.is_ellipse(r1));
+            let (r, other) = if first { (r1, r2) } else { (r2, r1) };
+            let ko = b.curve2(other)?;
+            let k = match b.spline(r) {
+                Some(s) => Curve2::BSpline { s, u: b.s.var(0.0) },
+                None => b.curve2(r)?,
+            };
+            if first {
+                (k, ko, None)
+            } else {
+                (ko, k, None)
+            }
+        }
+    };
+    let (w1, w2) = (b.width(k1), b.width(k2));
+    let n = w1.0 + w2.0 + if w1.1 || w2.1 { 2 } else { 0 };
+    if n > W {
+        let (r, s) = match (s1, s2) {
+            (Some(s), _) => (r1, s),
+            (_, s) => (r2, s.unwrap_or(0)),
+        };
+        return Err(too_wide(r, &b.s.splines[s], n));
+    }
+    let p = match p {
         Some(p) => p,
         None => {
-            // start at the point of the ellipse nearest the other curve; for a line, the point of the ellipse that
-            // sticks out furthest towards it, where the normals already agree
-            let (ell, other) = if matches!(k1, Curve2::Ellipse { .. }) { (k1, k2) } else { (k2, k1) };
-            let Curve2::Ellipse { c, .. } = ell else { unreachable!() };
-            let toward = match other {
-                Curve2::Line(..) if deg == 0.0 => Some(sg(b.s.off(other, b.s.pt(c)))),
+            // start at the point of the ellipse or spline nearest the other curve; for a line, the point that sticks
+            // out furthest towards it, where the normals already agree
+            let (k, other) = if matches!(k1, Curve2::Ellipse { .. } | Curve2::BSpline { .. }) { (k1, k2) } else { (k2, k1) };
+            let toward = match (other, k) {
+                (Curve2::Line(..), Curve2::Ellipse { c, .. }) if deg == 0.0 => Some(sg(b.s.off(other, b.s.pt(c)))),
+                (Curve2::Line(..), Curve2::BSpline { s, .. }) if deg == 0.0 => {
+                    // the side of the line most of the spline is on
+                    let sum: f64 = b.s.splines[s].poles.iter().map(|q| b.s.off(other, b.s.pt(*q))).sum();
+                    Some(sg(sum))
+                }
                 _ => None,
             };
             let score = |q: [f64; 2]| match toward {
                 Some(s) => s * b.s.off(other, q),
                 None => b.s.off(other, q).abs(),
             };
-            let at = (0..360).map(|k| b.s.curve_point(ell, (k as f64).to_radians())).min_by(|x, y| score(*x).total_cmp(&score(*y))).unwrap();
-            let p = b.s.point(at);
+            let (params, u): (Vec<f64>, Option<usize>) = match k {
+                Curve2::BSpline { s, u } => {
+                    let ((t0, t1), n) = (b.s.splines[s].range(), (b.s.splines[s].poles.len() * 16).clamp(64, 4000));
+                    ((0..=n).map(|j| t0 + (t1 - t0) * j as f64 / n as f64).collect(), Some(u))
+                }
+                _ => ((0..360).map(|j| (j as f64).to_radians()).collect(), None),
+            };
+            let t = params.into_iter().min_by(|x, y| score(b.s.curve_point(k, *x)).total_cmp(&score(b.s.curve_point(k, *y)))).unwrap();
+            let p = b.s.point(b.s.curve_point(k, t));
+            if let Some(u) = u {
+                b.s.x[u] = t;
+            }
             b.s.add(Res::OnCurve(p, k1, None), i);
             b.s.add(Res::OnCurve(p, k2, None), i);
             p
@@ -1191,6 +1334,11 @@ fn via_point(b: &mut B, r1: &str, r2: &str, deg: f64, i: usize, on_curve: &[(Pt,
     let t = [deg, deg - 180.0].into_iter().min_by(|x, y| norm180(x - now).abs().total_cmp(&norm180(y - now).abs())).unwrap();
     b.s.add(Res::AngleViaPoint(k1, k2, p, t), i);
     Ok(())
+}
+
+/// Why a constraint on a spline of a high degree cannot be solved (decisions/0048).
+fn too_wide(r: &str, s: &Spline, n: usize) -> String {
+    format!("{r} has degree {}: this constraint would tie {n} values in one equation, the solver takes at most {W}; join the curves at an end of {r}, or use a spline of a lower degree", s.degree)
 }
 
 mod ops;
@@ -2947,5 +3095,86 @@ mod ellipse_axes {
         assert!((near(min[1], at(w, 6.)) && near(min[0], at(w, -6.))) || (near(min[0], at(w, 6.)) && near(min[1], at(w, -6.))), "{min:?}");
         let f = (13f64 * 13. - 36.).sqrt();
         assert!(near(r.point(&made[2]).unwrap(), at(u, f)) && near(r.point(&made[3]).unwrap(), at(u, -f)));
+    }
+}
+
+#[cfg(test)]
+mod splines {
+    use super::*;
+
+    fn items(v: Value) -> Items {
+        v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+    fn run(ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> Solved {
+        solve(ents, cons, &Scope::default(), &|_| Err("".into()), pull)
+    }
+    fn cubic() -> Value {
+        json!({"type": "bspline", "degree": 3, "poles": [[0, 0], [3, 4], [7, 5], [10, 1], [14, 2]], "knots": [0, 0, 0, 0, 0.5, 1, 1, 1, 1], "free_poles": true})
+    }
+
+    #[test]
+    fn a_spline_end_turns_tangent_to_an_arc() {
+        let ents = items(json!({"e1": {"type": "arc", "c": [-5, 0], "a": [-5, -5], "b": [0, 0.3]}, "e2": cubic()}));
+        let cons = items(json!({
+            "c1": {"type": "fix", "of": ["e1.c", "e1.a", "e2.p4"]},
+            "c2": {"type": "coincident", "of": ["e1.b", "e2.a"]},
+            "c3": {"type": "tangent", "of": ["e1", "e2"]},
+        }));
+        let r = run(&ents, &cons, None);
+        assert!(r.solved, "{:?}", r.errors);
+        let Curve::Arc { c, a1, .. } = r.ent("e1").unwrap().curves[0] else { panic!() };
+        let Curve::Bspline { poles, .. } = &r.ent("e2").unwrap().curves[0] else { panic!() };
+        // the arc's tangent at its end runs along the first leg of the poles
+        let t = [-a1.sin(), a1.cos()];
+        let l = [poles[1][0] - poles[0][0], poles[1][1] - poles[0][1]];
+        assert!((t[0] * l[1] - t[1] * l[0]).abs() / l[0].hypot(l[1]) < 1e-6, "{t:?} {l:?}");
+        assert!(((poles[0][0] - c[0]).hypot(poles[0][1] - c[1]) - 5.).abs() < 1e-9);
+        // solved poles are stored back
+        let st = &r.store.iter().find(|x| x.0 == "e2").unwrap().1;
+        assert!((st["poles"][0][0].as_f64().unwrap() - poles[0][0]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_spline_touches_a_line_and_a_point_slides_along_it() {
+        let ents = items(json!({"e1": {"type": "line", "a": [0, 6], "b": [14, 6]}, "e2": cubic(), "e3": {"type": "point", "p": [6, 3]}}));
+        let mut cons = items(json!({
+            "c1": {"type": "fix", "of": ["e1", "e2.p0", "e2.p4"]},
+            "c2": {"type": "tangent", "of": ["e1", "e2"]},
+            "c3": {"type": "coincident", "of": ["e3", "e2"]},
+        }));
+        let r = run(&ents, &cons, None);
+        assert!(r.solved, "{:?}", r.errors);
+        // the highest point of the curve is on the line
+        let top = r.ent("e2").unwrap().curves[0].sample().iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        assert!(top <= 6. + 1e-9 && top > 5.99, "{top}");
+        // a point on it follows the pointer along the curve; free poles bend the curve to it, held ones do not
+        let bent = run(&r.store, &cons, Some(("e3", [12., 0.])));
+        assert!(bent.solved && bent.point("e3").unwrap()[1] < 0.5, "{:?} {:?}", bent.errors, bent.point("e3"));
+        cons.push(("c5".into(), json!({"type": "fix", "of": ["e2"]})));
+        let r = run(&r.store, &cons, Some(("e3", [12., 0.])));
+        assert!(r.solved, "{:?}", r.errors);
+        let p = r.point("e3").unwrap();
+        let seg = |a: [f64; 2], b: [f64; 2]| {
+            let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+            let t = ((d[0] * q[0] + d[1] * q[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0., 1.);
+            (q[0] - t * d[0]).hypot(q[1] - t * d[1])
+        };
+        let off = r.ent("e2").unwrap().curves[0].sample().windows(2).map(|w| seg(w[0], w[1])).fold(f64::MAX, f64::min);
+        assert!(p[0] > 9. && p[1] > 0.5 && off < 0.01, "{p:?} {off}");
+        cons.pop();
+        // two splines meet only at an end
+        cons.push(("c4".into(), json!({"type": "tangent", "of": ["e2", "e4"]})));
+        let mut ents = r.store.clone();
+        ents.push(("e4".into(), json!({"type": "bspline", "degree": 2, "poles": [[0, 10], [5, 12], [9, 10]], "knots": [0, 0, 0, 1, 1, 1]})));
+        let r = run(&ents, &cons, None);
+        assert!(r.errors.iter().any(|e| e.contains("shared end")), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn a_high_degree_is_refused_with_a_reason() {
+        let ents = items(json!({"e1": {"type": "bspline", "degree": 7, "poles": [[0, 0], [1, 2], [2, 3], [3, 3], [4, 2], [5, 0], [6, 1], [7, 2]], "knots": [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]}, "e2": {"type": "point", "p": [3, 2]}}));
+        let cons = items(json!({"c1": {"type": "coincident", "of": ["e2", "e1"]}}));
+        let r = run(&ents, &cons, None);
+        assert!(r.errors.iter().any(|e| e.contains("degree 7") && e.contains("at most")), "{:?}", r.errors);
     }
 }

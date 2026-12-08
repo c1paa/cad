@@ -71,3 +71,4 @@
 | [0042](0042-datum-attach-modes.md) | Плоскости, оси, точки: касательная, нормальная к кривой, через прямую и точку, нормаль к грани, точка на кривой, пересечение, центр масс | proposed |
 | [0046](0046-sketch-split-rotate-scale.md) | Эскиз: `split` с переносом ограничений, `rotate`/`scale` с копиями, `keep_corner` у скругления | proposed |
 | [0047](0047-ellipse-constraints.md) | Эллипс в ограничениях: `Curve2`, `OnCurve`, `AngleViaPoint`, дуга эллипса, `major_axis`/`minor_axis`/`focus`, `sketch_edit {ellipse_axes}` | proposed |
+| [0048](0048-bspline-free-poles.md) | B-сплайн с подвижными полюсами: `Curve2::BSpline`, `W = 16`, касание на конце, `free_poles` и `fix` у старых документов | proposed |
