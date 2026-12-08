@@ -182,6 +182,12 @@ function segDist(p: P, a: P, b: P): [number, P] {
   return [dist(p, q), q];
 }
 
+/** A pole of a B-spline (`e5.p0`, ...): shown and picked only while the spline or one of its poles is selected (decisions/0048). */
+const isPole = (e: any, k: string) => e.type === "bspline" && /^p\d+$/.test(k);
+const polesShown = (e: any) => e.type === "bspline" && skSel.value.some(r => r === e.id || r.startsWith(`${e.id}.p`));
+/** The poles of a B-spline in their order. */
+const polesOf = (e: any): P[] => Object.keys(e.points).filter(k => isPole(e, k)).sort((a, b) => +a.slice(1) - +b.slice(1)).map(k => e.points[k]);
+
 /** Nearest thing to the pointer: a point first (with `mids`, also the middle of a line or an arc), then a curve. */
 function near(p: P, tol: number, skip?: string, curves = false, mids = false): any {
   const v = view();
@@ -190,7 +196,7 @@ function near(p: P, tol: number, skip?: string, curves = false, mids = false): a
   if (!curves) take(dist(p, [0, 0]), { ref: "o", p: [0, 0], pt: true });
   if (!curves) for (const e of v.entities) for (const [k, q] of Object.entries(e.points) as [string, P][]) {
     const ref = e.type === "point" ? e.id : `${e.id}.${k}`;
-    if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
+    if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && !(isPole(e, k) && !polesShown(e)) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
   }
   if (mids && !curves) for (const e of v.entities) { const m = midOf(e); if (m && e.id !== skip?.split(".")[0]) take(dist(p, m), { ref: e.id, p: m, mid: e.type }); }
   if (best) return best;
@@ -585,7 +591,8 @@ export function SketchLayer() {
           const on = skSel.value.includes(e.id), hv = isHov(e), c = on ? C.sel : hv ? C.hov : e.external ? C.ext : e.construction ? C.cst : e.fixed ? C.def : C.free;
           return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 3 : hv ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
         })}
-        {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
+        {v.entities.filter(polesShown).map((e: any) => <path d={path(polesOf(e))} fill="none" stroke={C.cst} stroke-width="1.2" stroke-dasharray="4 3" />)}
+        {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b")) && !(isPole(e, n) && !polesShown(e))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
         {(v.analysis?.open ?? []).map((e: any) => { const q = at(e.at); return <g class="skopen"><circle cx={q[0]} cy={q[1]} r="8" fill="none" stroke="var(--warn)" stroke-width="2" /><path d={`M${q[0] - 4} ${q[1] - 4}L${q[0] + 4} ${q[1] + 4}M${q[0] + 4} ${q[1] - 4}L${q[0] - 4} ${q[1] + 4}`} stroke="var(--warn)" stroke-width="1.6" /><title>{t("Open end") + " " + e.point}</title></g>; })}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
         {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} places={places} />)}
