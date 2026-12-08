@@ -15,7 +15,7 @@
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
-| 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
+| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | running | 1 |  |  |  |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
@@ -25,7 +25,7 @@
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | running | 1 |  |  |  |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | fixing | 2 |  |  | конфликты в коде с 13 (draw.rs, tests/tools.rs) — вернётся к t14, когда освободится место |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | verifying | 2 |  |  | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
@@ -89,3 +89,5 @@
 - 2026-12-08 08:15 — 12: запущен (t12); 20 ждёт слияния 14 (оба трогают draw.rs)
 - 2026-12-08 08:27 — 02: влит (f5cca66), тег plan/02-solver-fallback
 - 2026-12-08 08:27 — 04: зависимости (02, 03) влиты, ждёт свободного места
+- 2026-12-08 08:29 — 14: отчёт DONE, свежий main влит (конфликт README решён), идёт проверка
+- 2026-12-08 08:29 — 04: запущен (t04)
