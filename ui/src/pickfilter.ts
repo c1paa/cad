@@ -33,6 +33,9 @@ const planes: Filter = { rules: [{ kind: "plane" }, { kind: "face" }], hint: "Pi
 /** Parameters of type `any` that still take picks, by name. */
 export const BY_NAME: Record<string, Filter> = {
   path: curves, curves, boundary: curves, by: planes, planes,
+  // datum modes (decisions/0042): a curve for normal_to, tangent and on; faces or a body for center_of
+  normal_to: { rules: [...curves.rules, { kind: "axis" }], hint: "Pick an edge, a sketch curve or an axis" }, tangent: curves, on: { rules: [...curves.rules, { kind: "axis" }], hint: "Pick an edge, a sketch curve or an axis" },
+  center_of: { rules: [{ kind: "face" }, { kind: "body" }], hint: "Pick faces or a body" },
   sections: { rules: [{ kind: "region" }, { kind: "sketch" }, { kind: "face", only: flat }, { kind: "vertex" }], hint: "Pick sketches or flat faces in order" },
   points: { rules: [{ kind: "vertex" }, { kind: "sketch_pt" }], hint: "Pick vertices or sketch points" },
 };

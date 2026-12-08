@@ -63,7 +63,7 @@ function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
-      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
+      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("thread"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular"), F("pattern_points"), F("pattern_path")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
       ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 2],
@@ -110,7 +110,7 @@ function bar(): Record<string, [string, Act[], number][]> {
     Sketch: [
       ["Create", [K("line", "Line", "l"), Vr("rect"), Vr("circle"), Vr("arc"), Vr("slot"), Vr("polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
       ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), Vr("pattern"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 6],
-      ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
+      ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix", "block"].map(Z), 8],
     ],
   };
 }
@@ -157,6 +157,7 @@ const toolHelp: Record<string, string> = {
   sweep: "Carry a profile along a path.",
   loft: "Blend between two or more profiles.",
   hole: "Drill into a flat face. Choose the diameter and depth.",
+  thread: "Cut a real screw thread on a shaft or in a hole.",
   shell: "Hollow out a solid and set the wall thickness.",
   fillet: "Round an edge with a radius.",
   chamfer: "Cut a straight bevel along an edge.",
@@ -741,10 +742,13 @@ export function Expr({ v, set, bad }: { v: any; set: (v: any) => void; bad?: boo
 }
 const names = (v: any): string => { const r = typeof v === "string" ? v : v?.ref ?? v?.sketch; if (!r) return "…"; const c = S.comp.value, [h, ...q] = r.split("."); const f = c?.features.find(f => f.id === h), b = c?.bodies.find(b => b.id === r); return b ? b.name : f ? (q.length ? `${f.name}.${q.join(".")}` : f.name) : r; };
 
-const seriesLabels: Record<string, string> = { iso: "ISO metric", iso_fine: "ISO metric fine", unc: "UNC", unf: "UNF", g: "G (BSPP)" };
-/** The thread series a designation belongs to, for the hole dialog: M8 iso, M8x1 iso_fine, 1/4-20 UNC unc, G1/2 g. */
+const seriesLabels: Record<string, string> = { iso: "ISO metric", iso_fine: "ISO metric fine", unc: "UNC", unf: "UNF", g: "G (BSPP)", npt: "NPT (taper)", rc: "Rc (BSPT taper)", rp: "Rp (BSPT parallel)" };
+/** The thread series a designation belongs to, for the hole dialog: M8 iso, M8x1 iso_fine, 1/4-20 UNC unc, G1/2 g, 1/2 NPT npt, Rc1/2 rc, Rp1/2 rp. */
 function seriesOf(s: any): string {
   const n = typeof s === "string" ? s.trim().toUpperCase() : "";
+  if (/NPT$/.test(n)) return "npt";
+  if (/^RP/.test(n)) return "rp";
+  if (/^RC?\s*\d/.test(n)) return "rc";
   if (/UNF$/.test(n)) return "unf";
   if (/UNC$/.test(n)) return "unc";
   if (/^G/.test(n)) return "g";
@@ -1480,7 +1484,8 @@ const ALIASES: Record<string, string[]> = {
   flange: ["Fusion: Flange on edge", "Onshape: Flange", "SolidWorks: Edge Flange"],
   offset_face: ["Fusion: Press Pull", "Onshape: Move face", "SolidWorks: Move Face", "push pull"],
   fillet: ["Onshape: Fillet", "SolidWorks: Fillet", "round"],
-  hole: ["SolidWorks: Hole Wizard", "Onshape: Hole", "counterbore", "countersink", "tapped"],
+  hole: ["SolidWorks: Hole Wizard", "Onshape: Hole", "counterbore", "countersink", "tapped", "NPT", "pipe thread"],
+  thread: ["Fusion: Thread", "SolidWorks: Thread", "Onshape: Thread", "modeled thread", "bolt", "screw thread"],
   shell: ["Fusion: Shell", "SolidWorks: Shell", "FreeCAD: Thickness", "hollow"],
   draft: ["SolidWorks: Draft", "Onshape: Draft", "taper"],
   combine: ["Fusion: Combine", "Onshape: Boolean", "SolidWorks: Combine", "union", "subtract", "intersect"],

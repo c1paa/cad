@@ -64,7 +64,7 @@ fn freecad_part_design() {
         obj("Body", &[prop("Group", "<LinkList count=\"5\"><Link value=\"Sketch\"/><Link value=\"Pad\"/><Link value=\"Sketch001\"/><Link value=\"Pocket\"/><Link value=\"Fillet\"/></LinkList>"), prop("Tip", "<Link value=\"Fillet\"/>"), shape("Fillet")]),
         obj("Sketch", &[
             prop("Geometry", &format!("<GeometryList>{}{}{}{}</GeometryList>", line(0., 0., 40., 0.), line(40., 0., 40., 20.), line(40., 20., 0., 20.), line(0., 20., 0., 0.))),
-            prop("Constraints", &format!("<ConstraintList>{}</ConstraintList>", [con(1, 0., 0, 2, 1, 1), con(1, 0., 1, 2, 2, 1), con(1, 0., 2, 2, 3, 1), con(1, 0., 3, 2, 0, 1), con(2, 0., 0, 0, -2000, 0), con(2, 0., 2, 0, -2000, 0), con(3, 0., 1, 0, -2000, 0), con(3, 0., 3, 0, -2000, 0), con(1, 0., 0, 1, -1, 1), con(7, 40., 0, 1, 0, 2), con(8, 20., 1, 1, 1, 2)].join(""))),
+            prop("Constraints", &format!("<ConstraintList>{}</ConstraintList>", [con(1, 0., 0, 2, 1, 1), con(1, 0., 1, 2, 2, 1), con(1, 0., 2, 2, 3, 1), con(1, 0., 3, 2, 0, 1), con(2, 0., 0, 0, -2000, 0), con(2, 0., 2, 0, -2000, 0), con(3, 0., 1, 0, -2000, 0), con(3, 0., 3, 0, -2000, 0), con(1, 0., 0, 1, -1, 1), con(7, 40., 0, 1, 0, 2), con(8, 20., 1, 1, 1, 2), con(7, 30., 2, 1, 2, 2).replace("IsActive=\"1\"", "IsActive=\"0\"")].join(""))),
             prop("ExpressionEngine", "<ExpressionEngine count=\"1\"><Expression path=\"Constraints[9]\" expression=\"Sheet.width\"/></ExpressionEngine>"),
             place(0.0),
         ]),
@@ -87,6 +87,10 @@ fn freecad_part_design() {
     assert_eq!((r["replaced_by_geometry"].clone(), r["parameters"].clone(), r["components"][0]["matches_original"].clone()), (json!(0), json!(1), json!(true)), "{r}");
     assert_eq!(a.types(), ["sketch", "extrude", "sketch", "extrude", "fillet"]);
     near(a.vol(), want);
+    // a constraint switched off in FreeCAD comes over switched off, and it does not fight the 40 mm (decisions/0034)
+    let g = a.ok("sketch_get", json!({"sketch": "Sketch"}));
+    let off: Vec<&Value> = g["constraints"].as_object().unwrap().values().filter(|c| c["active"] == false).collect();
+    assert!(off.len() == 1 && off[0]["type"] == "distance_x" && off[0]["value"] == 30.0, "{g}");
     // it is alive: the spreadsheet value drives the part, the pocket follows the top face
     a.ok("params_set", json!({"set": {"width": 60}}));
     near(a.vol(), want + 20.0 * 20.0 * 10.0);

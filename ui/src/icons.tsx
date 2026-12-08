@@ -68,6 +68,7 @@ const I: Record<string, [string?, string?, string?]> = {
   symmetric: [, "M4 6l5 6-5 6M20 6l-5 6 5 6", "M12 3v18"],
   collinear: [, "M3 19l6-6M15 9l6-6", "M11 14l3-3"],
   fix: ["M6 11h12v9H6z", "M6 11h12v9H6zM8 11V8a4 4 0 018 0v3"],
+  block: ["M11 13h9v7h-9z", "M4 4h11v6M4 4v12h5", "M11 13h9v7h-9zM13 13v-2a2.500 2.500 0 015 0v2"],
   finish: [, "M4 12l5 6L20 5"],
   eye: ["M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12z", "M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM9.500 12a2.500 2.500 0 105 0 2.500 2.500 0 00-5 0z"],
   eyeoff: [, "M2 12s3.500-6 10-6c2 0 3.700.5 5.200 1.300M22 12s-3.500 6-10 6c-2 0-3.700-.5-5.200-1.300M4 20L20 4"],
@@ -96,7 +97,7 @@ const I: Record<string, [string?, string?, string?]> = {
 const families: [string, string][] = [
   ["profile", "extent_one extent_two extent_sym extent_through extent_face sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
   ["form", "op_new extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
-  ["change", "op_join op_cut op_intersect hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular pattern_points pattern_path"],
+  ["change", "op_join op_cut op_intersect hole thread fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular pattern_points pattern_path"],
   ["study", "stress motion motion_anim interference continuity curvature zebra measure section"],
   ["assembly", "joint coupling component instance cam reference"],
 ];

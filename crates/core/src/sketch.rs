@@ -42,6 +42,8 @@ pub struct SolvedCon {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<Value>,
     pub driven: bool,
+    /// false when switched off with `active: false`: kept in the document, left out of the solve (decisions/0034)
+    pub active: bool,
     /// held by the program, not shown (the offsets of a pattern)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
@@ -60,6 +62,9 @@ pub struct Solved {
     /// constraint ids to remove, one per group; `redundant:` ones can go with `sketch_edit {remove_redundant: true}`
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub suggest: Vec<String>,
+    /// why a dragged entity did not move: it is blocked (decisions/0034)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
     /// entity values with solved coordinates, for storing back
     #[serde(skip)]
     pub store: Items,
@@ -225,9 +230,9 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     let mut vals: Vec<Option<f64>> = vec![None; cons.len()];
     let none = usize::MAX;
 
-    // fixing first, then merging of points, then equations
+    // fixing first, then merging of points, then equations; switched-off constraints take no part at all
     for (i, (_, v)) in cons.iter().enumerate() {
-        if v["type"] == "fix" {
+        if v["type"] == "fix" && active(v) {
             for r in of(v) {
                 let ids: Result<Vec<usize>, String> = if b.is_pt(&r) {
                     b.pt(&r).map(|p| vec![p, p + 1])
@@ -241,8 +246,50 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             }
         }
     }
+    // a block holds every free parameter of whole entities where they are (decisions/0034); after `fix`, so that
+    // what a block alone holds is known: those are the values that move when the block's shape is dragged
+    let group_of = |e: &Ent| e.val.get("group").and_then(|g| g["id"].as_str()).map(String::from);
+    let dragged_group = pull.and_then(|(r, _)| r.strip_prefix("g:"));
+    let mut by_block: Vec<(usize, usize)> = vec![]; // coordinates (variable, axis) a block holds in the dragged shape
+    let mut blocked: HashMap<String, String> = HashMap::new(); // entity -> the block holding it
+    for (i, (cid, v)) in cons.iter().enumerate() {
+        if v["type"] != "block" || !active(v) {
+            continue;
+        }
+        let o = of(v);
+        if o.is_empty() {
+            problems.insert(i, "'block' has no elements in 'of'; give whole entities such as [\"e3\"]".into());
+        }
+        for r in o {
+            let e = match b.ents.get(&r) {
+                Some(k) => &b.list[*k],
+                None if r.contains('.') || r == "o" || r == "origin" => {
+                    problems.insert(i, format!("'block' holds whole entities, '{r}' is a point; use {} or hold one point with type 'fix'", r.split('.').next().unwrap_or(&r)));
+                    continue;
+                }
+                None => {
+                    problems.insert(i, format!("no sketch entity '{r}'"));
+                    continue;
+                }
+            };
+            let moves = dragged_group.is_some() && group_of(e).as_deref() == dragged_group;
+            let coords: Vec<(usize, usize)> = e.pts.values().flat_map(|p| [(*p, 0), (*p + 1, 1)]).collect();
+            let sizes: Vec<usize> = e.rv.into_iter().chain(e.rb).collect();
+            for (x, k) in coords {
+                if moves && !b.s.fixed[b.s.root(x)] {
+                    by_block.push((x, k));
+                }
+                b.s.fix(x);
+            }
+            sizes.into_iter().for_each(|x| b.s.fix(x));
+            blocked.entry(e.id.clone()).or_insert_with(|| cid.clone());
+        }
+    }
     let mut on_circle: Vec<(Pt, Pt, String)> = vec![]; // point, circle centre, the circle
     for (i, (_, v)) in cons.iter().enumerate() {
+        if !active(v) {
+            continue;
+        }
         let o = of(v);
         let ty = v["type"].as_str().unwrap_or("");
         let pair: Option<Result<(Pt, Pt), String>> = match ty {
@@ -295,7 +342,7 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     }
     checks.into_iter().for_each(|(c, why)| b.check(c, Ok(why)));
     for (i, (id, v)) in cons.iter().enumerate() {
-        if problems.contains_key(&i) {
+        if problems.contains_key(&i) || !active(v) {
             continue;
         }
         match equations(&mut b, v, &of(v), i, &on_circle, &mut vals[i]) {
@@ -345,6 +392,24 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             let n = soft.len();
             soft.into_iter().for_each(|x| b.s.add(x, none - 1));
             let keep = b.s.x.clone();
+            // blocked entities of the dragged shape move with it: their held values are shifted, still held; the free
+            // points of the shape start shifted too, so that the solver begins at the moved shape and nothing flips
+            let mut roots: Vec<(usize, usize)> = by_block.iter().map(|(x, k)| (b.s.root(*x), *k)).collect();
+            if !roots.is_empty() {
+                for e in b.list.iter().filter(|e| dragged_group.is_some() && group_of(e).as_deref() == dragged_group) {
+                    for p in e.pts.values() {
+                        for k in 0..2 {
+                            let x = b.s.root(*p + k);
+                            if !b.s.fixed[x] {
+                                roots.push((x, k));
+                            }
+                        }
+                    }
+                }
+            }
+            roots.sort();
+            roots.dedup();
+            roots.into_iter().for_each(|(x, k)| b.s.x[x] += t[k]);
             b.s.solve();
             for _ in 0..n {
                 b.s.res.pop();
@@ -401,6 +466,13 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     }
     out.groups = groups.iter().map(|g| g.iter().map(|o| cons[*o].0.clone()).collect()).collect();
     out.suggest = suggest.iter().map(|o| cons[*o].0.clone()).collect();
+    if let Some((r, _)) = pull.filter(|(r, _)| !r.starts_with("g:")) {
+        let e = r.split('.').next().unwrap_or(r);
+        if let (Some(c), Some(en)) = (blocked.get(e), b.ent(e).ok()) {
+            let shape = group_of(en).map_or(String::new(), |g| format!("drag its shape with point \"g:{g}\", or "));
+            out.held = Some(format!("{e} is blocked by {c} and did not move; {shape}switch the block off with set:{{{c}:{{active:false}}}}"));
+        }
+    }
     for c in &rep.redundant {
         if *c < cons.len() {
             problems.entry(*c).or_insert_with(|| "redundant: it follows from the other constraints".into());
@@ -487,11 +559,13 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             id: id.clone(),
             ty: v["type"].as_str().unwrap_or("").into(),
             of: of(v),
-            value: vals[i].or_else(|| v.get("driven").and_then(|d| d.as_bool()).filter(|d| *d).and_then(|_| measure(&b, v, &of(v)))),
+            // a reference or a switched-off dimension shows what it measures now
+            value: vals[i].or_else(|| (v["driven"].as_bool() == Some(true) || !active(v)).then(|| measure(&b, v, &of(v))).flatten()),
             expr: v.get("value").cloned(),
             problem: problems.get(&i).cloned(),
             at: v.get("at").cloned(),
             driven: v["driven"].as_bool().unwrap_or(false),
+            active: active(v),
             hidden: v["hidden"].as_bool().unwrap_or(false),
         });
     }
@@ -502,6 +576,11 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         }
     }
     out
+}
+
+/// A constraint takes part in the solve unless it says `active: false` (decisions/0034).
+pub fn active(v: &Value) -> bool {
+    v.get("active").and_then(|a| a.as_bool()).unwrap_or(true)
 }
 
 fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
@@ -836,7 +915,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
         return Ok(None);
     }
     match ty {
-        "fix" | "concentric" => {}
+        "fix" | "block" | "concentric" => {}
         "coincident" => {
             need(2)?;
             let (p0, p1) = (b.is_pt(&o[0]), b.is_pt(&o[1]));
@@ -958,7 +1037,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 b.s.add(Res::EqRad(r1, r2), i);
             }
         }
-        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, {})", DIMS.join(", "))),
+        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, block, {})", DIMS.join(", "))),
     }
     Ok(None)
 }
@@ -2455,5 +2534,91 @@ mod shapes {
         assert!((ax.points["b"][0] - 25.0).abs() < 1e-3 && (ax.points["b"][1] - 7.0).abs() < 1e-3, "{:?}", ax.points);
         let a1 = r.ent(&ids[3]).unwrap();
         assert!(((a1.points["a"][0] - a1.points["c"][0]).hypot(a1.points["a"][1] - a1.points["c"][1]) - 3.0).abs() < 1e-3);
+    }
+
+    fn off(m: &mut Maker, id: &str, on: bool) {
+        let c = m.cons.iter_mut().find(|c| c.0 == id).unwrap();
+        if on {
+            c.1.as_object_mut().unwrap().shift_remove("active");
+        } else {
+            c.1["active"] = json!(false);
+        }
+    }
+
+    #[test]
+    fn a_switched_off_constraint_leaves_the_solve() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "rect", "corner": [0, 0], "w": 40, "h": 20})).unwrap();
+        assert!(solved(&m).solved && solved(&m).dof == 0);
+        let c = m.con("distance_x", &[&format!("{}.a", ids[0]), &format!("{}.b", ids[0])], Some(&json!(30)));
+        let r = solved(&m);
+        assert!(!r.solved && r.groups.iter().any(|g| g.contains(&c)), "{:?} {:?}", r.errors, r.groups);
+        // off: the sketch solves, the dimension stays and shows what it measures, it is in no group
+        off(&mut m, &c, false);
+        let r = solved(&m);
+        assert!(r.solved && r.errors.is_empty() && r.dof == 0, "{:?}", r.errors);
+        assert!(r.groups.iter().all(|g| !g.contains(&c)) && !r.suggest.contains(&c));
+        let x = r.cons.iter().find(|x| x.id == c).unwrap();
+        assert!(!x.active && x.problem.is_none());
+        let w = x.value.unwrap();
+        assert!((w - 40.0).abs() < 1e-6 || w.abs() < 1e-6, "{w}");
+        // on again: the conflict is back
+        off(&mut m, &c, true);
+        let r = solved(&m);
+        assert!(!r.solved && r.cons.iter().find(|x| x.id == c).unwrap().active);
+        // a switched-off value that could never hold says nothing either (no check of decisions/0022 for it)
+        let z = m.con("radius", &[&ids[0]], Some(&json!(0)));
+        off(&mut m, &c, false);
+        off(&mut m, &z, false);
+        let r = solved(&m);
+        assert!(r.solved && r.errors.is_empty(), "{:?}", r.errors);
+        // an old document has no 'active' at all: everything is on
+        assert!(r.cons.iter().filter(|x| x.id != c && x.id != z).all(|x| x.active));
+    }
+
+    #[test]
+    fn a_block_holds_an_entity_where_it_is() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let l = m.add(&json!({"type": "line", "a": [1, 2], "b": [11, 5]})).unwrap()[0].clone();
+        let c = m.add(&json!({"type": "circle", "center": [30, 0], "r": 4, "dims": false})).unwrap()[0].clone();
+        let r = solved(&m);
+        assert_eq!(r.dof, 7);
+        m.con("block", &[&l, &c], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 0 && r.ent(&l).unwrap().fixed && r.ent(&c).unwrap().fixed, "dof {} {:?}", r.dof, r.errors);
+        // dragging one of its points moves nothing and says why
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("{l}.b"), [50.0, 50.0])));
+        assert!(r.solved);
+        assert_eq!(r.ent(&l).unwrap().points["b"], [11.0, 5.0]);
+        assert!(r.held.as_deref().is_some_and(|h| h.starts_with(&format!("{l} is blocked by c"))), "{:?}", r.held);
+        // a point is not an entity
+        m.con("block", &[&format!("{l}.a")], None);
+        let r = solved(&m);
+        assert!(!r.solved && r.errors.iter().any(|e| e.contains("holds whole entities")), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn a_blocked_entity_moves_with_its_shape() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6, "dims": false})).unwrap();
+        let g = solved(&m).ent(&ids[0]).unwrap().group.as_ref().unwrap()["id"].as_str().unwrap().to_string();
+        m.con("block", &[&ids[4]], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 1, "only the width is free: dof {} {:?}", r.dof, r.errors);
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("g:{g}"), [5.0, 7.0])));
+        assert!(r.solved && r.held.is_none(), "{:?}", r.errors);
+        let ax = r.ent(&ids[4]).unwrap();
+        assert!((ax.points["a"][0] - 5.0).abs() < 1e-9 && (ax.points["a"][1] - 7.0).abs() < 1e-9, "{:?}", ax.points);
+        assert!((ax.points["b"][0] - 25.0).abs() < 1e-9 && (ax.points["b"][1] - 7.0).abs() < 1e-9, "{:?}", ax.points);
+        // the rest of the slot follows
+        let a1 = r.ent(&ids[3]).unwrap();
+        assert!(((a1.points["a"][0] - a1.points["c"][0]).hypot(a1.points["a"][1] - a1.points["c"][1]) - 3.0).abs() < 1e-3);
+        // a switched-off block holds nothing
+        let b = m.cons.last().unwrap().0.clone();
+        off(&mut m, &b, false);
+        assert_eq!(solved(&m).dof, 5);
     }
 }

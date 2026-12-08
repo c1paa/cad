@@ -13,9 +13,9 @@
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
-| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | running | 1 |  |  |  |
+| 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | merged | 3 | 0e9abe7 | 179 passed | попытка 3: описания сокращены, профиль model 16915; HEAD e3491aa |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
-| 06 | sketch-split-rotate-scale | | 04 | pending | 0 | | | |
+| 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | running | 1 |  |  |  |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
@@ -28,13 +28,15 @@
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
-| 19 | datum-attach-modes | tenon/datum-modes | 12 | running | 1 |  |  |  |
-| 20 | modeled-conical-threads | tenon/modeled-threads | 13 | running | 1 |  |  |  |
+| 19 | datum-attach-modes | tenon/datum-modes | 12 | merged | 1 | 4df3500 | 175 passed | DONE 4aa740e, decisions 0042; таблица режимов Attacher |
+| 20 | modeled-conical-threads | tenon/modeled-threads | 13 | merged | 2 | 78eead4 | 186 passed | резьба 1–2 с (цель 1 с; упрощение не помогло), decisions 0038 |
 
 ## Пуши в origin
 
 | Когда | Коммит main | Результат |
 |---|---|---|
+| 2026-12-08 20:19 | b77f538 | ok (4d39ea6..b77f538): 19, 04, 20 |
+| 2026-12-08 19:17 | bfb9758 | ok (0cba7c0..bfb9758): 17, 12 (пауза до сброса лимита) |
 | 2026-12-08 13:39 | 0cba7c0 | ok (be4dc0d..0cba7c0): 18, 02, 14 |
 | 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
@@ -103,3 +105,20 @@
 - 2026-12-08 13:53 — 12: отчёт DONE (1c5a5d9), main влит без конфликтов; диск 12 ГБ — target-verify очищен; идёт проверка
 - 2026-12-08 14:01 — 12: влит (683bba8), тег plan/12-extrude-upto-patterns
 - 2026-12-08 14:02 — 19: запущен (t19)
+- 2026-12-08 14:08 — Пауза по просьбе человека (лимиты): остановлены агенты 04, 16, 19, 20; продолжить после обновления лимитов
+- 2026-12-08 18:18 — Продолжение после паузы: агенты 04, 16, 19, 20 возобновлены
+- 2026-12-08 18:35 — 04: отчёт DONE (02444ca); слияние main — конфликт в crates/core/src/tools/model.rs, отменено, отправлено t04 (попытка 2)
+- 2026-12-08 19:09 — 04: отчёт DONE (c9e429e), идёт проверка. Агенты 16, 19, 20 остановлены недельным лимитом API (сброс 13 декабря 12:00 Asia/Nicosia)
+- 2026-12-08 19:16 — 04: проверка красная — crates/app/src/mcp.rs the_list_is_short: профиль model 17817 символов > 17500 (на main 17460, запас 40). Попытка 3 для t04 после сброса недельного лимита
+- 2026-12-08 19:17 — Пуш main в origin: bfb9758 (17, 12) перед паузой до 13 декабря
+- 2026-12-08 19:30 — Продолжение по просьбе человека: t04 отправлена попытка 3 (сократить описания схем до ≤17450 символов профиля model)
+- 2026-12-08 19:30 — API снова принимает запросы: возобновлены 16, 19, 20 с предупреждением о лимите размера описаний инструментов (the_list_is_short)
+- 2026-12-08 19:38 — 19: отчёт DONE (4aa740e), main влит без конфликтов, идёт проверка
+- 2026-12-08 19:43 — 19: влит (4df3500), тег plan/19-datum-modes
+- 2026-12-08 19:51 — 20: отчёт DONE (b192b51); слияние main — конфликты в tests/model.rs, icons.tsx, panels.tsx (и i18n, README) с 12/19; отменено, отправлено t20 (попытка 2)
+- 2026-12-08 19:53 — 04: попытка 3 готова (e3491aa, профиль model 16915), идёт проверка
+- 2026-12-08 20:02 — 04: влит (0e9abe7), тег plan/04-constraint-active-block; 06 можно запускать
+- 2026-12-08 20:03 — 06: запущен (t06)
+- 2026-12-08 20:10 — 20: попытка 2 готова (04b9536); влит текущий main (конфликт README решён), идёт проверка
+- 2026-12-08 20:19 — 20: влит (78eead4), тег plan/20-modeled-conical-threads
+- 2026-12-08 20:19 — Пуш main в origin: b77f538 (19, 04, 20)
