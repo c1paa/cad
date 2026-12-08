@@ -138,10 +138,21 @@ fn checked(e: &Arc<Engine>, s: &Arc<Session>, name: &str, args: &Value) -> R<Rep
     if !s.agent.is_empty() {
         e.agents.lock().insert(s.agent.clone(), std::time::Instant::now());
     }
+    crate::engine::take_notes();
     // a bug in one tool must not take the application down
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (t.run)(&Cx { e, s }, args))).unwrap_or_else(|p| {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (t.run)(&Cx { e, s }, args))).unwrap_or_else(|p| {
         let m = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
         Err(format!("internal error in '{name}': {m}"))
+    });
+    // expressions that a rename rewrote, or that a deletion left without their name (decisions/0024)
+    let notes = crate::engine::take_notes();
+    r.map(|mut r| {
+        if let Value::Object(o) = &mut r.value {
+            for (k, v) in notes {
+                o.entry(k).or_insert(v);
+            }
+        }
+        r
     })
 }
 

@@ -14,9 +14,19 @@ enum Tok {
 }
 
 fn lex(s: &str) -> Result<Vec<Tok>, String> {
+    Ok(lex_spans(s)?.into_iter().map(|x| x.0).collect())
+}
+
+/// Tokens with the character range of their text; for a name, the range leaves out a leading # or $.
+fn lex_spans(s: &str) -> Result<Vec<(Tok, usize, usize)>, String> {
     let c: Vec<char> = s.chars().collect();
     let mut i = 0;
-    let mut out = vec![];
+    let mut out: Vec<(Tok, usize, usize)> = vec![];
+    macro_rules! push {
+        ($t:expr, $st:expr) => {
+            out.push(($t, $st, i))
+        };
+    }
     while i < c.len() {
         let ch = c[i];
         if ch.is_whitespace() {
@@ -37,7 +47,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let t: String = c[st..i].iter().collect();
-            out.push(Tok::Num(t.parse().map_err(|_| format!("bad number '{t}'"))?));
+            push!(Tok::Num(t.parse().map_err(|_| format!("bad number '{t}'"))?), st);
         } else if ch.is_alphabetic() || ch == '_' || ch == '#' || ch == '$' {
             let st = i;
             i += 1;
@@ -45,24 +55,29 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 i += 1;
             }
             let t: String = c[st..i].iter().collect();
-            out.push(Tok::Id(t.trim_start_matches(['#', '$']).to_string()));
+            let name = t.trim_start_matches(['#', '$']).to_string();
+            let skip = t.chars().count() - name.chars().count();
+            push!(Tok::Id(name), st + skip);
         } else if ch == '"' {
-            out.push(Tok::Id("in".into()));
             i += 1;
+            push!(Tok::Id("in".into()), i - 1);
         } else if ch == '°' {
-            out.push(Tok::Id("deg".into()));
             i += 1;
+            push!(Tok::Id("deg".into()), i - 1);
         } else if matches!((ch, c.get(i + 1)), ('<' | '>' | '=' | '!', Some('='))) {
-            out.push(match ch {
-                '<' => Tok::Le,
-                '>' => Tok::Ge,
-                '=' => Tok::Eq,
-                _ => Tok::Ne,
-            });
             i += 2;
+            push!(
+                match ch {
+                    '<' => Tok::Le,
+                    '>' => Tok::Ge,
+                    '=' => Tok::Eq,
+                    _ => Tok::Ne,
+                },
+                i - 2
+            );
         } else if "+-*/^%(),<>?:".contains(ch) {
-            out.push(Tok::Op(ch));
             i += 1;
+            push!(Tok::Op(ch), i - 1);
         } else {
             return Err(format!("unexpected '{ch}'"));
         }
@@ -291,20 +306,73 @@ pub fn eval_with(s: &str, vars: &dyn Fn(&str) -> Result<f64, String>, funcs: Opt
     Ok(v)
 }
 
+/// Is the name at token `i` a reference to a value: not a function, not a unit after a value, not pi?
+fn is_ref(t: &[Tok], i: usize) -> bool {
+    let Tok::Id(n) = &t[i] else { return false };
+    let is_call = t.get(i + 1) == Some(&Tok::Op('('));
+    let is_unit = unit(n).is_some() && i > 0 && matches!(t[i - 1], Tok::Num(_) | Tok::Op(')') | Tok::Id(_));
+    !is_call && !is_unit && n != "pi" && n != "PI"
+}
+
 /// Names used by an expression.
 pub fn idents(s: &str) -> Vec<String> {
     let Ok(t) = lex(s) else { return vec![] };
-    let mut r = vec![];
-    for (i, k) in t.iter().enumerate() {
-        if let Tok::Id(n) = k {
-            let is_call = t.get(i + 1) == Some(&Tok::Op('('));
-            let is_unit = unit(n).is_some() && i > 0 && matches!(t[i - 1], Tok::Num(_) | Tok::Op(')') | Tok::Id(_));
-            if !is_call && !is_unit && n != "pi" {
-                r.push(n.clone());
-            }
+    (0..t.len()).filter(|i| is_ref(&t, *i)).filter_map(|i| if let Tok::Id(n) = &t[i] { Some(n.clone()) } else { None }).collect()
+}
+
+/// Is the text an expression as far as its form goes (the names in it need not exist)? Texts such as "Hello world",
+/// "f2.e1|f3.e2" or "" are not.
+pub fn is_expr(s: &str) -> bool {
+    let Ok(t) = lex(s) else { return false };
+    if t.is_empty() {
+        return false;
+    }
+    let any = |_: &str, _: &[f64]| Some(Ok(1.0));
+    let mut p = P { t: &t, i: 0, vars: &|_| Ok(1.0), funcs: Some(&any), used_unit: false };
+    // only the form counts: a division by zero or an unknown unit is still an expression with names in it
+    match p.tern() {
+        Ok(_) => p.i == t.len(),
+        Err(e) => e == "division by zero",
+    }
+}
+
+/// Rewrites the references of an expression: every name for which `f` gives a new one is replaced, the rest of the
+/// text stays as it was, spaces included. Function names, units and pi are not references and are never touched.
+pub fn map_refs(s: &str, f: &dyn Fn(&str) -> Option<String>) -> String {
+    let Ok(t) = lex_spans(s) else { return s.to_string() };
+    let toks: Vec<Tok> = t.iter().map(|x| x.0.clone()).collect();
+    let c: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    for (i, (k, a, b)) in t.iter().enumerate() {
+        let Tok::Id(n) = k else { continue };
+        if !is_ref(&toks, i) {
+            continue;
+        }
+        if let Some(m) = f(n) {
+            out.extend(&c[at..*a]);
+            out.push_str(&m);
+            at = *b;
         }
     }
-    r
+    out.extend(&c[at..]);
+    out
+}
+
+/// Replaces the reference `old` by `new` in an expression: `rename_refs("w/2 + w2", "w", "width")` is `width/2 + w2`.
+/// `old` may be a dotted name such as `s1.width` (a dimension of sketch s1).
+pub fn rename_refs(s: &str, old: &str, new: &str) -> String {
+    map_refs(s, &|n| (n == old).then(|| new.to_string()))
+}
+
+/// Replaces the first part of dotted references: `rename_heads("s1.width*2", "s1", "base")` is `base.width*2`.
+pub fn rename_heads(s: &str, old: &str, new: &str) -> String {
+    map_refs(s, &|n| n.strip_prefix(old).filter(|r| r.starts_with('.')).map(|r| format!("{new}{r}")))
+}
+
+/// Can this be a name inside an expression: a letter or _, then letters, digits and _, and not a unit or a constant?
+pub fn is_name(n: &str) -> bool {
+    n.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') && n.chars().all(|c| c.is_alphanumeric() || c == '_') && unit(n).is_none() && n != "pi" && n != "PI"
 }
 
 fn unknown(n: &str) -> String {
@@ -313,7 +381,10 @@ fn unknown(n: &str) -> String {
         let name = m.split('.').next().unwrap_or(m);
         return format!("unknown parameter '{n}': there is no kept measurement '{name}'. Keep one with measure {{a, b, keep: \"{name}\"}}; measure_list lists them");
     }
-    format!("unknown parameter '{n}'")
+    match n.split_once('.') {
+        Some((s, d)) => format!("unknown parameter '{n}': there is no sketch '{s}' with a dimension named '{d}'. Name a dimension with sketch_edit {{sketch: \"{s}\", set: {{\"c1\": {{\"name\": \"{d}\"}}}}}}; a sketch whose name has spaces is reached by its id, such as f3.{d}"),
+        None => format!("unknown parameter '{n}'"),
+    }
 }
 
 /// Resolves a set of named parameters that may refer to each other.
@@ -400,5 +471,30 @@ mod tests {
         assert!(e("m.gap * 2").unwrap_err().contains("no kept measurement 'gap'"));
         assert!(e("1 parsec").unwrap_err().contains("unknown unit"));
         assert!(e("1/0").is_err());
+    }
+    #[test]
+    fn renames_only_references() {
+        assert_eq!(rename_refs("w/2", "w", "width"), "width/2");
+        assert_eq!(rename_refs("if(w>10, w, 2*w)  +w2", "w", "width"), "if(width>10, width, 2*width)  +w2");
+        assert_eq!(rename_refs("#w + $w", "w", "width"), "#width + $width");
+        // functions, units and the inch mark stay
+        assert_eq!(rename_refs("max(w, 1 in) + 3\" + 2 mm", "max", "x"), "max(w, 1 in) + 3\" + 2 mm");
+        assert_eq!(rename_refs("2 mm + mm", "mm", "q"), "2 mm + q");
+        assert_eq!(rename_refs("s1.width*2", "s1.width", "s1.w"), "s1.w*2");
+        assert_eq!(rename_refs("s1.width*2", "s1", "base"), "s1.width*2");
+        assert_eq!(rename_heads("s1.width*2 + s1 + s10.x", "s1", "base"), "base.width*2 + s1 + s10.x");
+        assert_eq!(rename_refs("w > 1 ? w : 0", "w", "ширина"), "ширина > 1 ? ширина : 0");
+        // what is not an expression comes back as it was
+        assert_eq!(rename_refs("w @ 2", "w", "width"), "w @ 2");
+    }
+    #[test]
+    fn tells_expressions_from_text() {
+        for x in ["w/2", "if(w>10, 1, 2)", "s1.width", "XY", "10", "1/0", "a ? b : c"] {
+            assert!(is_expr(x), "{x}");
+        }
+        for x in ["Hello world", "f2.e1|f3.e2", "", "w @ 2", "(w"] {
+            assert!(!is_expr(x), "{x}");
+        }
+        assert!(is_name("width") && is_name("_a1") && !is_name("mm") && !is_name("1a") && !is_name("a.b") && !is_name("pi"));
     }
 }

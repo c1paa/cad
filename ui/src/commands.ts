@@ -4,17 +4,14 @@ import * as api from "./api";
 import { t } from "./i18n";
 import * as S from "./store";
 import type { Frame, Sel, V3 } from "./store";
+import { accepts, filterOf, kindsOf } from "./pickfilter";
 import { ORIGIN, type Viewport } from "./viewport";
 
 export const vp = signal<Viewport | null>(null);
 export const hint = signal<string>("");
 
-export const PICK: Record<string, Sel["kind"][]> = {
-  profile: ["region", "sketch", "face"], plane: ["plane", "face", "sketch"], axis: ["axis", "edge", "face", "sketch_ent"], point: ["vertex", "sketch_pt", "edge", "face"],
-  faces: ["face"], edges: ["edge", "face"], bodies: ["body"], sketch: ["sketch"], features: ["feature"],
-};
-const ANY: Record<string, Sel["kind"][]> = { path: ["sketch", "sketch_ent", "edge"], curves: ["sketch", "sketch_ent", "edge"], boundary: ["sketch", "sketch_ent", "edge"], sections: ["region", "sketch", "face", "vertex"], by: ["plane", "face"], points: ["vertex", "sketch_pt"], planes: ["plane", "face"] };
-export const kinds = (p: any): Sel["kind"][] => PICK[p.type] ?? ANY[p.name] ?? [];
+/** What each field takes from the view: the table is in pickfilter.ts (decisions/0025). */
+export const kinds = (p: any): Sel["kind"][] => kindsOf(p);
 export const isPick = (p: any) => kinds(p).length > 0;
 const single = (p: any) => ["plane", "axis", "point", "sketch"].includes(p.type) || p.name === "by";
 
@@ -73,7 +70,7 @@ export async function startFeature(type: string, editing?: S.Feature, preset: an
   const now = S.sel.value.filter(s => s.comp === comp);
   if (!editing) {
     for (const p of spec.params) if (isPick(p) && values[p.name] == null) {
-      const fit = now.filter(s => kinds(p).includes(s.kind) && !(p.type === "plane" && s.kind === "face" && s.info?.t !== "plane"));
+      const fit = now.filter(s => accepts(p, s));
       if (fit.length && p.type !== "bodies") { for (const s of fit) putIn(c, p, s); break; }
       if (fit.length) { for (const s of fit) putIn(c, p, s); break; }
     }
@@ -311,8 +308,9 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
   }
   return false;
 }
-/** Which kinds can be picked right now. */
-export function allowed(): (k: Sel["kind"]) => boolean {
+/** What can be picked right now: by kind, and with the pick itself at hand also by what it is (a straight edge, a flat face). */
+export type Allow = (k: Sel["kind"], s?: Sel) => boolean;
+export function allowed(): Allow {
   const c = S.cmd.value;
   if (S.sketching.value) return k => (S.sketching.value!.tool === "project" ? k === "edge" || k === "vertex" : false);
   if (!c) { const a = S.active.value; void a; return k => k !== "sketch_pt" && k !== "region" && k !== "vertex"; }
@@ -324,7 +322,13 @@ export function allowed(): (k: Sel["kind"]) => boolean {
   if (c.type === "hole") return k => k === "face" || k === "sketch";
   const p = c.spec?.params.find((p: any) => p.name === c.field);
   const l = p ? kinds(p) : [];
-  return k => l.includes(k);
+  return (k, s) => (s ? accepts(p, s) : l.includes(k));
+}
+/** The filter of the field that takes picks now, while a feature dialog is open. */
+export function activeFilter() {
+  const c = S.cmd.value;
+  if (c?.kind !== "feature" || c.type === "hole" || !c.field) return null;
+  return filterOf(c.spec?.params.find((p: any) => p.name === c.field));
 }
 export const wantRegions = () => {
   const c = S.cmd.value;

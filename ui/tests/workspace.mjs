@@ -109,6 +109,66 @@ try {
   await page.waitForFunction(() => window.__tenon.S.doc.value.components.root.features.some(f => f.type === "hole"));
   console.log("ok   Hole guidance follows the actual face click and the operation commits");
 
+  // the view turns about the model under the pointer, which keeps its place on the screen (decisions/0025)
+  const onModel = () => page.evaluate(() => {
+    const v = window.__view; v.camera();
+    for (const [fx, fy] of [[.4, .5], [.55, .55], [.35, .42], [.62, .48], [.5, .62]]) { const x = v.w * fx, y = v.h * fy, p = v.hitPoint(x, y); if (p) return { x, y, p: p.toArray() }; }
+    return null;
+  });
+  const onScreen = p => page.evaluate(p => { const v = window.__view; v.camera(); return v.project(p); }, p);
+  const at = await onModel();
+  assert.ok(at, "some of the plate lies under the probe points");
+  await page.mouse.move(viewport.x + at.x, viewport.y + at.y);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(viewport.x + at.x + 70, viewport.y + at.y + 30, { steps: 8 });
+  assert.ok(await page.evaluate(() => !!window.__view.pivot), "a turn over the model has a pivot");
+  await page.mouse.up({ button: "right" });
+  assert.ok(await page.evaluate(() => !window.__view.pivot), "the pivot goes when the turn ends");
+  const turned = await onScreen(at.p);
+  assert.ok(Math.hypot(turned[0] - at.x, turned[1] - at.y) <= 2, `the point moved from ${at.x},${at.y} to ${turned}`);
+  // two clicks of the middle button bring the model there to the middle of the view
+  const mid = await onModel();
+  await page.mouse.click(viewport.x + mid.x, viewport.y + mid.y, { button: "middle" });
+  await page.mouse.click(viewport.x + mid.x, viewport.y + mid.y, { button: "middle" });
+  await page.waitForFunction(() => !window.__view.anim);
+  const centred = await onScreen(mid.p), size = await page.evaluate(() => [window.__view.w, window.__view.h]);
+  assert.ok(Math.hypot(centred[0] - size[0] / 2, centred[1] - size[1] / 2) <= 2, `centred at ${centred}, view ${size}`);
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await page.waitForFunction(() => !window.__view.anim);
+  console.log("ok   Turning keeps the point under the pointer in place; middle double-click centres it");
+
+  // in the fillet dialog the Edges field takes edges: a click on a face picks nothing
+  await page.locator('.tb[data-id="fillet"]').click();
+  const fillet = page.locator(".pane.dlg");
+  await fillet.getByText("Pick edges…").waitFor();
+  const filletEdges = () => page.evaluate(() => window.__tenon.S.cmd.value?.values?.edges ?? null);
+  const spots = await page.evaluate(() => {
+    const v = window.__view, C = window.__tenon.C; v.camera();
+    let face = null, edge = null;
+    for (let fy = .3; fy < .75 && !face; fy += .03) for (let fx = .3; fx < .7 && !face; fx += .03) {
+      const x = v.w * fx, y = v.h * fy;
+      if (v.pick(x, y, () => true)?.kind === "face" && !v.pick(x, y, C.allowed())) face = [x, y];
+    }
+    for (const it of v.items) for (const e of it.g.names?.edges ?? []) {
+      if (edge || e.t !== "line") continue;
+      const m = it.xf.elements, w = [0, 1, 2].map(i => m[i] * e.m[0] + m[4 + i] * e.m[1] + m[8 + i] * e.m[2] + m[12 + i]);
+      const [x, y] = v.project(w);
+      if (x > 20 && y > 20 && x < v.w - 20 && y < v.h - 20 && v.pick(x, y, C.allowed())?.kind === "edge") edge = [x, y];
+    }
+    return { face, edge };
+  });
+  assert.ok(spots.face && spots.edge, JSON.stringify(spots));
+  await page.mouse.move(viewport.x + spots.face[0], viewport.y + spots.face[1]);
+  await page.waitForFunction(() => document.querySelector(".view").style.cursor === "not-allowed");
+  await page.mouse.click(viewport.x + spots.face[0], viewport.y + spots.face[1]);
+  await page.waitForTimeout(150);
+  assert.equal(await filletEdges(), null, "a face is not taken as an edge");
+  await page.mouse.click(viewport.x + spots.edge[0], viewport.y + spots.edge[1]);
+  await page.waitForFunction(() => { const e = window.__tenon.S.cmd.value?.values?.edges; return Array.isArray(e) ? e.length > 0 : !!e; });
+  await fillet.locator(".foot").getByRole("button", { name: "Cancel", exact: true }).click();
+  await fillet.waitFor({ state: "hidden" });
+  console.log("ok   The fillet dialog picks edges, not faces, and shows faces under the pointer as not pickable");
+
   await page.getByRole("tab", { name: "Simulation", exact: true }).click();
   await page.locator('.tb[data-id="motion"]').waitFor();
   await page.locator('.tb[data-id="study"]').waitFor();

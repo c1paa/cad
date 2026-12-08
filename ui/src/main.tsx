@@ -17,7 +17,9 @@ import * as S from "./store";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
 /** selected things in the view: a warm, strong colour that reads on grey parts and on blue sketches; hovering is a lighter blue */
-const SELECTED = "#ff8a1f", HOVER = "#5aa9ff";
+const SELECTED = "#ff8a1f", HOVER = "#5aa9ff", MUTED = "#8b94a3";
+/** what is under the pointer but does not fit the field of the dialog: shown faint, it cannot be picked (decisions/0025) */
+const muted = signal<Sel | null>(null);
 const selBox = signal<[number, number, number, number] | null>(null);
 import type { Sel, V3 } from "./store";
 import { camTick, THREE, vec, Viewport } from "./viewport";
@@ -50,7 +52,9 @@ function Canvas() {
       effect(marks),
       // the dimension line of the kept measurement picked in the browser, in the coordinates of the open component
       effect(() => { const id = S.shownMeasure.value, m = S.doc.value?.measurements?.find(x => x.id === id); v.dimension(m && m.state === "ok" && m.component === S.active.value.comp ? m.points ?? null : null); }),
-      effect(() => { const h = S.hover.value; v.mark(v.hov, h ? [h] : [], HOVER, 0.3, 3.4); }),
+      effect(() => { const h = S.hover.value, m = muted.value; if (h || !m) v.mark(v.hov, h ? [h] : [], HOVER, 0.3, 3.4); else v.mark(v.hov, [m], MUTED, 0.1, 1.6); }),
+      effect(() => { el.current!.style.cursor = muted.value ? "not-allowed" : ""; }),
+      effect(() => { S.cmd.value; muted.value = null; }),
       // a command or a sketch works on the whole history: the marker goes back to the end
       effect(() => { if ((S.cmd.value || S.sketching.value) && S.rollAt.peek()) S.rollAt.value = null; }),
       effect(() => { S.docId.value; S.active.value; if (S.rollAt.peek()) { S.rollAt.value = null; S.override.value = null; } }),
@@ -70,7 +74,7 @@ function Canvas() {
 
     // --- pointer
     const dom = el.current!;
-    let drag: any = null, last = 0;
+    let drag: any = null, last = 0, mid: { t: number; x: number; y: number } | null = null, padTurn = 0;
     const pos = (e: MouseEvent): [number, number] => { const r = dom.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const down = (e: PointerEvent) => {
       // buttons and fields over the view keep their clicks: capturing the pointer would send the click to the view
@@ -92,7 +96,7 @@ function Canvas() {
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-        if (!drag.moved) { drag.moved = true; S.hover.value = null; }
+        if (!drag.moved) { drag.moved = true; S.hover.value = null; muted.value = null; if (drag.mode === "orbit") v.startOrbit(drag.sx, drag.sy); }
         if (S.sketching.value && drag.b === 0) return;
         if (drag.mode === "box") { selBox.value = [drag.sx, drag.sy, x, y]; return; }
         if (drag.mode === "part") {
@@ -112,12 +116,22 @@ function Canvas() {
       const now = performance.now();
       if (now - last < 24) return;
       last = now;
-      if ((e.target as Element).closest(".pane, .cube, .handle")) { S.hover.value = null; return; }
+      if ((e.target as Element).closest(".pane, .cube, .handle")) { S.hover.value = null; muted.value = null; return; }
       const h = v.pick(x, y, C.allowed()), o = S.hover.value;
       if (!(h && o && S.same(h, o)) && h !== o) S.hover.value = h;
+      // a field of a dialog takes only some things: what else is under the pointer shows faint
+      const m = !h && C.activeFilter() ? v.pick(x, y, k => k !== "body" && k !== "sketch") : null, om = muted.value;
+      if (!(m && om && S.same(m, om)) && m !== om) muted.value = m;
     };
     const up = (e: PointerEvent) => {
       const d = drag; drag = null;
+      if (d?.mode === "orbit") v.endOrbit();
+      // middle button twice in the same place: the model there comes to the middle of the view
+      if (d && d.b === 1 && !d.moved) {
+        const [x, y] = pos(e), now = performance.now();
+        if (mid && now - mid.t < 400 && Math.hypot(x - mid.x, y - mid.y) < 6) { mid = null; v.centerAt(x, y); } else mid = { t: now, x, y };
+        return;
+      }
       if (d?.mode === "box" && d.moved) {
         const b = selBox.value; selBox.value = null;
         if (b && S.doc.value) {
@@ -182,13 +196,20 @@ function Canvas() {
       // two fingers on a trackpad move, pinch and mouse wheels zoom
       const pad = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
       if (e.ctrlKey) v.zoom(Math.exp(e.deltaY * 0.011), x, y);
-      else if (pad) { if ((e.shiftKey || e.altKey) !== Keys.padOrbit.value) v.orbit(-e.deltaX, -e.deltaY); else v.pan(-e.deltaX, -e.deltaY); }
+      else if (pad) {
+        if ((e.shiftKey || e.altKey) !== Keys.padOrbit.value) {
+          // a turn with two fingers lasts until they rest for a moment; it turns about the model under the pointer
+          if (!padTurn) v.startOrbit(x, y);
+          clearTimeout(padTurn); padTurn = setTimeout(() => { padTurn = 0; v.endOrbit(); }, 300) as any;
+          v.orbit(-e.deltaX, -e.deltaY);
+        } else v.pan(-e.deltaX, -e.deltaY);
+      }
       else v.zoom(Math.exp(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY) * 0.0022, 0.3)), x, y);
     };
     let g0 = 1;
     const gs = (e: any) => { e.preventDefault(); g0 = 1; }, gc = (e: any) => { e.preventDefault(); const [x, y] = pos(e); v.zoom(g0 / e.scale, x, y); g0 = e.scale; };
     const stop = (e: Event) => e.preventDefault();
-    dom.addEventListener("pointerdown", down); dom.addEventListener("pointermove", move); dom.addEventListener("pointerup", up); dom.addEventListener("dblclick", dbl); dom.addEventListener("wheel", wheel, { passive: false }); dom.addEventListener("contextmenu", stop);
+    dom.addEventListener("pointerdown", down); dom.addEventListener("pointermove", move); dom.addEventListener("pointerup", up); dom.addEventListener("pointercancel", () => { if (drag?.mode === "orbit") v.endOrbit(); drag = null; }); dom.addEventListener("dblclick", dbl); dom.addEventListener("wheel", wheel, { passive: false }); dom.addEventListener("contextmenu", stop);
     dom.addEventListener("gesturestart", gs as any); dom.addEventListener("gesturechange", gc as any);
     return () => { stops.forEach(f => f()); };
   }, []);

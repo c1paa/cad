@@ -40,10 +40,10 @@ export function dragMode(m: Mouse, button: number, k: { shift: boolean; ctrl: bo
   }
 }
 export const MOUSE_HELP: Record<Mouse, [string, string][]> = {
-  tenon: [["Right drag, two fingers", "Turn"], ["Middle drag, Shift+right", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
-  fusion: [["Shift+middle drag", "Turn"], ["Middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
-  onshape: [["Right drag", "Turn"], ["Ctrl+right, middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
-  solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"]],
+  tenon: [["Right drag, two fingers", "Turn"], ["Middle drag, Shift+right", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
+  fusion: [["Shift+middle drag", "Turn"], ["Middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
+  onshape: [["Right drag", "Turn"], ["Ctrl+right, middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
+  solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
 };
 
 // --- the toolbar: which variant of a tool sits on it, which commands are hidden, which ones are kept in sight
