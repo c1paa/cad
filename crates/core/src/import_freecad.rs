@@ -342,10 +342,18 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
             json!({"type": "arc", "c": p(cx, cy), "a": at(s), "b": at(e)})
         } else if let Some(c) = n("GeomPoint") {
             json!({"type": "point", "p": p(f(&c, "X"), f(&c, "Y"))})
-        } else if let Some(c) = n("Ellipse") {
+        } else if let Some(c) = n("Ellipse").or_else(|| n("ArcOfEllipse")) {
             let (cx, cy, a) = (f(&c, "CenterX"), f(&c, "CenterY"), f(&c, "AngleXU"));
-            let rx = f(&c, "MajorRadius");
-            json!({"type": "ellipse", "c": p(cx, cy), "m": p(cx + rx * a.cos(), cy + rx * a.sin()), "rb": round(f(&c, "MinorRadius"))})
+            let (rx, ry) = (f(&c, "MajorRadius"), f(&c, "MinorRadius"));
+            let mut v = json!({"type": "ellipse", "c": p(cx, cy), "m": p(cx + rx * a.cos(), cy + rx * a.sin()), "rb": round(ry)});
+            if c.has_tag_name("ArcOfEllipse") {
+                // eccentric angles from the major axis; seen from below the arc runs the other way, as for ArcOfCircle
+                let (s, e) = if f(&c, "NormalZ") < 0.0 { (-f(&c, "EndAngle"), -f(&c, "StartAngle")) } else { (f(&c, "StartAngle"), f(&c, "EndAngle")) };
+                let at = |t: f64| p(cx + rx * t.cos() * a.cos() - ry * t.sin() * a.sin(), cy + rx * t.cos() * a.sin() + ry * t.sin() * a.cos());
+                v["a"] = at(s);
+                v["b"] = at(e);
+            }
+            v
         } else if let Some(c) = n("BSplineCurve") {
             let poles: Vec<Value> = c.children().filter(|x| x.has_tag_name("Pole")).map(|x| p(f(&x, "X"), f(&x, "Y"))).collect();
             let w: Vec<f64> = c.children().filter(|x| x.has_tag_name("Pole")).map(|x| f(&x, "Weight")).collect();
@@ -514,6 +522,14 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
             }
             // Block: the whole entity stays where it is (Constraint.h, ConstraintType::Block = 17)
             17 => push("block", vec![cv(f)], None),
+            // the inner ties of an ellipse or an arc of one: its axes and foci (Constraint.h, InternalAlignmentType;
+            // decisions/0047); those of hyperbolas, parabolas and B-splines are not carried over
+            15 => match c.attribute("InternalAlignmentType").and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) {
+                1 => push("major_axis", vec![cv(f), cv(s)], None),
+                2 => push("minor_axis", vec![cv(f), cv(s)], None),
+                3 | 4 => push("focus", vec![pt(f, fp), cv(s)], None),
+                _ => *lost.entry(kind_name(kind).to_string()).or_insert(0) += 1,
+            },
             18 => push("diameter", vec![cv(f)], Some(val(v))),
             0 => {}
             k => *lost.entry(kind_name(k).to_string()).or_insert(0) += 1,

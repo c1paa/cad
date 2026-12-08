@@ -33,6 +33,12 @@ impl D {
         }
         D { v: self.v.atan2(x.v), d }
     }
+    fn sin(self) -> D {
+        self.map(self.v.sin(), self.v.cos())
+    }
+    fn cos(self) -> D {
+        self.map(self.v.cos(), -self.v.sin())
+    }
 }
 impl Add for D {
     type Output = D;
@@ -97,6 +103,16 @@ impl V2 {
     fn len(self) -> D {
         self.dot(self).sqrt()
     }
+    fn add(self, o: V2) -> V2 {
+        V2(self.0 + o.0, self.1 + o.1)
+    }
+    fn scale(self, k: D) -> V2 {
+        V2(self.0 * k, self.1 * k)
+    }
+    /// turned a quarter counter-clockwise
+    fn perp(self) -> V2 {
+        V2(-self.1, self.0)
+    }
 }
 
 /// Index of the x variable of a point; y follows it.
@@ -108,6 +124,20 @@ pub enum Rad {
     Var(usize),
     /// radius is the distance from the centre to a point (arc)
     To(Pt, Pt),
+}
+
+/// A curve for the residuals that work with any kind of curve (decisions/0007): each kind knows its point at a
+/// parameter and its normal at a point, the idea of `Curve` in FreeCAD's planegcs/Geo.cpp.
+#[derive(Clone, Copy, Debug)]
+pub enum Curve2 {
+    /// the whole line through a and b; parameter 0 at a, 1 at b
+    Line(Pt, Pt),
+    /// centre and radius; parameter is the angle
+    Circle(Pt, Rad),
+    /// centre, start and end, counter-clockwise; the radius is the distance from the centre to the start
+    Arc(Pt, Pt, Pt),
+    /// centre, the end of the major semi-axis and the variable of the minor semi-axis; parameter is the eccentric angle
+    Ellipse { c: Pt, m: Pt, rb: usize },
 }
 
 /// Residuals. Signs and branches are fixed when the system is built, from the starting geometry.
@@ -146,6 +176,17 @@ pub enum Res {
     PullLine(Pt, Pt, f64, f64, f64),
     /// holds a radius near its value while something else is dragged
     KeepRad(Rad, f64, f64),
+    /// a point on a curve. With a parameter variable `u` the point is the curve's point at `u` (two rows); without it
+    /// one row of the curve's own equation. For an ellipse that is |PF1| + |PF2| = 2a through the foci, as planegcs's
+    /// `ConstraintPointOnEllipse`: it is close to twice the distance to the outline everywhere, where the implicit
+    /// (x/a)² + (y/b)² = 1 grows with the square of the distance and flattens out near the centre.
+    OnCurve(Pt, Curve2, Option<usize>),
+    /// the directed angle from the normal of the first curve to the normal of the second, both taken at the point,
+    /// degrees: 0 or 180 is tangency, ±90 perpendicularity (planegcs `ConstraintAngleViaPoint`)
+    AngleViaPoint(Curve2, Curve2, Pt, f64),
+    /// a point is a focus of an ellipse (centre, end of the major semi-axis, minor semi-axis): +1 the one towards the
+    /// end of the major semi-axis, -1 the other
+    Focus(Pt, Pt, Pt, usize, f64),
 }
 
 /// What a solution must still look like, checked after the residuals vanish (decisions/0005). A check that does not
@@ -373,8 +414,131 @@ impl System {
                 let u = b.sub(a);
                 out[0] = u.cross(V2(D::c(x) - a.0, D::c(y) - a.1)) / u.len() * D::c(w);
             }
+            Res::OnCurve(p, c, u) => {
+                let p = self.v2(p, l);
+                match u {
+                    Some(u) => {
+                        let q = self.curve_at(c, self.d(u, l), l);
+                        out[0] = p.0 - q.0;
+                        out[1] = p.1 - q.1;
+                        return 2;
+                    }
+                    None => out[0] = self.off_curve(c, p, l),
+                }
+            }
+            Res::AngleViaPoint(c1, c2, p, deg) => {
+                let p = self.v2(p, l);
+                let (n1, k1) = self.normal(c1, p, l);
+                let (n2, k2) = self.normal(c2, p, l);
+                let (s, co) = deg.to_radians().sin_cos();
+                // as in `Angle`: the second normal turned back by the target has to lie along the first
+                let w = V2(n2.0 * D::c(co) + n2.1 * D::c(s), n2.1 * D::c(co) - n2.0 * D::c(s));
+                out[0] = n1.cross(w).atan2(n1.dot(w)) * D::c(k1.max(k2).clamp(1.0, 1e4));
+            }
+            Res::Focus(p, c, m, rb, sgn) => {
+                let (p, f) = (self.v2(p, l), self.focus(c, m, rb, sgn, l));
+                out[0] = p.0 - f.0;
+                out[1] = p.1 - f.1;
+                return 2;
+            }
         }
         1
+    }
+
+    /// The point of a curve at a parameter, with the values as they are now.
+    pub fn curve_point(&self, c: Curve2, u: f64) -> [f64; 2] {
+        let q = self.curve_at(c, D::c(u), &mut Loc { vars: [0; W], n: 0 });
+        [q.0.v, q.1.v]
+    }
+    /// How far a place is off a curve now, as `OnCurve` without a parameter measures it.
+    pub fn off(&self, c: Curve2, p: [f64; 2]) -> f64 {
+        self.off_curve(c, V2(D::c(p[0]), D::c(p[1])), &mut Loc { vars: [0; W], n: 0 }).v
+    }
+    /// The directed angle from the normal of one curve to that of another at a point now, degrees in (-180, 180]:
+    /// what picks the branch of `AngleViaPoint` when a constraint is built.
+    pub fn normals_angle(&self, c1: Curve2, c2: Curve2, p: Pt) -> f64 {
+        let l = &mut Loc { vars: [0; W], n: 0 };
+        let p = V2(D::c(self.val(p)), D::c(self.val(p + 1)));
+        let (n1, n2) = (self.normal(c1, p, l).0, self.normal(c2, p, l).0);
+        n1.cross(n2).v.atan2(n1.dot(n2).v).to_degrees()
+    }
+    /// The normal of a curve at a place now (not of unit length).
+    pub fn normal_now(&self, c: Curve2, p: [f64; 2]) -> [f64; 2] {
+        let n = self.normal(c, V2(D::c(p[0]), D::c(p[1])), &mut Loc { vars: [0; W], n: 0 }).0;
+        [n.0.v, n.1.v]
+    }
+
+    /// The frame of an ellipse: centre, unit vector along the major semi-axis, its length, the minor semi-axis.
+    fn ellipse(&self, c: Pt, m: Pt, rb: usize, l: &mut Loc) -> (V2, V2, D, D) {
+        let c = self.v2(c, l);
+        let u = self.v2(m, l).sub(c);
+        let a = u.len();
+        (c, u.scale(D::c(1.0) / a), a, self.d(rb, l))
+    }
+
+    fn focus(&self, c: Pt, m: Pt, rb: usize, sgn: f64, l: &mut Loc) -> V2 {
+        let (c, e, a, b) = self.ellipse(c, m, rb, l);
+        let f = (a * a - b * b).sqrt();
+        c.add(e.scale(f * D::c(sgn)))
+    }
+
+    /// The point of a curve at a parameter.
+    fn curve_at(&self, c: Curve2, u: D, l: &mut Loc) -> V2 {
+        match c {
+            Curve2::Line(a, b) => {
+                let a = self.v2(a, l);
+                a.add(self.v2(b, l).sub(a).scale(u))
+            }
+            Curve2::Circle(c, r) => {
+                let r = self.r(r, l);
+                self.v2(c, l).add(V2(u.cos() * r, u.sin() * r))
+            }
+            Curve2::Arc(c, a, _) => self.curve_at(Curve2::Circle(c, Rad::To(c, a)), u, l),
+            Curve2::Ellipse { c, m, rb } => {
+                let (c, e, a, b) = self.ellipse(c, m, rb, l);
+                c.add(e.scale(a * u.cos())).add(e.perp().scale(b * u.sin()))
+            }
+        }
+    }
+
+    /// The normal of a curve at a point near it (its length does not matter) and the size of the curve.
+    fn normal(&self, c: Curve2, p: V2, l: &mut Loc) -> (V2, f64) {
+        match c {
+            Curve2::Line(a, b) => {
+                let a = self.v2(a, l);
+                let u = self.v2(b, l).sub(a);
+                (u.perp(), u.len().v)
+            }
+            Curve2::Circle(c, r) => (p.sub(self.v2(c, l)), self.r(r, l).v),
+            Curve2::Arc(c, a, _) => self.normal(Curve2::Circle(c, Rad::To(c, a)), p, l),
+            Curve2::Ellipse { c, m, rb } => {
+                // the gradient of (x/a)² + (y/b)² in the frame of the ellipse
+                let (c, e, a, b) = self.ellipse(c, m, rb, l);
+                let q = p.sub(c);
+                let (x, y) = (q.dot(e), q.dot(e.perp()));
+                (e.scale(x / (a * a)).add(e.perp().scale(y / (b * b))), a.v)
+            }
+        }
+    }
+
+    /// How far a point is off a curve, as a length (signed for lines and circles).
+    fn off_curve(&self, c: Curve2, p: V2, l: &mut Loc) -> D {
+        match c {
+            Curve2::Line(a, b) => {
+                let a = self.v2(a, l);
+                let u = self.v2(b, l).sub(a);
+                u.cross(p.sub(a)) / u.len()
+            }
+            Curve2::Circle(c, r) => p.sub(self.v2(c, l)).len() - self.r(r, l),
+            Curve2::Arc(c, a, _) => self.off_curve(Curve2::Circle(c, Rad::To(c, a)), p, l),
+            Curve2::Ellipse { c, m, rb } => {
+                let (c0, e, a, b) = self.ellipse(c, m, rb, l);
+                // the foci lie on the longer axis; `m` names the major one, but the minor radius may grow past it
+                let (f, ax, big) = if a.v >= b.v { ((a * a - b * b).sqrt(), e, a) } else { ((b * b - a * a).sqrt(), e.perp(), b) };
+                let (f1, f2) = (c0.add(ax.scale(f)), c0.sub(ax.scale(f)));
+                (p.sub(f1).len() + p.sub(f2).len()) * D::c(0.5) - big
+            }
+        }
     }
 
     fn rows(&self, which: &[usize], col: &[usize], n: usize) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
@@ -1313,5 +1477,100 @@ mod tests {
         s.checks.clear();
         assert!(s.solve().solved);
     }
-}
 
+    fn fixed(s: &mut System, p: [f64; 2]) -> Pt {
+        let q = s.point(p);
+        s.fix(q);
+        s.fix(q + 1);
+        q
+    }
+
+    /// a common point of two curves, on both, where their normals make an angle (the nearer of `deg` and `deg - 180`)
+    fn touch(s: &mut System, c1: Curve2, c2: Curve2, at: [f64; 2], deg: f64, o: usize) -> Pt {
+        let p = s.point(at);
+        s.add(Res::OnCurve(p, c1, None), o);
+        s.add(Res::OnCurve(p, c2, None), o);
+        let now = s.normals_angle(c1, c2, p);
+        let d = if (now - deg).abs().min(360.0 - (now - deg).abs()) <= 90.0 { deg } else { deg - 180.0 };
+        s.add(Res::AngleViaPoint(c1, c2, p, d), o);
+        p
+    }
+
+    #[test]
+    fn ellipse_tangent_to_two_lines_and_a_circle() {
+        let mut s = System::default();
+        let (o, x, y) = (fixed(&mut s, [0., 0.]), fixed(&mut s, [10., 0.]), fixed(&mut s, [0., 10.]));
+        let cc = fixed(&mut s, [25., 3.]);
+        let r = s.var(5.0);
+        s.fix(r);
+        let c = s.point([9., 4.]);
+        let m = s.point([18., 4.5]);
+        let rb = s.var(2.5);
+        let e = Curve2::Ellipse { c, m, rb };
+        s.add(Res::Radius(Rad::Var(rb), 3.0), 0);
+        s.add(Res::EqY(c, m), 1);
+        touch(&mut s, Curve2::Line(o, x), e, [9., 0.5], 0.0, 2);
+        touch(&mut s, Curve2::Line(o, y), e, [0.5, 4.], 0.0, 3);
+        touch(&mut s, Curve2::Circle(cc, Rad::Var(r)), e, [19., 3.5], 0.0, 4);
+        let rep = s.solve();
+        assert!(rep.solved && rep.dof == 0, "{rep:?}");
+        let (c, m) = (s.pt(c), s.pt(m));
+        assert!((c[0] - 10.).abs() < 1e-7 && (c[1] - 3.).abs() < 1e-7, "{c:?}");
+        assert!((m[0] - 20.).abs() < 1e-7 && (m[1] - 3.).abs() < 1e-7, "{m:?}");
+    }
+
+    #[test]
+    fn a_point_on_an_ellipse_is_dragged_along_it() {
+        let mut s = System::default();
+        let (c, m) = (fixed(&mut s, [0., 0.]), fixed(&mut s, [10., 0.]));
+        let rb = s.var(5.0);
+        s.fix(rb);
+        let e = Curve2::Ellipse { c, m, rb };
+        // one by the equation through the foci, one by its parameter
+        let p = s.point([8., 3.]);
+        s.add(Res::OnCurve(p, e, None), 0);
+        let q = s.point([8., -3.]);
+        let u = s.var(-0.6);
+        s.add(Res::OnCurve(q, e, Some(u)), 1);
+        assert!(s.solve().solved);
+        assert!(s.off(e, s.pt(p)).abs() < 1e-7 && s.off(e, s.pt(q)).abs() < 1e-7);
+        for (k, to) in [(p, [0., 20.]), (q, [-20., 0.])] {
+            s.add(Res::Pull(k, to[0], to[1], 0.02), HELD);
+            s.solve();
+            s.res.pop();
+            let rep = s.solve();
+            assert!(rep.solved && rep.dof == 2, "{rep:?}");
+        }
+        // the dragged points went round to the top and to the far end
+        let (p, q) = (s.pt(p), s.pt(q));
+        assert!(p[0].abs() < 0.05 && (p[1] - 5.).abs() < 1e-3, "{p:?}");
+        assert!((q[0] + 10.).abs() < 1e-3 && q[1].abs() < 0.1, "{q:?}");
+        assert!(s.off(e, p).abs() < 1e-7 && s.off(e, q).abs() < 1e-7);
+    }
+
+    #[test]
+    fn a_line_square_to_an_ellipse_at_a_shared_point() {
+        let mut s = System::default();
+        let (c, m) = (fixed(&mut s, [0., 0.]), fixed(&mut s, [10., 0.]));
+        let rb = s.var(5.0);
+        s.fix(rb);
+        let e = Curve2::Ellipse { c, m, rb };
+        let x6 = fixed(&mut s, [6., 0.]);
+        let a = s.point([6.5, 3.5]);
+        let b = s.point([8., 8.]);
+        s.add(Res::OnCurve(a, e, None), 0);
+        s.add(Res::EqX(a, x6), 1);
+        s.add(Res::Dist(a, b, 5.0), 2);
+        let now = s.normals_angle(Curve2::Line(a, b), e, a);
+        assert!((now + 90.).abs() < 45.0, "{now}");
+        s.add(Res::AngleViaPoint(Curve2::Line(a, b), e, a, -90.0), 3);
+        let rep = s.solve();
+        assert!(rep.solved && rep.dof == 0, "{rep:?}");
+        let (a, b) = (s.pt(a), s.pt(b));
+        assert!((a[0] - 6.).abs() < 1e-9 && (a[1] - 4.).abs() < 1e-7, "{a:?}");
+        // the line runs along the normal of the ellipse there: (x/a², y/b²) = (0.06, 0.16)
+        let n = s.normal_now(e, a);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        assert!((d[0] * n[1] - d[1] * n[0]).abs() < 1e-7 && d[0] * n[0] + d[1] * n[1] > 0.0, "{d:?} {n:?}");
+    }
+}

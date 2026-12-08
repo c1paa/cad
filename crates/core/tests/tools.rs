@@ -444,6 +444,25 @@ fn sketch_split_rotate_scale() {
     assert!(pts.iter().any(|p| p["p"] == json!([40.0, 0.0]) && p["construction"] == true), "{g}");
 }
 
+#[test]
+fn sketch_ellipse_in_a_box_with_its_axes() {
+    let a = A::new("ellipse");
+    a.ok("doc_new", json!({"name": "Ell"}));
+    a.ok("sketch", json!({"name": "S", "shapes": [{"type": "rect", "corner": [0, 0], "w": 30, "h": 16}, {"type": "ellipse", "center": [14, 7], "rx": 12, "ry": 6, "dims": false}]}));
+    let tan: Vec<Value> = ["e1", "e2", "e3", "e4"].iter().map(|l| json!({"type": "tangent", "of": [l, "e5"]})).collect();
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "constrain": tan}));
+    assert_eq!(r["dof"], 1, "{r}");
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "ellipse_axes": "e5", "constrain": [{"type": "horizontal", "of": ["e6"]}]}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert_eq!(g["entities"]["e5"]["c"], json!([15.0, 8.0]), "{g}");
+    let f = (15f64 * 15.0 - 64.0).sqrt();
+    let foci: Vec<f64> = ["e8", "e9"].iter().map(|p| g["entities"][p]["p"][0].as_f64().unwrap()).collect();
+    assert!((foci[0] - 15.0 - f).abs() < 1e-6 && (foci[1] - 15.0 + f).abs() < 1e-6, "{foci:?}");
+    let er = a.err("sketch_edit", json!({"sketch": "S", "ellipse_axes": "e1"}));
+    assert!(er.contains("takes an ellipse"), "{er}");
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {

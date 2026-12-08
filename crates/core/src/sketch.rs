@@ -193,6 +193,39 @@ impl B<'_> {
         let e = self.ent(r)?;
         e.rad.map(|q| (e.pts["c"], q)).ok_or_else(|| format!("'{r}' is a {}, a circle or an arc is needed", e.ty))
     }
+    /// centre, end of the major semi-axis, minor semi-axis
+    fn ellipse(&self, r: &str) -> Result<(Pt, Pt, usize), String> {
+        let e = self.ent(r)?;
+        match (e.ty.as_str(), e.rb) {
+            ("ellipse", Some(rb)) => Ok((e.pts["c"], e.pts["m"], rb)),
+            _ => Err(format!("'{r}' is a {}, an ellipse is needed", e.ty)),
+        }
+    }
+    fn is_ellipse(&self, r: &str) -> bool {
+        self.ellipse(r).is_ok()
+    }
+    /// the radius of a circle or an arc, the minor semi-axis of an ellipse
+    fn radius_of(&self, r: &str) -> Result<Rad, String> {
+        match self.ellipse(r) {
+            Ok((_, _, rb)) => Ok(Rad::Var(rb)),
+            Err(_) => self.circle(r).map(|c| c.1).map_err(|_| format!("'{r}' is a {}, a circle, an arc or an ellipse is needed", self.ent(r).map_or("line", |e| e.ty.as_str()))),
+        }
+    }
+    /// any curve, for the residuals that take every kind (decisions/0047)
+    fn curve2(&self, r: &str) -> Result<Curve2, String> {
+        if let Ok((a, q)) = self.line(r) {
+            return Ok(Curve2::Line(a, q));
+        }
+        if let Ok((c, m, rb)) = self.ellipse(r) {
+            return Ok(Curve2::Ellipse { c, m, rb });
+        }
+        let e = self.ent(r)?;
+        match e.ty.as_str() {
+            "circle" => Ok(Curve2::Circle(e.pts["c"], e.rad.unwrap())),
+            "arc" => Ok(Curve2::Arc(e.pts["c"], e.pts["a"], e.pts["b"])),
+            t => Err(format!("'{r}' is a {t}: a line, circle, arc or ellipse is needed")),
+        }
+    }
 }
 
 pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Curve, String>;
@@ -311,6 +344,8 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 if b.is_pt(p) && !b.is_pt(c) {
                     if let (Ok(p), Ok((q, _))) = (b.pt(p), b.circle(c)) {
                         on_circle.push((p, q, c.clone()));
+                    } else if let (Ok(p), Ok((q, _, _))) = (b.pt(p), b.ellipse(c)) {
+                        on_circle.push((p, q, c.clone()));
                     }
                 }
             }
@@ -320,6 +355,17 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         let all = [c, c + 1, p, p + 1, q, q + 1].iter().all(|v| b.s.fixed[b.s.root(*v)]);
         if !all {
             b.s.add(Res::EqLen(c, p, c, q), none);
+        }
+    }
+    // the ends of an arc of an ellipse stay on it
+    let ends: Vec<(Curve2, Pt)> = b.list.iter().filter(|e| e.ty == "ellipse" && e.pts.contains_key("a")).flat_map(|e| {
+        let k = Curve2::Ellipse { c: e.pts["c"], m: e.pts["m"], rb: e.rb.unwrap() };
+        [(k, e.pts["a"]), (k, e.pts["b"])]
+    }).collect();
+    for (k, p) in ends {
+        let Curve2::Ellipse { c, m, rb } = k else { continue };
+        if ![c, c + 1, m, m + 1, rb, p, p + 1].iter().all(|v| b.s.fixed[b.s.root(*v)]) {
+            b.s.add(Res::OnCurve(p, k, None), none);
         }
     }
     // what a solution must not do to the geometry (decisions/0005): checked after the solver converges
@@ -336,7 +382,10 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 checks.push((Check::MinRad(Rad::To(c, a)), format!("arc {id} would shrink to a point; change r")));
                 checks.push((Check::ArcSense(c, a, q, sweep(b.s.pt(c), b.s.pt(a), b.s.pt(q))), format!("arc {id} would flip; change r or the angle")));
             }
-            "ellipse" => checks.push((Check::MinRad(Rad::Var(e.rb.unwrap())), format!("ellipse {id} would lose its minor radius; change rb"))),
+            "ellipse" => {
+                checks.push((Check::MinRad(Rad::Var(e.rb.unwrap())), format!("ellipse {id} would lose its minor radius; change rb")));
+                checks.push((Check::MinRad(Rad::To(e.pts["c"], e.pts["m"])), format!("ellipse {id} would lose its major radius; change the distance of {id}.c and {id}.m")));
+            }
             _ => {}
         }
     }
@@ -620,6 +669,11 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
             pt(b, &mut e, "c")?;
             pt(b, &mut e, "m")?;
             e.rb = Some(b.coord(&v["rb"], fx)?);
+            // an arc of the ellipse: counter-clockwise from a to b, both held on the ellipse (decisions/0047)
+            if !v["a"].is_null() || !v["b"].is_null() {
+                pt(b, &mut e, "a")?;
+                pt(b, &mut e, "b")?;
+            }
         }
         "spline" => {
             let pts = v["pts"].as_array().filter(|a| a.len() >= 2).ok_or("a spline needs at least two points in 'pts'")?;
@@ -739,7 +793,25 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
         "arc3" => vec![arc_through(p("a"), p("m"), p("b"))?],
         "ellipse" => {
             let (c, m) = (p("c"), p("m"));
-            vec![Curve::Ellipse { c, rx: (m[0] - c[0]).hypot(m[1] - c[1]), ry: b.s.val(e.rb.unwrap()), rot: (m[1] - c[1]).atan2(m[0] - c[0]) }]
+            let (rx, ry, rot) = ((m[0] - c[0]).hypot(m[1] - c[1]), b.s.val(e.rb.unwrap()), (m[1] - c[1]).atan2(m[0] - c[0]));
+            if rx <= 1e-7 || ry <= 1e-7 {
+                return Err("the ellipse has no size".into());
+            }
+            if e.pts.contains_key("a") {
+                // eccentric angles of the ends, counter-clockwise from a to b
+                let t = |q: [f64; 2]| {
+                    let (x, y) = (q[0] - c[0], q[1] - c[1]);
+                    let (u, w) = (x * rot.cos() + y * rot.sin(), y * rot.cos() - x * rot.sin());
+                    (w / ry).atan2(u / rx)
+                };
+                let (a0, mut a1) = (t(p("a")), t(p("b")));
+                while a1 <= a0 + 1e-9 {
+                    a1 += std::f64::consts::TAU;
+                }
+                vec![Curve::EllipseArc { c, rx, ry, rot, a0, a1 }]
+            } else {
+                vec![Curve::Ellipse { c, rx, ry, rot }]
+            }
         }
         "spline" => {
             let mut pts = vec![];
@@ -822,8 +894,8 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
         }
         "distance_x" => ends().map(|(p, q)| d(p, q)[0]),
         "distance_y" => ends().map(|(p, q)| d(p, q)[1]),
-        "radius" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1)),
-        "diameter" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1) * 2.0),
+        "radius" => b.radius_of(o.first()?).ok().map(|q| b.s.rad(q)),
+        "diameter" => b.radius_of(o.first()?).ok().map(|q| b.s.rad(q) * 2.0),
         "angle" => {
             let m = if o.len() > 1 { b.line(&o[1]).ok()? } else { (b.o, b.ax) };
             Some(line_angle(b, m, b.line(&o[0]).ok()?).abs())
@@ -890,7 +962,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 }
                 let mut sh = None;
                 for r in o {
-                    let (_, q) = b.circle(r)?;
+                    let q = b.radius_of(r)?;
                     match sh {
                         None => b.s.add(if ty == "radius" { Res::Radius(q, d) } else { Res::Diameter(q, d) }, i),
                         Some(f) => b.s.add(Res::EqRad(f, q), i),
@@ -932,6 +1004,9 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             if b.is_line(c) {
                 let l = b.line(c)?;
                 b.s.add(Res::OnLine(p, l.0, l.1), i);
+            } else if b.is_ellipse(c) {
+                let k = b.curve2(c)?;
+                b.s.add(Res::OnCurve(p, k, None), i);
             } else {
                 let (c, r) = b.circle(c)?;
                 b.s.add(Res::OnCircle(p, c, r), i);
@@ -942,6 +1017,9 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             for (p, q) in pairs {
                 b.s.add(if ty == "horizontal" { Res::EqY(p, q) } else { Res::EqX(p, q) }, i);
             }
+        }
+        "perpendicular" | "tangent" if o.len() >= 2 && (b.is_ellipse(&o[0]) || b.is_ellipse(&o[1])) => {
+            via_point(b, &o[0], &o[1], if ty == "tangent" { 0.0 } else { 90.0 }, i, on_circle)?;
         }
         "parallel" | "perpendicular" | "collinear" => {
             need(2)?;
@@ -993,6 +1071,12 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             for r in &o[1..] {
                 match (b.line(&o[0]), b.line(r)) {
                     (Ok(l), Ok(m)) => b.s.add(Res::EqLen(l.0, l.1, m.0, m.1), i),
+                    _ if b.is_ellipse(&o[0]) || b.is_ellipse(r) => {
+                        // both semi-axes
+                        let (x, y) = (b.ellipse(&o[0])?, b.ellipse(r).map_err(|e| format!("{e}; 'equal' pairs an ellipse with an ellipse"))?);
+                        b.s.add(Res::EqLen(x.0, x.1, y.0, y.1), i);
+                        b.s.add(Res::EqRad(Rad::Var(x.2), Rad::Var(y.2)), i);
+                    }
                     (Err(_), Err(_)) => {
                         let (x, y) = (b.circle(&o[0])?.1, b.circle(r)?.1);
                         b.s.add(Res::EqRad(x, y), i)
@@ -1037,9 +1121,76 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 b.s.add(Res::EqRad(r1, r2), i);
             }
         }
-        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, block, {})", DIMS.join(", "))),
+        "major_axis" | "minor_axis" | "focus" => {
+            // the inner ties of an ellipse, FreeCAD's InternalAlignment (decisions/0047)
+            need(2)?;
+            let (c, m, rb) = b.ellipse(&o[1])?;
+            let near = |b: &B, p: Pt, q: Pt| {
+                let (p, q) = (b.s.pt(p), b.s.pt(q));
+                (p[0] - q[0]).hypot(p[1] - q[1])
+            };
+            if ty == "focus" {
+                let p = b.pt(&o[0])?;
+                let (pp, cc, mm) = (b.s.pt(p), b.s.pt(c), b.s.pt(m));
+                let s = sg((pp[0] - cc[0]) * (mm[0] - cc[0]) + (pp[1] - cc[1]) * (mm[1] - cc[1]));
+                b.s.add(Res::Focus(p, c, m, rb, s), i);
+                return Ok(None);
+            }
+            let l = b.line(&o[0]).map_err(|e| format!("{e}: '{ty}' takes [line, ellipse]"))?;
+            b.s.add(Res::Mid(c, l.0, l.1), i);
+            if ty == "major_axis" {
+                let end = if near(b, l.1, m) <= near(b, l.0, m) { l.1 } else { l.0 };
+                b.s.add(Res::EqX(end, m), i);
+                b.s.add(Res::EqY(end, m), i);
+            } else {
+                b.s.add(Res::Perp(l.0, l.1, c, m), i);
+                b.s.add(Res::OnCurve(l.1, Curve2::Ellipse { c, m, rb }, None), i);
+            }
+        }
+        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, block, major_axis, minor_axis, focus, {})", DIMS.join(", "))),
     }
     Ok(None)
+}
+
+/// Tangency (0°) or perpendicularity (90°) of two curves, one of them an ellipse, as the angle between their normals
+/// at a common point (decisions/0047): a shared end, an end held on the other curve, or else a point the solver keeps to
+/// itself, on both curves.
+fn via_point(b: &mut B, r1: &str, r2: &str, deg: f64, i: usize, on_curve: &[(Pt, Pt, String)]) -> Result<(), String> {
+    let (k1, k2) = (b.curve2(r1)?, b.curve2(r2)?);
+    let ends = |b: &B, r: &str| -> Vec<Pt> { b.ent(r).map_or(vec![], |e| ["a", "b"].iter().filter_map(|k| e.pts.get(*k).copied()).collect()) };
+    let centre = |b: &B, r: &str| b.pt(r).ok();
+    let (e1, e2) = (ends(b, r1), ends(b, r2));
+    let shared = e1.iter().copied().find(|p| e2.iter().any(|q| b.s.same_point(*p, *q))).or_else(|| {
+        // an end of one held on the other with `coincident`
+        on_curve.iter().find(|(p, c, k)| (k == r2 && centre(b, r2) == Some(*c) && e1.iter().any(|q| b.s.same_point(*p, *q))) || (k == r1 && centre(b, r1) == Some(*c) && e2.iter().any(|q| b.s.same_point(*p, *q)))).map(|x| x.0)
+    });
+    let p = match shared {
+        Some(p) => p,
+        None => {
+            // start at the point of the ellipse nearest the other curve; for a line, the point of the ellipse that
+            // sticks out furthest towards it, where the normals already agree
+            let (ell, other) = if matches!(k1, Curve2::Ellipse { .. }) { (k1, k2) } else { (k2, k1) };
+            let Curve2::Ellipse { c, .. } = ell else { unreachable!() };
+            let toward = match other {
+                Curve2::Line(..) if deg == 0.0 => Some(sg(b.s.off(other, b.s.pt(c)))),
+                _ => None,
+            };
+            let score = |q: [f64; 2]| match toward {
+                Some(s) => s * b.s.off(other, q),
+                None => b.s.off(other, q).abs(),
+            };
+            let at = (0..360).map(|k| b.s.curve_point(ell, (k as f64).to_radians())).min_by(|x, y| score(*x).total_cmp(&score(*y))).unwrap();
+            let p = b.s.point(at);
+            b.s.add(Res::OnCurve(p, k1, None), i);
+            b.s.add(Res::OnCurve(p, k2, None), i);
+            p
+        }
+    };
+    // the branch nearest to how the curves sit now
+    let now = b.s.normals_angle(k1, k2, p);
+    let t = [deg, deg - 180.0].into_iter().min_by(|x, y| norm180(x - now).abs().total_cmp(&norm180(y - now).abs())).unwrap();
+    b.s.add(Res::AngleViaPoint(k1, k2, p, t), i);
+    Ok(())
 }
 
 mod ops;
@@ -1478,7 +1629,14 @@ impl<'a> Maker<'a> {
                 let t = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")?.to_radians() };
                 let e = self.ent(base(json!({"type": "ellipse", "c": o, "m": [o[0] + rx * t.cos(), o[1] + rx * t.sin()], "rb": ry})));
                 if dims {
+                    // fully defined like the other shapes: centre, both semi-axes, and level when it is not turned
                     self.pin(&format!("{e}.c"), &c)?;
+                    let (pc, pm) = (format!("{e}.c"), format!("{e}.m"));
+                    self.con("distance", &[&pc, &pm], Some(&s["rx"]));
+                    self.con("radius", &[&e], Some(&s["ry"]));
+                    if t == 0.0 {
+                        self.con("horizontal", &[&pc, &pm], None);
+                    }
                 }
             }
             "point" => {
@@ -1641,6 +1799,46 @@ impl<'a> Maker<'a> {
 
     /// Mirror images of entities about a line; each copy is tied to its original by symmetry,
     /// so it follows every change. Returns the new ids.
+    /// The axes of an ellipse as construction lines and its foci as construction points, tied to it with `major_axis`,
+    /// `minor_axis` and `focus` (FreeCAD's internal alignment; decisions/0047). Only what it does not have yet.
+    pub fn ellipse_axes(&mut self, id: &str) -> Result<Vec<String>, String> {
+        let v = self.ent_of(id)?;
+        if v["type"] != "ellipse" {
+            return Err(format!("'{id}' is a {}: ellipse_axes takes an ellipse", v["type"].as_str().unwrap_or("?")));
+        }
+        let (c, m, rb) = (self.xy(&v["c"], "c")?, self.xy(&v["m"], "m")?, self.num(&v["rb"], "rb")?);
+        let a = (m[0] - c[0]).hypot(m[1] - c[1]);
+        if a < 1e-9 {
+            return Err(format!("'{id}' has no major radius: move {id}.m away from {id}.c"));
+        }
+        let (e1, e2) = ([(m[0] - c[0]) / a, (m[1] - c[1]) / a], [-(m[1] - c[1]) / a, (m[0] - c[0]) / a]);
+        let at = |u: [f64; 2], k: f64| json!([c[0] + u[0] * k, c[1] + u[1] * k]);
+        let has = |s: &Self, ty: &str| s.cons.iter().filter(|x| x.1["type"] == ty && x.1["of"].get(1).and_then(|o| o.as_str()) == Some(id)).count();
+        let had = [has(self, "major_axis"), has(self, "minor_axis"), has(self, "focus")];
+        let f = (a * a - rb * rb).abs().sqrt();
+        let fa = if a >= rb { e1 } else { e2 };
+        // what to add, which count of existing ties makes it unneeded
+        let parts = [
+            ("major_axis", json!({"type": "line", "a": at(e1, -a), "b": at(e1, a), "construction": true}), had[0] >= 1),
+            ("minor_axis", json!({"type": "line", "a": at(e2, -rb), "b": at(e2, rb), "construction": true}), had[1] >= 1),
+            ("focus", json!({"type": "point", "p": at(fa, f), "construction": true}), had[2] >= 2),
+            ("focus", json!({"type": "point", "p": at(fa, -f), "construction": true}), had[2] >= 1),
+        ];
+        let mut made = vec![];
+        for (ty, ent, skip) in parts {
+            if skip {
+                continue;
+            }
+            let e = self.ent(ent);
+            self.con(ty, &[&e, id], None);
+            made.push(e);
+        }
+        if made.is_empty() {
+            return Err(format!("'{id}' has its axes and foci already"));
+        }
+        Ok(made)
+    }
+
     pub fn mirror(&mut self, ids: &[String], axis: &str) -> Result<Vec<String>, String> {
         let (a, b) = self.axis_pts(axis)?;
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -2638,5 +2836,116 @@ mod shapes {
         let b = m.cons.last().unwrap().0.clone();
         off(&mut m, &b, false);
         assert_eq!(solved(&m).dof, 5);
+    }
+
+    fn ellipse_of(r: &Solved, id: &str) -> (Curve, BTreeMap<String, [f64; 2]>) {
+        let e = r.ent(id).unwrap();
+        (e.curves[0].clone(), e.points.clone())
+    }
+
+    #[test]
+    fn an_ellipse_tangent_to_a_rectangle_is_fully_defined() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let sides = m.add(&json!({"type": "rect", "corner": [0, 0], "w": 20, "h": 10})).unwrap();
+        let e = m.add(&json!({"type": "ellipse", "center": [9, 4], "rx": 8, "ry": 4, "dims": false})).unwrap()[0].clone();
+        for l in &sides {
+            m.con("tangent", &[l, &e], None);
+        }
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 1, "dof {} {:?}", r.dof, r.errors);
+        // the last freedom is the turn of the ellipse in the box
+        m.con("horizontal", &[&format!("{e}.c"), &format!("{e}.m")], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 0 && r.ent(&e).unwrap().fixed, "dof {} {:?}", r.dof, r.errors);
+        let (Curve::Ellipse { c, rx, ry, .. }, _) = ellipse_of(&r, &e) else { panic!() };
+        assert!((c[0] - 10.).abs() < 1e-6 && (c[1] - 5.).abs() < 1e-6 && (rx - 10.).abs() < 1e-6 && (ry - 5.).abs() < 1e-6, "{c:?} {rx} {ry}");
+    }
+
+    #[test]
+    fn points_sizes_and_equal_on_ellipses() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [0, 0], "rx": 10, "ry": 5})).unwrap()[0].clone();
+        let f = m.add(&json!({"type": "ellipse", "center": [40, 0], "rx": 7, "ry": 2, "dims": false})).unwrap()[0].clone();
+        let p = m.add(&json!({"type": "point", "p": [3, 7], "dims": false})).unwrap()[0].clone();
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 5 + 2, "the ellipse shape is fully defined: dof {} {:?}", r.dof, r.errors);
+        m.con("coincident", &[&p, &e], None);
+        m.con("equal", &[&e, &f], None);
+        let k = m.cons.iter().position(|c| c.1["type"] == "radius").unwrap();
+        m.cons[k].1["value"] = json!(4);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 3 + 1, "dof {} {:?}", r.dof, r.errors);
+        let (Curve::Ellipse { rx, ry, .. }, _) = ellipse_of(&r, &f) else { panic!() };
+        assert!((rx - 10.).abs() < 1e-6 && (ry - 4.).abs() < 1e-6, "{rx} {ry}");
+        let q = r.point(&p).unwrap();
+        assert!(((q[0] / 10.).powi(2) + (q[1] / 4.).powi(2) - 1.0).abs() < 1e-6, "{q:?}");
+        assert_eq!(r.cons[k].value, Some(4.0));
+    }
+
+    #[test]
+    fn a_line_square_to_an_ellipse_and_an_arc_of_one() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [0, 0], "rx": 10, "ry": 5})).unwrap()[0].clone();
+        let l = m.add(&json!({"type": "line", "a": [12, 1], "b": [20, 3]})).unwrap()[0].clone();
+        m.con("perpendicular", &[&l, &e], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 3, "dof {} {:?}", r.dof, r.errors);
+        // the line runs along a normal of the ellipse: through the point of it where that normal starts
+        let (a, b) = (r.point(&format!("{l}.a")).unwrap(), r.point(&format!("{l}.b")).unwrap());
+        let side = |t: f64| (b[0] - a[0]) * (5. * t.sin() - a[1]) - (b[1] - a[1]) * (10. * t.cos() - a[0]);
+        let ts: Vec<f64> = (0..20000).map(|k| k as f64 * std::f64::consts::TAU / 20000.0).collect();
+        let square = ts.windows(2).filter(|w| side(w[0]) * side(w[1]) <= 0.0).any(|w| {
+            let n = [w[0].cos() / 10., w[0].sin() / 5.];
+            let d = [b[0] - a[0], b[1] - a[1]];
+            (d[0] * n[1] - d[1] * n[0]).abs() / (d[0].hypot(d[1]) * n[0].hypot(n[1])) < 1e-3
+        });
+        assert!(square, "{a:?} {b:?}");
+        // an arc of an ellipse: the ends stay on it, and the curve is an arc of the kernel
+        let ents = vec![("e1".to_string(), json!({"type": "ellipse", "c": [0, 0], "m": [10, 0], "rb": 5, "a": [10, 0.5], "b": [-0.5, 5]}))];
+        let r = solve(&ents, &vec![], &sc, &|_| Err("".into()), None);
+        assert!(r.solved && r.dof == 7, "dof {} {:?}", r.dof, r.errors);
+        let Curve::EllipseArc { c, rx, ry, rot, a0, a1 } = r.ents[0].curves[0] else { panic!("{:?}", r.ents[0].curves) };
+        assert!(a0.abs() < 0.2 && (a1 - std::f64::consts::FRAC_PI_2).abs() < 0.2, "{a0} {a1}");
+        for k in ["a", "b"] {
+            let q = r.ents[0].points[k];
+            let (x, y) = (q[0] - c[0], q[1] - c[1]);
+            let (u, w) = (x * rot.cos() + y * rot.sin(), y * rot.cos() - x * rot.sin());
+            assert!(((u / rx).powi(2) + (w / ry).powi(2) - 1.0).abs() < 1e-6, "{q:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod ellipse_axes {
+    use super::*;
+
+    #[test]
+    fn axes_and_foci_follow_the_ellipse() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [1, 2], "rx": 10, "ry": 6, "angle": 30})).unwrap()[0].clone();
+        let made = m.ellipse_axes(&e).unwrap();
+        assert_eq!(made.len(), 4);
+        assert!(m.ellipse_axes(&e).unwrap_err().contains("already"));
+        // stretch it: everything tied to it follows; the turn is the one freedom the shape leaves
+        let k = m.cons.iter().position(|c| c.1["type"] == "distance").unwrap();
+        m.cons[k].1["value"] = json!(13);
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved && r.dof == 1, "dof {} {:?}", r.dof, r.errors);
+        assert!(r.cons.iter().all(|c| c.problem.is_none()), "{:?}", r.cons);
+        let Curve::Ellipse { c, rx, ry, rot } = r.ent(&e).unwrap().curves[0] else { panic!() };
+        assert!((rx - 13.).abs() < 1e-6 && (ry - 6.).abs() < 1e-6);
+        let (u, w) = ([rot.cos(), rot.sin()], [-rot.sin(), rot.cos()]);
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+        let at = |d: [f64; 2], k: f64| [c[0] + d[0] * k, c[1] + d[1] * k];
+        let ends = |id: &str| [r.point(&format!("{id}.a")).unwrap(), r.point(&format!("{id}.b")).unwrap()];
+        let (maj, min) = (ends(&made[0]), ends(&made[1]));
+        assert!(near(maj[1], at(u, 13.)) && near(maj[0], at(u, -13.)), "{maj:?}");
+        assert!((near(min[1], at(w, 6.)) && near(min[0], at(w, -6.))) || (near(min[0], at(w, 6.)) && near(min[1], at(w, -6.))), "{min:?}");
+        let f = (13f64 * 13. - 36.).sqrt();
+        assert!(near(r.point(&made[2]).unwrap(), at(u, f)) && near(r.point(&made[3]).unwrap(), at(u, -f)));
     }
 }
