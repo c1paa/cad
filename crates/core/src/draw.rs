@@ -188,7 +188,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     }
     let tol = (hi - lo).length() * 0.0005;
     let mk = |name: &'static str| -> R<View> {
-        let prims = Shape::hlr(&shapes, &view_frame(name), tol)?;
+        let prims: Vec<Draw2> = Shape::hlr(&shapes, &view_frame(name), tol)?.into_iter().map(as_arc).collect();
         let (lo, hi) = bounds(&prims);
         Ok(View { prims, lo, hi, name })
     };
@@ -281,6 +281,18 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     if sec.is_some() && det.is_some() {
         return Err("a section and a detail view share the free corner of the sheet: make two drawings".into());
     }
+    let auto_on = match &opts["details"] {
+        Value::Null => true,
+        Value::Bool(b) => *b,
+        _ => return Err("'details' is true or false".into()),
+    };
+    // features too small to read at the scale of the sheet get circled and drawn larger in the free corner (decisions/0031)
+    let autos = if auto_on && part && sec.is_none() && det.is_none() && wants.is_empty() { auto_details(&views, &notes, scale) } else { vec![] };
+    // half the corner when every detail fits there, and the isometric view keeps the other half
+    let (half, rest) = if rx > ry { ([w - m - 8.0 - rx, y_iso, rx / 2.0, ry], (rx / 2.0, ry, y_iso)) } else { ([w - m - 8.0 - rx, y_iso + ry / 2.0, rx, ry / 2.0], (rx, ry / 2.0, y_iso)) };
+    let split = !autos.is_empty() && detail_grid(None, &views, &place, &mut notes, &autos, scale, half, false) == autos.len();
+    let drawn = !autos.is_empty() && detail_grid(Some(&mut sh), &views, &place, &mut notes, &autos, scale, if split { half } else { [w - m - 8.0 - rx, y_iso, rx, ry] }, marks_on(opts)?) > 0 && !split;
+    let (rx, ry, y_iso) = if split { rest } else { (rx, ry, y_iso) };
     let (cw, ch) = match (&sec, &det) { (Some((v, ..)), _) => sz(v), (_, Some((v, ..))) => sz(v), _ => (iw, ih) };
     let cap = match &det { Some((.., want)) => want.unwrap_or(scale * 4.0), None => scale };
     // balloons on the isometric view need a ring of free space around it
@@ -295,7 +307,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         // a section is measured from: it gets a standard scale
         s_iso = std_scales.iter().copied().find(|x| *x <= s_iso).unwrap_or(s_iso);
     }
-    if s_iso > scale * 0.15 {
+    if s_iso > scale * 0.15 && !drawn {
         let ix = w - m - 8.0 - rx / 2.0 - cw * s_iso / 2.0;
         let iy = y_iso + (ry - ch * s_iso) / 2.0;
         match &sec {
@@ -354,11 +366,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", lth));
     }
     // centre marks on circles always, axes of turned faces on parts: unless told otherwise
-    let (marks_on, axes_on) = match &opts["centerlines"] {
-        Value::Null => (true, part),
-        Value::Bool(b) => (*b, *b),
-        _ => return Err("'centerlines' is true or false".into()),
-    };
+    let (marks_on, axes_on) = (marks_on(opts)?, match &opts["centerlines"] { Value::Bool(b) => *b, _ => part });
     for (i, x, y) in place {
         if marks_on {
             marks(&mut sh, &views[i], x, y, scale);
@@ -1152,7 +1160,8 @@ fn leaders(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, notes: &[Note]) {
         let q = [x + (n.at[0] - v.lo[0]) * s, y + (v.hi[1] - n.at[1]) * s];
         let r = n.r * s;
         let ey = y - 3.0 - NOTE_ROW * i as f64;
-        let ex = (q[0] + 6.0).max(right - 14.0);
+        // to the right of its point, but not across a wide view
+        let ex = (q[0] + 6.0).max(right - 14.0).min(q[0] + 40.0);
         let (dx, dy) = (ex - q[0], ey - q[1]);
         let l = dx.hypot(dy).max(1e-9);
         let tip = [q[0] + dx / l * r, q[1] + dy / l * r];
@@ -1501,6 +1510,197 @@ fn detail_view(views: &[View], opts: &Value, first_angle: bool) -> R<Option<(Vie
     Ok(Some((View { prims, lo: [c[0] - r, c[1] - r], hi: [c[0] + r, c[1] + r], name: v.name }, k, c, r, want)))
 }
 
+fn marks_on(opts: &Value) -> R<bool> {
+    match &opts["centerlines"] {
+        Value::Null => Ok(true),
+        Value::Bool(b) => Ok(*b),
+        _ => Err("'centerlines' is true or false".into()),
+    }
+}
+
+/// A circle on a view whose inside is drawn again larger: (view, centre, radius, smallest feature in it).
+struct AutoDetail {
+    k: usize,
+    c: [f64; 2],
+    r: f64,
+    small: f64,
+}
+
+/// Holes under 1.5 mm and fillets under 0.8 mm across on the sheet, grouped where they lie within 20 mm of each other on the
+/// sheet: each group one detail, the four with most features in them.
+fn auto_details(views: &[View], notes: &[Vec<Note>], scale: f64) -> Vec<AutoDetail> {
+    let mut out = vec![];
+    for (k, v) in views[..3].iter().enumerate() {
+        // centre, size across, reach from the centre
+        let mut smalls: Vec<([f64; 2], f64, f64)> = vec![];
+        for d in v.prims.iter().filter(|d| d.k == "visible") {
+            let c = [d.p[0], d.p[1]];
+            let small = match d.t.as_str() {
+                "circle" if 2.0 * d.p[2] * scale < 1.5 => Some((c, 2.0 * d.p[2], d.p[2])),
+                "arc" if d.p[2] * scale < 0.8 && (d.p[4] - d.p[3]).abs() < std::f64::consts::PI - 0.01 => Some((c, d.p[2], d.p[2])),
+                _ => None,
+            };
+            if let Some(f) = small.filter(|f| f.1 > 1e-6 && !smalls.iter().any(|q| (q.0[0] - f.0[0]).hypot(q.0[1] - f.0[1]) < 1e-6 && (q.1 - f.1).abs() < 1e-6)) {
+                smalls.push(f);
+            }
+        }
+        // single link groups
+        let near = 20.0 / scale;
+        let mut group: Vec<usize> = (0..smalls.len()).collect();
+        let find = |g: &mut Vec<usize>, mut i: usize| { while g[i] != i { g[i] = g[g[i]]; i = g[i]; } i };
+        for i in 0..smalls.len() {
+            for j in i + 1..smalls.len() {
+                let (a, b) = (&smalls[i], &smalls[j]);
+                if (a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]) - a.2 - b.2 < near {
+                    let (x, y) = (find(&mut group, i), find(&mut group, j));
+                    group[x] = y;
+                }
+            }
+        }
+        let mut sets: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for i in 0..smalls.len() {
+            let g = find(&mut group, i);
+            sets.entry(g).or_default().push(i);
+        }
+        for ids in sets.values() {
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            let (mut small, mut reach) = (f64::INFINITY, 0.0f64);
+            for f in ids.iter().map(|i| &smalls[*i]) {
+                for a in 0..2 {
+                    lo[a] = lo[a].min(f.0[a] - f.2);
+                    hi[a] = hi[a].max(f.0[a] + f.2);
+                }
+                small = small.min(f.1);
+                reach = reach.max(f.2);
+            }
+            let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+            // room round the features so the outline next to them shows where they are
+            let r = ((hi[0] - lo[0]).hypot(hi[1] - lo[1]) / 2.0 + 3.0 * reach).max(6.0 * reach).max(3.0 / scale);
+            let mut sig: Vec<i64> = ids.iter().map(|i| key(smalls[*i].1)).collect();
+            sig.sort();
+            // of equal places the one a note points into is drawn: the note goes with it
+            let noted = notes[k].iter().any(|n| (n.at[0] - c[0]).hypot(n.at[1] - c[1]) <= r);
+            out.push((ids.len(), sig, AutoDetail { k, c, r, small }, noted));
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then(b.3.cmp(&a.3)).then(a.2.k.cmp(&b.2.k)));
+    // the same corner four times over is drawn once: the fillets of a plate, a hole repeated along a beam
+    let mut seen: Vec<(usize, Vec<i64>)> = vec![];
+    out.retain(|x| if seen.contains(&(x.2.k, x.1.clone())) { false } else { seen.push((x.2.k, x.1.clone())); true });
+    out.into_iter().take(4).map(|x| x.2).collect()
+}
+
+/// The automatic details in the free corner `[x, y, w, h]`, side by side or in a grid, each at the largest standard scale that
+/// fits its cell and at most makes its smallest feature 10 mm across. The notes whose features lie inside move onto the
+/// detail. Returns how many are drawn (or would be, without a sheet): none fit at twice the sheet scale, and the corner stays
+/// for the isometric view.
+#[allow(clippy::too_many_arguments)]
+fn detail_grid(sh: Option<&mut Sheet>, views: &[View], place: &[(usize, f64, f64); 3], notes: &mut [Vec<Note>], autos: &[AutoDetail], scale: f64, area: [f64; 4], marks_on: bool) -> usize {
+    let std_scales = [50., 20., 10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
+    let n = autos.len();
+    let [ax, ay, aw, ah] = area;
+    // the layout that gives the details the most room
+    let (cols, rows) = (1..=n).map(|c| (c, n.div_ceil(c))).max_by(|a, b| (aw / a.0 as f64).min(ah / a.1 as f64).total_cmp(&(aw / b.0 as f64).min(ah / b.1 as f64))).unwrap();
+    let (cw, chh) = (aw / cols as f64, ah / rows as f64);
+    // each detail with its notes, its scale and its view
+    let mut plan = vec![];
+    for a in autos {
+        let v = &views[a.k];
+        let inside = |p: [f64; 2]| (p[0] - a.c[0]).hypot(p[1] - a.c[1]) <= a.r;
+        let mine: Vec<Note> = notes[a.k].iter().filter(|q| inside(q.at)).map(|q| Note { at: q.at, r: q.r, text: q.text.clone() }).collect();
+        let room = (cw - 6.0).min(chh - 10.0 - notes_h(&mine));
+        let s = std_scales.iter().copied().find(|s| 2.0 * a.r * s <= room && a.small * s <= 10.0);
+        match s {
+            Some(s) if s >= 2.0 * scale => plan.push((a, mine, s, View { prims: clip(&v.prims, a.c, a.r), lo: [a.c[0] - a.r, a.c[1] - a.r], hi: [a.c[0] + a.r, a.c[1] + a.r], name: v.name })),
+            _ => {}
+        }
+    }
+    let Some(sh) = sh else { return plan.len() };
+    let n = plan.len();
+    for (j, (a, mine, s, dv)) in plan.into_iter().enumerate() {
+        let letter = char::from(b'B' + j as u8).to_string();
+        let (col, row) = (j % cols, j / cols);
+        let d = 2.0 * a.r * s;
+        let x = ax + cw * col as f64 + (cw - d) / 2.0;
+        let y = ay + chh * row as f64 + (chh - d + notes_h(&mine) + 6.0) / 2.0;
+        put(sh, &dv, x, y, s, true);
+        sh.items.push(Item::Circle("dim", [x + d / 2.0, y + d / 2.0], d / 2.0));
+        sh.items.push(Item::Text([x + d / 2.0, y + d + 6.0], 4.0, format!("{letter} ({})", scale_text(s)), "middle", 0.0));
+        if marks_on {
+            marks(sh, &dv, x, y, s);
+        }
+        leaders(sh, &dv, x, y, s, &mine);
+        // the circle on the view it is taken from, and its notes gone from there
+        let (vk, vx, vy) = (&views[a.k], place[a.k].1, place[a.k].2);
+        let q = [vx + (a.c[0] - vk.lo[0]) * scale, vy + (vk.hi[1] - a.c[1]) * scale];
+        sh.items.push(Item::Circle("dim", q, a.r * scale));
+        sh.items.push(Item::Text([q[0] + a.r * scale * 0.75 + 1.0, q[1] + a.r * scale * 0.75 + 3.5], 4.0, letter, "start", 0.0));
+        notes[a.k].retain(|q| !mine.iter().any(|m| m.at == q.at && m.text == q.text));
+    }
+    n
+}
+
+/// A polyline whose points all lie on one circle back as that arc or circle: hidden line removal hands some arcs (the ends
+/// of fillets) over as an approximation within some 0.2 % of the radius, and a note or a detail view needs the radius.
+fn as_arc(d: Draw2) -> Draw2 {
+    if d.t != "poly" || d.p.len() < 8 {
+        return d;
+    }
+    let pts: Vec<[f64; 2]> = d.p.chunks_exact(2).map(|q| [q[0], q[1]]).collect();
+    let (o, last) = (pts[0], pts[pts.len() - 1]);
+    let closed = (o[0] - last[0]).hypot(o[1] - last[1]) < 1e-9;
+    // the centre: equally far from three points, worked out from the first so far coordinates keep their digits
+    let rel = |p: [f64; 2]| [p[0] - o[0], p[1] - o[1]];
+    let (m, b) = (rel(pts[pts.len() / 2]), rel(if closed { pts[pts.len() / 4] } else { last }));
+    let det = 2.0 * (m[0] * b[1] - m[1] * b[0]);
+    if det.abs() < 1e-12 {
+        return d;
+    }
+    let (sm, sb) = (m[0] * m[0] + m[1] * m[1], b[0] * b[0] + b[1] * b[1]);
+    let c = [o[0] + (b[1] * sm - m[1] * sb) / det, o[1] + (m[0] * sb - b[0] * sm) / det];
+    let r = (o[0] - c[0]).hypot(o[1] - c[1]);
+    if !pts.iter().all(|p| ((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs() < 1e-6 + 4e-3 * r) {
+        return d;
+    }
+    // then the circle nearest all the points (least squares on x² + y² + Dx + Ey + F), so the radius is not off by the
+    // error of three of them
+    let (mut a3, mut v3) = ([[0.0f64; 3]; 3], [0.0f64; 3]);
+    for p in pts.iter().map(|p| rel(*p)) {
+        let row = [p[0], p[1], 1.0];
+        let z = -(p[0] * p[0] + p[1] * p[1]);
+        for i in 0..3 {
+            for j in 0..3 {
+                a3[i][j] += row[i] * row[j];
+            }
+            v3[i] += row[i] * z;
+        }
+    }
+    let det3 = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let dd = det3(a3);
+    let (c, r) = if dd.abs() > 1e-18 {
+        let col = |k: usize| { let mut m = a3; for i in 0..3 { m[i][k] = v3[i]; } det3(m) / dd };
+        let (dx, ey, f) = (col(0), col(1), col(2));
+        let q = [-dx / 2.0, -ey / 2.0];
+        let rr = q[0] * q[0] + q[1] * q[1] - f;
+        if rr > 0.0 { ([o[0] + q[0], o[1] + q[1]], rr.sqrt()) } else { (c, r) }
+    } else {
+        (c, r)
+    };
+    // the approximation lies a little inside the true arc: a radius that close to a round hundredth is that hundredth
+    let r = if ((r * 100.0).round() / 100.0 - r).abs() < 2e-3 * r { (r * 100.0).round() / 100.0 } else { r };
+    let ang = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+    // the turn from point to point, summed: its sign says which way the points run
+    let turn: f64 = pts.windows(2).map(|w| (ang(w[1]) - ang(w[0]) + 3.0 * std::f64::consts::PI).rem_euclid(2.0 * std::f64::consts::PI) - std::f64::consts::PI).sum();
+    if closed || turn.abs() > 2.0 * std::f64::consts::PI - 1e-6 {
+        return Draw2 { k: d.k, t: "circle".into(), p: vec![c[0], c[1], r] };
+    }
+    let (s0, mut s1) = if turn > 0.0 { (ang(pts[0]), ang(pts[pts.len() - 1])) } else { (ang(pts[pts.len() - 1]), ang(pts[0])) };
+    while s1 <= s0 + 1e-12 {
+        s1 += 2.0 * std::f64::consts::PI;
+    }
+    Draw2 { k: d.k, t: "arc".into(), p: vec![c[0], c[1], r, s0, s1] }
+}
+
 /// Polylines cut to the inside of a circle.
 fn clip(prims: &[Draw2], c: [f64; 2], r: f64) -> Vec<Draw2> {
     fn flush(cur: &mut Vec<f64>, out: &mut Vec<Draw2>, k: &str) {
@@ -1511,6 +1711,11 @@ fn clip(prims: &[Draw2], c: [f64; 2], r: f64) -> Vec<Draw2> {
     }
     let mut out = vec![];
     for d in prims {
+        // a circle or arc wholly inside stays one: it keeps its centre mark and its note
+        if (d.t == "circle" || d.t == "arc") && (d.p[0] - c[0]).hypot(d.p[1] - c[1]) + d.p[2] <= r {
+            out.push(d.clone());
+            continue;
+        }
         let mut cur: Vec<f64> = vec![];
         for w in poly(d).windows(2) {
             let (a, b) = (w[0], w[1]);

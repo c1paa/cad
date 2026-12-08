@@ -1836,6 +1836,43 @@ fn scattered_holes_go_in_a_hole_table() {
 }
 
 #[test]
+fn small_features_of_a_large_part_get_detail_views() {
+    let a = A::new("autodetail");
+    a.ok("doc_new", json!({"name": "Bed"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [2000, 800, 40]}}))["id"].as_str().unwrap().to_string();
+    // a few small holes in one corner: specks at the scale of the sheet
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": [[900, 350], [920, 350], [900, 330]], "d": 4}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": [[-600, 0]], "d": 60}}));
+    let r = a.ok("drawing", json!({}));
+    let svg = r["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_DETAIL") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    let scale = r["scale"].as_str().unwrap().to_string();
+    assert!(n(&format!("B ({})", "2:1")) + n("B (1:1)") + n("B (5:1)") + n("B (4:1)") == 1, "one detail B, sheet {scale}");
+    assert_eq!(n("B"), 1, "the circle on the view is lettered B");
+    // the size of the small holes is on the detail, once; the large hole keeps its note on the view
+    assert_eq!(n("3x \u{2300}4"), 1);
+    assert_eq!(n("\u{2300}60"), 1);
+    // none when told so
+    let svg = a.ok("drawing", json!({"details": false}))["svg"].as_str().unwrap().to_string();
+    assert!(!svg.contains(">B<"));
+    assert!(a.err("drawing", json!({"details": "yes"})).contains("true or false"));
+    // the same small fillet at every corner: one detail per view that shows it, not one per corner
+    a.ok("doc_new", json!({"name": "Lid"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [2000, 800, 40]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{b}.top")}, "r": 2}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_DETAIL2") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    assert!((1..=2).contains(&(n("B") + n("C") + n("D"))), "a detail per view at most");
+    assert_eq!(n("E"), 0);
+}
+
+#[test]
 fn part_drawings_have_axes_and_centre_marks() {
     let a = A::new("axes");
     a.ok("doc_new", json!({"name": "Flange"}));
