@@ -423,9 +423,9 @@ fn sketch_split_rotate_scale() {
     assert!(r["notes"][0].as_str().is_some_and(|n| n.contains("reference")), "{r}");
     let g = a.ok("sketch_get", json!({"sketch": "S"}));
     assert_eq!(g["entities"]["e2"]["b"], json!([10.0, 0.0]), "{g}");
-    // a rectangle turned into a copy: two shapes, the copy free only to move
+    // a rectangle turned into a copy (below the original, not overlapping): two shapes, the copy free only to move
     a.ok("sketch", json!({"name": "R", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
-    let r = a.ok("sketch_edit", json!({"sketch": "R", "rotate": {"entities": ["e1", "e2", "e3", "e4"], "center": [0, 0], "angle": 30, "copy": true}}));
+    let r = a.ok("sketch_edit", json!({"sketch": "R", "rotate": {"entities": ["e1", "e2", "e3", "e4"], "center": [-1, -1], "angle": 200, "copy": true}}));
     assert_eq!(r["added"][0].as_array().unwrap().len(), 4, "{r}");
     assert_eq!(r["dof"], 2, "{r}");
     // in place about another point: the pin at the origin holds it, and the error says which constraint
@@ -433,7 +433,8 @@ fn sketch_split_rotate_scale() {
     assert!(er.contains("copy:true") && er.contains("coincident"), "{er}");
     let r = a.ok("sketch_edit", json!({"sketch": "R", "scale": {"entities": ["e1", "e2", "e3", "e4"], "center": "o", "factor": 2}}));
     assert_eq!(r["dof"], 2, "{r}");
-    near(&r["regions"][0]["area"], 3200.0);
+    let areas: Vec<f64> = r["regions"].as_array().unwrap().iter().filter_map(|x| x["area"].as_f64()).collect();
+    assert!(areas.iter().any(|x| (x - 3200.0).abs() < 1e-3) && areas.iter().any(|x| (x - 800.0).abs() < 1e-3), "{areas:?}");
     // the corner of a fillet stays a point that its dimension still measures to
     a.ok("sketch", json!({"name": "F", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
     let r = a.ok("sketch_edit", json!({"sketch": "F", "fillet": [{"lines": ["e1", "e2"], "r": 5, "keep_corner": true}]}));
