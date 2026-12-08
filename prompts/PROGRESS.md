@@ -10,8 +10,6 @@
 
 | № | Промпт | Ветка | Зависит от | Статус | Попыток | Merge-коммит | Тесты (cargo / ui / i18n) | Заметки, блокеры |
 |---|---|---|---|---|---|---|---|---|
-| 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
-| 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
 | 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
@@ -25,7 +23,7 @@
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | running | 1 |  |  |  |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | verifying | 2 |  |  | DONE a787edf после слияния с 13; decisions 0021 |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | fixing | 2 |  |  | DONE 649d5ef, decisions 0024; конфликт в tools/model.rs с main |
@@ -37,6 +35,9 @@
 
 | Когда | Коммит main | Результат |
 |---|---|---|
+| 2026-12-08 13:39 | 0cba7c0 | ok (be4dc0d..0cba7c0): 18, 02, 14 |
+| 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
+| 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 
 ## Вопросы к человеку
 
@@ -92,3 +93,7 @@
 - 2026-12-08 08:29 — 14: отчёт DONE, свежий main влит (конфликт README решён), идёт проверка
 - 2026-12-08 08:29 — 04: запущен (t04)
 - 2026-12-08 08:38 — 17: отчёт DONE (649d5ef); при слиянии main конфликт в crates/core/src/tools/model.rs — слияние отменено, отправлено t17 (попытка 2)
+- 2026-12-08 08:39 — Пауза по просьбе человека (лимиты): остановлены агенты 04, 12, 16, 17 и проверка 14; продолжить после обновления лимитов
+- 2026-12-08 13:07 — Продолжение после паузы: проверка 14 запущена заново; агенты 04, 12, 16, 17 возобновлены
+- 2026-12-08 13:39 — 14: влит (d4eb0de), тег plan/14-drawing-balloons-centerlines
+- 2026-12-08 13:39 — Пуш main в origin: 0cba7c0 (18, 02, 14); теги plan/* отправлены; строки пушей перенесены в свою таблицу

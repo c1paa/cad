@@ -35,6 +35,40 @@ pub fn body_color(snap: &Snap, comp: &str, body: &str) -> [u8; 3] {
     })
 }
 
+/// One line of the parts list. The item number is shared by `bom` and the balloons on a drawing.
+pub struct BomRow {
+    /// item (position) number, from 1
+    pub item: usize,
+    pub comp: String,
+    pub quantity: usize,
+    /// mm3 of one piece
+    pub volume: f64,
+    /// grams of one piece, when the material is known
+    pub mass: Option<f64>,
+}
+
+/// The parts below a component with their item numbers: in the order they first appear in the assembly tree
+/// (depth first, as the instances are listed), counting every placed occurrence; components without bodies
+/// (pure subassemblies) get no number.
+pub fn bom_rows(snap: &Snap, top: &str) -> Vec<BomRow> {
+    let mut rows: Vec<BomRow> = vec![];
+    for o in asm::occurrences(&snap.view, &snap.results, top, &snap.placed) {
+        if let Some(r) = rows.iter_mut().find(|r| r.comp == o.comp) {
+            r.quantity += 1;
+            continue;
+        }
+        let bodies = snap.results.get(&o.comp).map_or(0, |r| r.state.bodies.len());
+        if bodies == 0 || !snap.view.comps.contains_key(&o.comp) {
+            continue;
+        }
+        let volume: f64 = snap.results.get(&o.comp).map_or(0.0, |r| r.state.bodies.iter().map(|b| b.shape.props().volume).sum());
+        let m = &snap.view.comps[&o.comp].material;
+        let mass = material_density(m).filter(|_| !m.is_empty()).map(|d| volume / 1000.0 * d);
+        rows.push(BomRow { item: rows.len() + 1, comp: o.comp, quantity: 1, volume, mass });
+    }
+    rows
+}
+
 /// All bodies below a component, placed in its coordinates.
 pub fn visible(snap: &Snap, top: &str) -> Vec<Vis> {
     let mut out = vec![];
