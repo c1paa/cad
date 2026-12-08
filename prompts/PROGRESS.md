@@ -19,12 +19,12 @@
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse |  | 06, 07 | merged | 0 |  |  | 204 теста; decisions 0047; бенчмарк не мерили, UI без изменений |
 | 09 | bspline-poles |  | 08 | merged | 0 |  |  | 213 тестов; decisions 0048; W 14→16 без замедления |
-| 10 | solver-sparse-large | | 09 | pending | 0 | | | |
+| 10 | solver-sparse-large |  | 09 | running | 0 |  |  | агент t10 запущен после 09; decisions 0049+ |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | merged | 1 | 683bba8 | 171 passed | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
-| 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
+| 15 | sketch-intersection-external |  | 09 | running | 0 |  |  | агент t15 запущен после 09; decisions 0050+ |
 | 16 | live-measurements | tenon/live-measurements | 11 | merged | 1 |  |  | 187 тестов; decisions 0026; measure_list убран, список/удаление через params_set |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
@@ -136,3 +136,4 @@
 - 2026-12-09 00:00 — продолжение после паузы: 09 перезапущена заново
 - 2026-12-09 00:30 — 09: отчёт DONE (283d365), идёт проверка
 - 2026-12-09 00:37 — 09: проверка зелёная (213 тестов), влита, тег plan/09-bspline-poles
+- 2026-12-09 00:37 — 10 и 15: агенты запущены параллельно, база 103faf1
