@@ -32,6 +32,6 @@ pub mod import_onshape;
 pub mod recognize;
 pub mod req;
 pub mod tools;
-pub use tenon_doc::{doc, expr};
+pub use tenon_doc::{doc, expr, refs};
 pub use tenon_fem::{fem, tri};
 pub use glam::DVec3 as V3;

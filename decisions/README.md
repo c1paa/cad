@@ -58,3 +58,4 @@
 | [0017](0017-conflict-groups-api.md) | Группы конфликтов: тексты `problem`, поля ответа, `sketch_edit {remove_redundant}` | proposed |
 | [0018](0018-freecad-corpus-pin-and-report.md) | Корпус FreeCAD: закреплённый коммит, проверка по хешам, отчёт импорта о потерях | proposed |
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
+| [0024](0024-expression-renames-and-sketch-dims.md) | Переименование переписывает выражения документа; размеры эскиза в выражениях как `s1.width` | proposed |
