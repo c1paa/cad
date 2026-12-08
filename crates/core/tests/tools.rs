@@ -1606,3 +1606,45 @@ fn a_change_that_loses_a_reference_says_so() {
     let t = a.ok("describe", json!({}))["text"].as_str().unwrap_or_default().to_string();
     assert!(t.contains("is lost (last at"), "{t}");
 }
+
+#[test]
+fn kept_measurements_follow_the_model() {
+    let a = A::new("measures");
+    a.ok("doc_new", json!({"name": "Measured"}));
+    a.ok("params_set", json!({"set": {"thick": 5}}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Base", "shapes": [{"type": "rect", "center": [0, 0], "w": 60, "h": 40}]}));
+    let plate = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Base", "distance": "thick"}}))["id"].as_str().unwrap().to_string();
+    let r = a.ok("measure", json!({"a": format!("{plate}.end"), "b": format!("{plate}.start"), "keep": "t"}));
+    near(&r["value"], 5.0);
+    assert_eq!(r["kind"], "distance", "{r}");
+    assert_eq!(r["use"], "m.t", "{r}");
+    // a change of size changes the value
+    a.ok("params_set", json!({"set": {"thick": 8}}));
+    let l = a.ok("measure_list", json!({}));
+    assert_eq!(l["measurements"][0]["state"], "ok", "{l}");
+    near(&l["measurements"][0]["value"], 8.0);
+    // a parameter and a feature after the plate use it
+    a.ok("params_set", json!({"set": {"boss": "m.t * 2"}}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Boss", "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    let boss = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Boss", "distance": "boss"}}))["id"].as_str().unwrap().to_string();
+    near(&a.ok("measure", json!({}))["size"][2], 16.0);
+    let r = a.ok("require", json!({"expr": "m.t == 8 && boss == 16"}));
+    assert_eq!(r["requirements"][0]["state"], "pass", "{r}");
+    a.ok("params_set", json!({"set": {"thick": 6}}));
+    near(&a.ok("measure", json!({}))["size"][2], 12.0);
+    // the plate measured by its own thickness is a circle, and says so
+    let e = a.err("feature_edit", json!({"feature": plate, "params": {"distance": "m.t + 1"}}));
+    assert!(e.contains("circular reference") && e.contains("m.t"), "{e}");
+    // a measurement of the boss is lost when the boss goes, and the document still builds
+    a.ok("measure", json!({"a": format!("{boss}.end"), "kind": "area", "keep": "top"}));
+    a.ok("params_set", json!({"set": {"boss": 4}}));
+    a.ok("feature_delete", json!({"features": [boss]}));
+    let l = a.ok("measure_list", json!({}));
+    let top = l["measurements"].as_array().unwrap().iter().find(|m| m["name"] == "top").unwrap().clone();
+    assert_eq!(top["state"], "lost", "{l}");
+    near(&a.ok("measure", json!({}))["size"][2], 6.0);
+    // bad names and removal
+    assert!(a.err("measure", json!({"a": format!("{plate}.end"), "keep": "a.b"})).contains("cannot be a measurement name"));
+    a.ok("measure", json!({"remove": "top"}));
+    assert_eq!(a.ok("measure_list", json!({}))["measurements"].as_array().unwrap().len(), 1);
+}

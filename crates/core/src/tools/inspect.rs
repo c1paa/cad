@@ -173,6 +173,9 @@ fn describe(c: &Cx, a: &Value) -> R<Reply> {
 }
 
 fn measure(c: &Cx, a: &Value) -> R<Reply> {
+    if super::measures::wants(a) {
+        return super::measures::measure(c, a);
+    }
     let d = c.doc(a)?;
     let s = d.snap();
     let (comp, xf) = target(&s, a)?;
@@ -651,8 +654,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "measure", group: "inspect",
-        doc: "No a, b: size, volume, area, centre of mass, mass of a component. With a: one body, face, edge or point. With a and b: distance, closest points, angle.",
-        props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance that 'a' belongs to"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"reference, body id or [x,y,z]"},"b_instance":{"type":"string","description":"instance of b, if different"}}"#, required: &[], read: true, run: measure,
+        doc: "No a, b: size, volume, area, centre of mass, mass of a component. With a: one body, face, edge or point. With a and b: distance, closest points, angle. With kind or keep: one value of that kind; keep: \"name\" saves it in the document as a live measurement that is re-measured after every change, shown in the window, and usable in parameters, features and requirements as m.<name> (m.<name>.x/.y/.z for a point). A feature that uses m.<name> gets the value measured just before it, so the measurement may only measure what is built before that feature. remove: \"name\" deletes one; measure_list lists them.",
+        props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance that 'a' belongs to; not with keep"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"reference, body id or [x,y,z]"},"b_instance":{"type":"string","description":"instance of b, if different"},"of":{"type":"array","description":"several references instead of a and b, e.g. edges whose lengths add up"},"kind":{"type":"string","enum":["auto","distance","angle","length","area","radius","diameter","position","com","volume"],"description":"default auto: by the references (two: distance, or angle when they meet; edge: length or radius; face: area or radius; point: position; none: volume)"},"keep":{"type":"string","description":"save as a live measurement with this name (letters, digits, _); the same name replaces it"},"remove":{"type":"string","description":"name of a kept measurement to delete"}}"#, required: &[], read: false, run: measure,
     },
     Tool {
         name: "require", group: "inspect",
