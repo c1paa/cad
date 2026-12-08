@@ -76,7 +76,7 @@ const RU: Record<string, string> = {
 Object.assign(RU, {
   "Select a plane, a flat face or a sketch to look at": "Выберите плоскость, плоскую грань или эскиз", "Home page": "Стартовая страница", "Move dimension": "Сдвинуть размер", Pattern: "Массив",
   "Select what to repeat, then choose the pattern": "Сначала выберите, что повторять, потом массив", "Pick a point or the origin as the centre": "Укажите центр: точку или начало координат",
-  "type a size, Tab for the next": "введите размер, Tab — следующее поле", "Move to where it goes, click to place": "Двигайте к месту размера, щёлкните, чтобы поставить",
+  "type a size, Tab for the next": "введите размер, Tab — следующее поле", "type a size": "введите размер", "Empty sketch": "Пустой эскиз", "not shown": "не указывать", "e.g.": "напр.", "Pick one or two points, edges or faces": "Выберите одну или две точки, рёбра или грани", Removed: "Удалено", "Move to where it goes, click to place": "Двигайте к месту размера, щёлкните, чтобы поставить",
   "Pick the second corner of the side": "Укажите второй угол стороны", "Pick the width": "Укажите ширину", "Pick one end of the diameter": "Укажите один конец диаметра", "Pick the other end": "Укажите другой конец",
   "Pick the first point": "Укажите первую точку", "Pick the second point": "Укажите вторую точку", "Pick the third point": "Укажите третью точку", "Pick the start": "Укажите начало", "Pick the end": "Укажите конец", "Pick a point in between": "Укажите точку между ними",
   "Pick a corner: the mouse turns the polygon": "Укажите вершину: мышь поворачивает многоугольник", "Pick the middle of a side: the mouse turns the polygon": "Укажите середину стороны: мышь поворачивает многоугольник",
@@ -85,6 +85,7 @@ Object.assign(RU, {
   Length: "Длина", Angle: "Угол", Width: "Ширина", Height: "Высота", Diameter: "Диаметр", Sides: "Стороны", "Across flats": "Размер под ключ", Sweep: "Раствор", Count: "Количество", Spacing: "Шаг",
   "3-Point Rectangle": "Прямоугольник по трём точкам", "2-Point Circle": "Окружность по двум точкам", "3-Point Circle": "Окружность по трём точкам", "3-Point Arc": "Дуга по трём точкам", "Center Arc": "Дуга от центра", "Tangent Arc": "Касательная дуга", "Inscribed Polygon": "Многоугольник, вписанный в окружность", "Pick the end of a line or arc": "Выберите конец линии или дуги", "Pick where the arc ends": "Выберите, где кончается дуга", "Number of sides: double-click to change": "Число сторон: двойной щелчок, чтобы изменить", "A polygon has 3 to 64 sides": "У многоугольника от 3 до 64 сторон", "Move shape": "Перемещение фигуры", "Center Slot": "Паз от центра", "Circumscribed Polygon": "Многоугольник вокруг окружности",
   "Linear Pattern": "Линейный массив", "Circular Pattern": "Круговой массив", "Other forms": "Другие варианты", "Set shortcut…": "Назначить клавишу…", "Remove shortcut": "Убрать клавишу", "Keep on toolbar": "Держать на панели", "Let it make room": "Убрать из видимых",
+  Corner: "Вершина", "end face": "торец", "start face": "основание", face: "грань",
   "Hide from toolbar": "Скрыть с панели", Show: "Показать", "Reset toolbar": "Сбросить панель", Spline: "Сплайн", Dimension: "Размер", "That size is fixed already: shown as a reference": "Этот размер уже задан другими: показан как справочный",
 });
 export function t(s: string): string {

@@ -64,3 +64,4 @@
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
 | [0024](0024-document-units.md) | Единицы документа (`units`, `angle_units`, `decimals`, `doc_units`) меняют только окно; модель и инструменты в мм и градусах | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
+| [0026](0026-drawing-units-and-framed-fit.md) | Чертёж пишет размеры в единицах документа; «показать всё» вписывает модель в место, свободное от панелей; `hole_sizes` в `/api/app` | proposed |

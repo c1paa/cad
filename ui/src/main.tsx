@@ -248,13 +248,13 @@ function Handle() {
   // the value next to the arrow: double-click to type it, expressions and parameters work
   // in the document's units: a bare number typed here means them too
   const dim: U.Dim = /angle|taper/.test(h.param) ? "angle" : "length";
-  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? cur : +U.toUnit(+h.value, dim).toFixed(U.decimals());
+  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? U.shown(cur, dim) : U.fmt(+h.value, dim);
   const put = (x: string) => { typing.value = null; const v = U.typed(x, dim); if (v != null) C.change({ [h.param]: v }); };
   const at = [(b[0] + q[0]) / 2 + 14, (b[1] + q[1]) / 2 - 10];
   return (
     <>
     {typing.value == null
-      ? <div class="dimval handle" style={{ left: at[0] + "px", top: at[1] + "px" }} title={t("Double-click to edit")} onPointerDown={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); typing.value = String(shown); }}>{shown}</div>
+      ? <div class="dimval handle" style={{ left: at[0] + "px", top: at[1] + "px" }} title={t("Double-click to edit")} onPointerDown={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); typing.value = typeof cur === "string" ? cur : String(+U.toUnit(+h.value, dim).toFixed(U.decimals())); }}>{shown}</div>
       : <input class="dimin" list="params" style={{ left: at[0] + "px", top: at[1] + "px" }} value={typing.value} ref={x => { if (x && document.activeElement !== x) { x.focus(); x.select(); } }} onInput={e => (typing.value = e.currentTarget.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") put(typing.value ?? ""); if (e.key === "Escape") typing.value = null; }} onBlur={() => (typing.value = null)} />}
     <svg class="ov">
       <path d={`M${a}L${b}`} stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3" />

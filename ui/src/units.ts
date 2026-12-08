@@ -25,8 +25,12 @@ export const fmtPow = (v: number, p: 2 | 3, n = decimals()) => `${round(v / fact
 /** What a field shows for a stored value: numbers are mm or degrees, so they are converted; expressions stay as written. */
 export function shown(v: any, d?: Dim): string {
   if (v == null) return "";
-  if (!d || typeof v !== "number" || plain(d)) return String(v);
-  return `${round(toUnit(v, d), Math.max(decimals(), 4))} ${unit(d)}`;
+  if (!d) return String(v);
+  // defaults come as "1 mm" or "118 deg": in other units they are shown converted, like any stored number
+  const q = typeof v === "string" ? /^\s*(-?[\d.]+)\s*(mm|deg|°)?\s*$/.exec(v) : null;
+  if (q && (q[2] || !plain(d))) v = +q[1];
+  if (typeof v !== "number") return String(v);
+  return fmt(v, d);
 }
 /** What a field sends for what was typed: a bare number gets the chosen unit, so the document still reads it right. */
 export function typed(s: string, d?: Dim): any {

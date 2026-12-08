@@ -182,6 +182,8 @@ export async function undo(redo = false) {
   if (r) await refresh();
   return r;
 }
+/** A document's name as shown: the default name follows the language of the window, whichever language made it. */
+export const docName = (n?: string) => (n === "Untitled" || n === "Без имени" ? t("Untitled") : n ?? "");
 export async function newDoc() {
   const r = await run("doc_new", { name: t("Untitled"), doc: undefined });
   if (r) { await loadState(); show(r.doc); }

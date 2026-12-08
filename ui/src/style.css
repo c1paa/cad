@@ -294,6 +294,7 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .op-option { display: grid; place-items: center; flex: 1 1 0; min-width: 0; height: 35px; border: 1px solid var(--line); background: var(--pane-solid); }
 .op-option svg { width: min(25px, 100%); }
 .op-option:hover { background: var(--hov); }
+.op-option:focus-visible { outline: 1.5px dashed var(--dim); outline-offset: 2px; }
 .op-option[aria-pressed="true"] { border-color: var(--blue); background: var(--sel); box-shadow: inset 0 -2px var(--blue); }
 .extent-indicator { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .extent-indicator svg { flex: 0 0 20px; }
