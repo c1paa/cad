@@ -379,7 +379,7 @@ fn unknown(n: &str) -> String {
     // kept measurements of the document (decisions/0026)
     if let Some(m) = n.strip_prefix("m.") {
         let name = m.split('.').next().unwrap_or(m);
-        return format!("unknown parameter '{n}': there is no kept measurement '{name}'. Keep one with measure {{a, b, keep: \"{name}\"}}; measure_list lists them");
+        return format!("unknown parameter '{n}': there is no kept measurement '{name}'. Keep one with measure {{a, b, keep: \"{name}\"}}; params_set lists them");
     }
     match n.split_once('.') {
         Some((s, d)) => format!("unknown parameter '{n}': there is no sketch '{s}' with a dimension named '{d}'. Name a dimension with sketch_edit {{sketch: \"{s}\", set: {{\"c1\": {{\"name\": \"{d}\"}}}}}}; a sketch whose name has spaces is reached by its id, such as f3.{d}"),

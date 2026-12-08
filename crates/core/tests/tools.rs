@@ -1765,7 +1765,7 @@ fn kept_measurements_follow_the_model() {
     assert_eq!(r["use"], "m.t", "{r}");
     // a change of size changes the value
     a.ok("params_set", json!({"set": {"thick": 8}}));
-    let l = a.ok("measure_list", json!({}));
+    let l = a.ok("params_set", json!({}));
     assert_eq!(l["measurements"][0]["state"], "ok", "{l}");
     near(&l["measurements"][0]["value"], 8.0);
     // a parameter and a feature after the plate use it
@@ -1784,12 +1784,13 @@ fn kept_measurements_follow_the_model() {
     a.ok("measure", json!({"a": format!("{boss}.end"), "kind": "area", "keep": "top"}));
     a.ok("params_set", json!({"set": {"boss": 4}}));
     a.ok("feature_delete", json!({"features": [boss]}));
-    let l = a.ok("measure_list", json!({}));
+    let l = a.ok("params_set", json!({}));
     let top = l["measurements"].as_array().unwrap().iter().find(|m| m["name"] == "top").unwrap().clone();
     assert_eq!(top["state"], "lost", "{l}");
     near(&a.ok("measure", json!({}))["size"][2], 6.0);
     // bad names and removal
     assert!(a.err("measure", json!({"a": format!("{plate}.end"), "keep": "a.b"})).contains("cannot be a measurement name"));
-    a.ok("measure", json!({"remove": "top"}));
-    assert_eq!(a.ok("measure_list", json!({}))["measurements"].as_array().unwrap().len(), 1);
+    a.ok("params_set", json!({"set": {"m.top": null}}));
+    assert!(a.err("params_set", json!({"set": {"m.t": 3}})).contains("kept measurement"));
+    assert_eq!(a.ok("params_set", json!({}))["measurements"].as_array().unwrap().len(), 1);
 }

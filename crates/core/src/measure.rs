@@ -457,7 +457,7 @@ pub fn final_scope(view: &View, results: &HashMap<String, Arc<CompResult>>, scop
     s
 }
 
-/// The list the window and `measure_list` show.
+/// The list the window and `params_set` show.
 pub fn list(snap: &Snap, comp: Option<&str>) -> Vec<Value> {
     all_readings(&snap.view, &snap.results)
         .into_iter()
