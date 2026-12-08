@@ -1799,6 +1799,46 @@ impl<'a> Maker<'a> {
 
     /// Mirror images of entities about a line; each copy is tied to its original by symmetry,
     /// so it follows every change. Returns the new ids.
+    /// The axes of an ellipse as construction lines and its foci as construction points, tied to it with `major_axis`,
+    /// `minor_axis` and `focus` (FreeCAD's internal alignment; decisions/0047). Only what it does not have yet.
+    pub fn ellipse_axes(&mut self, id: &str) -> Result<Vec<String>, String> {
+        let v = self.ent_of(id)?;
+        if v["type"] != "ellipse" {
+            return Err(format!("'{id}' is a {}: ellipse_axes takes an ellipse", v["type"].as_str().unwrap_or("?")));
+        }
+        let (c, m, rb) = (self.xy(&v["c"], "c")?, self.xy(&v["m"], "m")?, self.num(&v["rb"], "rb")?);
+        let a = (m[0] - c[0]).hypot(m[1] - c[1]);
+        if a < 1e-9 {
+            return Err(format!("'{id}' has no major radius: move {id}.m away from {id}.c"));
+        }
+        let (e1, e2) = ([(m[0] - c[0]) / a, (m[1] - c[1]) / a], [-(m[1] - c[1]) / a, (m[0] - c[0]) / a]);
+        let at = |u: [f64; 2], k: f64| json!([c[0] + u[0] * k, c[1] + u[1] * k]);
+        let has = |s: &Self, ty: &str| s.cons.iter().filter(|x| x.1["type"] == ty && x.1["of"].get(1).and_then(|o| o.as_str()) == Some(id)).count();
+        let had = [has(self, "major_axis"), has(self, "minor_axis"), has(self, "focus")];
+        let f = (a * a - rb * rb).abs().sqrt();
+        let fa = if a >= rb { e1 } else { e2 };
+        // what to add, which count of existing ties makes it unneeded
+        let parts = [
+            ("major_axis", json!({"type": "line", "a": at(e1, -a), "b": at(e1, a), "construction": true}), had[0] >= 1),
+            ("minor_axis", json!({"type": "line", "a": at(e2, -rb), "b": at(e2, rb), "construction": true}), had[1] >= 1),
+            ("focus", json!({"type": "point", "p": at(fa, f), "construction": true}), had[2] >= 2),
+            ("focus", json!({"type": "point", "p": at(fa, -f), "construction": true}), had[2] >= 1),
+        ];
+        let mut made = vec![];
+        for (ty, ent, skip) in parts {
+            if skip {
+                continue;
+            }
+            let e = self.ent(ent);
+            self.con(ty, &[&e, id], None);
+            made.push(e);
+        }
+        if made.is_empty() {
+            return Err(format!("'{id}' has its axes and foci already"));
+        }
+        Ok(made)
+    }
+
     pub fn mirror(&mut self, ids: &[String], axis: &str) -> Result<Vec<String>, String> {
         let (a, b) = self.axis_pts(axis)?;
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -2875,5 +2915,37 @@ mod shapes {
             let (u, w) = (x * rot.cos() + y * rot.sin(), y * rot.cos() - x * rot.sin());
             assert!(((u / rx).powi(2) + (w / ry).powi(2) - 1.0).abs() < 1e-6, "{q:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod ellipse_axes {
+    use super::*;
+
+    #[test]
+    fn axes_and_foci_follow_the_ellipse() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [1, 2], "rx": 10, "ry": 6, "angle": 30})).unwrap()[0].clone();
+        let made = m.ellipse_axes(&e).unwrap();
+        assert_eq!(made.len(), 4);
+        assert!(m.ellipse_axes(&e).unwrap_err().contains("already"));
+        // stretch it: everything tied to it follows; the turn is the one freedom the shape leaves
+        let k = m.cons.iter().position(|c| c.1["type"] == "distance").unwrap();
+        m.cons[k].1["value"] = json!(13);
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved && r.dof == 1, "dof {} {:?}", r.dof, r.errors);
+        assert!(r.cons.iter().all(|c| c.problem.is_none()), "{:?}", r.cons);
+        let Curve::Ellipse { c, rx, ry, rot } = r.ent(&e).unwrap().curves[0] else { panic!() };
+        assert!((rx - 13.).abs() < 1e-6 && (ry - 6.).abs() < 1e-6);
+        let (u, w) = ([rot.cos(), rot.sin()], [-rot.sin(), rot.cos()]);
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+        let at = |d: [f64; 2], k: f64| [c[0] + d[0] * k, c[1] + d[1] * k];
+        let ends = |id: &str| [r.point(&format!("{id}.a")).unwrap(), r.point(&format!("{id}.b")).unwrap()];
+        let (maj, min) = (ends(&made[0]), ends(&made[1]));
+        assert!(near(maj[1], at(u, 13.)) && near(maj[0], at(u, -13.)), "{maj:?}");
+        assert!((near(min[1], at(w, 6.)) && near(min[0], at(w, -6.))) || (near(min[0], at(w, 6.)) && near(min[1], at(w, -6.))), "{min:?}");
+        let f = (13f64 * 13. - 36.).sqrt();
+        assert!(near(r.point(&made[2]).unwrap(), at(u, f)) && near(r.point(&made[3]).unwrap(), at(u, -f)));
     }
 }
