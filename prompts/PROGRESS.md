@@ -17,14 +17,14 @@
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
 | 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | merged | 1 |  |  | 194 теста; decisions 0046; окно вручную не проверено |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
-| 08 | solver-curves-ellipse |  | 06, 07 | merged | 0 |  |  | 204 теста; decisions 0047; бенчмарк не мерили, UI без изменений |
-| 09 | bspline-poles |  | 08 | merged | 0 |  |  | 213 тестов; decisions 0048; W 14→16 без замедления |
-| 10 | solver-sparse-large |  | 09 | merged | 0 |  |  | 216 тестов; decisions 0049; порог 60 переменных; 2000 отрезков: 221 с → 22–130 мс; бинарник +0,21 МБ |
+| 08 | solver-curves-ellipse | tenon/solver-curves | 06, 07 | merged | 0 |  |  | 204 теста; decisions 0047; бенчмарк не мерили, UI без изменений |
+| 09 | bspline-poles | tenon/bspline-poles | 08 | merged | 0 |  |  | 213 тестов; decisions 0048; W 14→16 без замедления |
+| 10 | solver-sparse-large | tenon/solver-sparse | 09 | merged | 0 |  |  | 216 тестов; decisions 0049; порог 60 переменных; 2000 отрезков: 221 с → 22–130 мс; бинарник +0,21 МБ |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | merged | 1 | 683bba8 | 171 passed | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
-| 15 | sketch-intersection-external |  | 09 | merged | 0 |  |  | 214 тестов; decisions 0050; окно вручную не проверено; эллиптические сечения приходят B-сплайнами |
+| 15 | sketch-intersection-external | tenon/sketch-intersection | 09 | merged | 0 |  |  | 214 тестов; decisions 0050; окно вручную не проверено; эллиптические сечения приходят B-сплайнами |
 | 16 | live-measurements | tenon/live-measurements | 11 | merged | 1 |  |  | 187 тестов; decisions 0026; measure_list убран, список/удаление через params_set |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
@@ -35,7 +35,7 @@
 
 | Когда | Коммит main | Результат |
 |---|---|---|
-| 2026-12-09 01:27 | (этот коммит) | ok: 09, 15, 10 — все 20 задач в main |
+| 2026-12-09 01:27 | cbb0fbf | ok (8ce2d5b..cbb0fbf): 09, 15, 10 — все 20 задач в main |
 | 2026-12-08 21:33 | 570861a | ok (34be81e..570861a): 16, 06, 08 |
 | 2026-12-08 20:19 | b77f538 | ok (4d39ea6..b77f538): 19, 04, 20 |
 | 2026-12-08 19:17 | bfb9758 | ok (0cba7c0..bfb9758): 17, 12 (пауза до сброса лимита) |
