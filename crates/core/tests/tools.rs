@@ -411,6 +411,38 @@ fn sketch_constraint_off_and_block() {
     assert_eq!(g["entities"]["e1"]["b"], json!([10.0, 0.0]), "{g}");
 }
 
+/// Split, rotate, scale and a fillet that keeps its corner (decisions/0046).
+#[test]
+fn sketch_split_rotate_scale() {
+    let a = A::new("sketchops");
+    a.ok("doc_new", json!({"name": "Ops"}));
+    a.ok("sketch", json!({"name": "S", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0]}]}));
+    a.ok("sketch_edit", json!({"sketch": "S", "constrain": [{"type": "horizontal", "of": ["e1"]}, {"type": "distance", "of": ["e1"], "value": 10}, {"type": "coincident", "of": ["e1.a", "o"]}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "split": {"entity": "e1", "at": [4, 0.5]}}));
+    assert_eq!(r["added"][0], json!(["e1", "e2"]), "{r}");
+    assert!(r["notes"][0].as_str().is_some_and(|n| n.contains("reference")), "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert_eq!(g["entities"]["e2"]["b"], json!([10.0, 0.0]), "{g}");
+    // a rectangle turned into a copy: two shapes, the copy free only to move
+    a.ok("sketch", json!({"name": "R", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "R", "rotate": {"entities": ["e1", "e2", "e3", "e4"], "center": [0, 0], "angle": 30, "copy": true}}));
+    assert_eq!(r["added"][0].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(r["dof"], 2, "{r}");
+    // in place about another point: the pin at the origin holds it, and the error says which constraint
+    let er = a.err("sketch_edit", json!({"sketch": "R", "rotate": {"entities": ["e1", "e2", "e3", "e4"], "center": [20, 10], "angle": 30}}));
+    assert!(er.contains("copy:true") && er.contains("coincident"), "{er}");
+    let r = a.ok("sketch_edit", json!({"sketch": "R", "scale": {"entities": ["e1", "e2", "e3", "e4"], "center": "o", "factor": 2}}));
+    assert_eq!(r["dof"], 2, "{r}");
+    near(&r["regions"][0]["area"], 3200.0);
+    // the corner of a fillet stays a point that its dimension still measures to
+    a.ok("sketch", json!({"name": "F", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "F", "fillet": [{"lines": ["e1", "e2"], "r": 5, "keep_corner": true}]}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "F"}));
+    let pts: Vec<&Value> = g["entities"].as_object().unwrap().values().filter(|e| e["type"] == "point").collect();
+    assert!(pts.iter().any(|p| p["p"] == json!([40.0, 0.0]) && p["construction"] == true), "{g}");
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {

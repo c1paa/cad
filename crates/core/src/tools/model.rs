@@ -414,7 +414,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         }
         for x in shapes_of(&a["fillet"]) {
             let l = x["lines"].as_array().filter(|l| l.len() == 2).ok_or("a sketch fillet needs 'lines': [e1, e2] and 'r'")?;
-            let id = m.fillet(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true)?;
+            let id = m.fillet_at(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true, x["keep_corner"] == true)?;
             m.made.push(vec![id]);
         }
         for x in shapes_of(&a["chamfer"]) {
@@ -444,6 +444,20 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         if let Some(x) = a["offset_curves"].as_object() {
             let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
             let made = m.offset(&ids, x.get("distance").ok_or("'offset_curves' needs 'distance'")?)?;
+            m.made.push(made);
+        }
+        for x in shapes_of(&a["split"]) {
+            let p = x["at"].as_array().filter(|p| p.len() == 2).ok_or("'split' needs 'entity' and 'at': [x, y], a point on the curve where it is cut")?;
+            let made = m.split(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
+            m.made.push(made);
+        }
+        for (k, x) in [("rotate", &a["rotate"]), ("scale", &a["scale"])] {
+            let Some(x) = x.as_object() else { continue };
+            let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            let center = x.get("center").cloned().unwrap_or(json!("o"));
+            let copy = x.get("copy") == Some(&json!(true));
+            let n = |f: &str| x.get(f).ok_or(format!("'{k}' needs '{f}'")).and_then(|v| sc.num(v).map_err(|e| format!("'{k}.{f}': {e}")));
+            let made = if k == "rotate" { m.rotate(&ids, &center, n("angle")?, copy)? } else { m.scale(&ids, &center, n("factor")?, copy)? };
             m.made.push(made);
         }
         for x in shapes_of(&a["trim"]) {
@@ -501,6 +515,9 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         // named dimensions of this sketch are read with their new values (s1.height = s1.width*2)
         let sc = v.scope_with(Some((&f.id, &m.cons)));
         let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, pull.as_ref().map(|x| (x.0.as_str(), x.1)))?;
+        if let Some(e) = m.pulled_back(&r).filter(|_| a["force"].as_bool() != Some(true)) {
+            return Err(e);
+        }
         if !r.solved && a["force"].as_bool() != Some(true) {
             return Err(format!("the change was not made, the sketch could not be solved: {}", r.errors.join("; ")));
         }
@@ -511,7 +528,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             sets.push(set(&f.id, &format!("c.{k}"), Value::Null));
         }
         store_sketch(&mut sets, &f.id, &m.ents, &m.cons, &r);
-        Ok((sets, (m.made.clone(), cids, dropped, (fixed, unfixed), r.held.clone())))
+        Ok((sets, (m.made.clone(), cids, dropped, (fixed, unfixed), (r.held.clone(), m.notes.clone()))))
     })?;
     let _: Option<Tx> = tx;
     let r = snap.result(&f0.comp)?;
@@ -525,8 +542,12 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     if a["remove_redundant"] == true {
         o["removed"] = json!(dropped);
     }
+    let (held, notes) = held;
     if let Some(h) = held {
         o["held"] = json!(h);
+    }
+    if !notes.is_empty() {
+        o["notes"] = json!(notes);
     }
     if fix_what.is_some() {
         o["fixed"] = json!(fixed);
@@ -895,8 +916,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "sketch_edit", group: "modelling",
-        doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round or cut corners, trim and extend lines, mirror or offset entities, or drag a point. Everything is solved together; when that fails nothing changes.",
-        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'; in 'of', $1 is the first entity of the first shape added in this same call, $1.2 its second, $1.a or $1.2.b a point; one undo step"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field; {\"c3\": {\"name\": \"width\"}} names a dimension for expressions (s1.width), renaming it rewrites the expressions that use it","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"chamfer":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], d:2, d2}]: cuts a corner with a line"},"extend":{"description":"{entity:\"e1\", at:[x,y]}: extends the end near 'at' to the next curve"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}; point \"g:<shape>\" moves a whole slot, polygon or rectangle by to:[dx,dy]; 'held' explains a blocked one"},"sides":{"type":"object","description":"{shape:\"g3\", n:8}: a polygon gets another number of sides, keeping centre, size and first side direction"},"define":{"type":"boolean","description":"constrain what is still free, moving nothing: coincident ends, horizontal and vertical lines, sizes, positions from the origin"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"pattern":{"type":"object","description":"{kind:linear|circular, entities:[ids], count, dx, dy (spacing of linear) | angle (360 spreads round), center (point id or o)}: copies of lines, arcs, circles and points that follow the originals"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; positive grows a closed outline"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"},"fix":{"description":"true, or a list of \"near\" and \"hv\": adds a coincident for each pair in 'analysis.near' and horizontal or vertical for each line in 'analysis.almost_hv'; one undo step; reply: 'fixed', 'not_fixed'"},"remove_redundant":{"type":"boolean","description":"remove the redundant constraints in 'suggest'; nothing moves; refused when one of them conflicts"}}"#,
+        doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round or cut corners, trim, extend and split curves, mirror, offset, rotate or scale entities, or drag a point. Everything is solved together; when that fails nothing changes.",
+        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'; in 'of', $1 is the first entity of the first shape added in this same call, $1.2 its second, $1.a or $1.2.b a point; one undo step"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field; {\"c3\": {\"name\": \"width\"}} names a dimension for expressions (s1.width), renaming it rewrites the expressions that use it","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3, keep_corner}]; keep_corner leaves the corner as a point"},"chamfer":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], d:2, d2}]: cuts a corner with a line"},"extend":{"description":"{entity:\"e1\", at:[x,y]}: extends the end near 'at' to the next curve"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between crossings around that point"},"split":{"description":"{entity, at:[x,y]}: cuts a line, arc or circle (into 2 arcs) there; halves joined, constraints follow; see 'notes'"},"rotate":{"type":"object","description":"{entities:[ids|shape g3], center:o|point id|[x,y], angle:deg ccw, copy:true keeps originals}; in place, constraints to the rest must still hold"},"scale":{"type":"object","description":"as rotate with factor; numeric sizes scale"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}; point \"g:<shape>\" moves a whole slot, polygon or rectangle by to:[dx,dy]; 'held' explains a blocked one"},"sides":{"type":"object","description":"{shape:\"g3\", n:8}: a polygon gets another number of sides, keeping centre, size and first side direction"},"define":{"type":"boolean","description":"constrain what is still free, moving nothing: coincident ends, horizontal and vertical lines, sizes, positions from the origin"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"pattern":{"type":"object","description":"{kind:linear|circular, entities:[ids], count, dx, dy (spacing of linear) | angle (360 spreads round), center (point id or o)}: copies of lines, arcs, circles and points that follow the originals"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; positive grows a closed outline"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"},"fix":{"description":"true, or a list of \"near\" and \"hv\": adds a coincident for each pair in 'analysis.near' and horizontal or vertical for each line in 'analysis.almost_hv'; one undo step; reply: 'fixed', 'not_fixed'"},"remove_redundant":{"type":"boolean","description":"remove the redundant constraints in 'suggest'; nothing moves; refused when one of them conflicts"}}"#,
         required: &["sketch"], read: false, run: sketch_edit,
     },
     Tool { name: "sketch_get", group: "modelling", doc: "Everything in a sketch: entities, constraints, coordinate frame, regions, freedom, and 'analysis': open ends (with the nearest other end), ends that almost meet ('near'), lines almost horizontal or vertical, curves with no size.", props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"}}"#, required: &["sketch"], read: true, run: sketch_get },

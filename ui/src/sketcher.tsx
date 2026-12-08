@@ -18,7 +18,7 @@ const cur = signal<{ p: P; snap: any } | null>(null);
 const editing = signal<{ id: string | null; x: number; y: number; make?: any; value: string } | null>(null);
 /** Numbers typed while a shape is drawn: field -> text, and which field the next digit goes to. */
 const typed = signal<{ v: Record<string, string>; i: number }>({ v: {}, i: 0 });
-const polySides = signal(6), patCount = signal(3), ringCount = signal(6);
+const polySides = signal(6), patCount = signal(3), ringCount = signal(6), keepCorner = signal(false);
 /** the constraint with a problem under the pointer: its whole group lights up, the one to remove stands out */
 const conHover = signal<string | null>(null);
 /** constraints that depend on the given one (the solver's groups) and which of them it suggests removing */
@@ -84,7 +84,7 @@ const HINTS: Record<string, string[]> = {
   polygon: ["Pick the centre", "Pick a corner: the mouse turns the polygon"], polygonf: ["Pick the centre", "Pick the middle of a side: the mouse turns the polygon"],
   slot: ["Pick the first centre", "Pick the second centre", "Pick the width"], cslot: ["Pick the centre", "Pick an end", "Pick the width"], spline: ["Pick the first point", "Click on, Enter or double-click to finish"],
   spoint: ["Pick where it goes"], text: ["Pick where it goes"], sfillet: ["Pick two lines that share a corner"], schamfer: ["Pick two lines that share a corner"], extend: ["Click a line near the end to lengthen"],
-  trim: ["Click the piece to remove"], project: ["Pick an edge of the model"], dimension: ["Select geometry to dimension"],
+  trim: ["Click the piece to remove"], ssplit: ["Click a line, arc or circle where to split it"], srotate: ["Click the centre to rotate about"], sscale: ["Click the centre to scale from"], project: ["Pick an edge of the model"], dimension: ["Select geometry to dimension"],
   patl: ["Pick where the row starts", "Pick the distance between copies, Enter to repeat"], patc: ["Pick the centre: a point or the origin", "Click or press Enter to repeat"],
 };
 function stageHint(tool: string, n: number) {
@@ -97,7 +97,7 @@ export function setTool(tool: string) {
   pts.value = []; snaps.value = []; boxSel.value = null; noTyping();
   if (CONS[tool]) { hint.value = t(CONS[tool].hint); return; } // what is selected stays: it is the first pick
   hint.value = stageHint(tool, 0);
-  if (tool !== "select" && !tool.startsWith("pat")) skSel.value = [];
+  if (tool !== "select" && !tool.startsWith("pat") && tool !== "srotate" && tool !== "sscale") skSel.value = [];
 }
 
 /** Applies a constraint to what is selected. */
@@ -417,7 +417,7 @@ export function SketchLayer() {
       if (l.length < 2) { skSel.value = l; return; }
       skSel.value = [];
       // a dialog of our own: the native window has no prompt()
-      S.dialog.value = { kind: "ask", title: t("Fillet"), label: t("Radius"), value: "3", ok: (r: string) => r && edit({ fillet: [{ lines: l, r: isNaN(+r) ? r : +r }] }, t("Fillet")) };
+      S.dialog.value = { kind: "ask", title: t("Fillet"), label: t("Radius"), value: "3", check: t("Keep corner"), checked: keepCorner.value, ok: (r: string, k: boolean) => { keepCorner.value = k; return r && edit({ fillet: [{ lines: l, r: isNaN(+r) ? r : +r, ...(k ? { keep_corner: true } : {}) }] }, t("Fillet")); } };
       return;
     }
     if (tool === "schamfer") {
@@ -431,6 +431,17 @@ export function SketchLayer() {
     if (tool === "extend" && s?.ent) { await edit({ extend: { entity: s.ref, at: R(p) } }, t("Extend")); return; }
     if (tool === "project") { const m = modelEdge(e); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: S.asRef(m), construction: false }] }, t("Project")); return; }
     if (tool === "trim" && s?.ent) await edit({ trim: { entity: s.ref, at: R(p) } }, t("Trim"));
+    if (tool === "ssplit" && s?.ent) { if (["line", "arc", "circle"].includes(s.ent.type)) await edit({ split: { entity: s.ent.id, at: R(p) } }, t("Split")); return; }
+    if (tool === "srotate" || tool === "sscale") {
+      // the centre: a point under the pointer, or the place clicked; then the angle or factor from the keyboard
+      const l = entsOf(skSel.value), center = s && (s.ref.includes(".") || s.ref === "o" || s.ent?.type === "point") ? s.ref : R(p), rot = tool === "srotate";
+      if (!l.length) { setTool("select"); return; }
+      S.dialog.value = { kind: "ask", title: t(rot ? "Rotate" : "Scale"), label: t(rot ? "Angle" : "Factor"), value: rot ? "90" : "2", check: t("Copy"), checked: false, ok: async (x: string, copy: boolean) => {
+        if (!x) return;
+        const n = isNaN(+x) ? x : +x;
+        if (await edit({ [rot ? "rotate" : "scale"]: { entities: l, center, [rot ? "angle" : "factor"]: n, ...(copy ? { copy: true } : {}) } }, t(rot ? "Rotate" : "Scale"))) { skSel.value = []; setTool("select"); }
+      } };
+    }
   }
   /** What is selected by a box: dragged to the right, what lies wholly inside; to the left, whatever it touches. */
   function selectInBox(b: { a: [number, number]; b: [number, number] }, add: boolean) {
@@ -777,6 +788,12 @@ export async function mirrorSel() {
   if (await edit({ mirror: { entities: l, about: last } }, t("Mirror"))) skSel.value = [];
 }
 /** Copies of the selected curves at a distance that becomes a dimension. */
+/** Rotate or scale what is selected: the next click picks the centre. */
+export function moveSel(tool: "srotate" | "sscale") {
+  if (!entsOf(skSel.value).length) { S.toast(t("Select what to rotate or scale first")); return; }
+  setTool(tool);
+}
+
 export function offsetSel() {
   const l = entsOf(skSel.value);
   if (!l.length) { S.toast(t("Select lines, arcs or circles")); return; }
