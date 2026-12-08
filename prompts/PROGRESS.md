@@ -26,7 +26,7 @@
 | 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
-| 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | verifying | 2 |  |  | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
+| 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | merged | 2 | 016648b | 169 passed | DONE 9cb30b5 (попытка 2: конфликт model.rs решён агентом), decisions 0024 |
 | 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | tenon/modeled-threads | 13 | running | 1 |  |  |  |
@@ -99,3 +99,4 @@
 - 2026-12-08 13:39 — Пуш main в origin: 0cba7c0 (18, 02, 14); теги plan/* отправлены; строки пушей перенесены в свою таблицу
 - 2026-12-08 13:45 — 17: отчёт DONE (9cb30b5), свежий main влит без конфликтов, идёт проверка
 - 2026-12-08 13:45 — 20: запущен (t20)
+- 2026-12-08 13:49 — 17: влит (016648b), тег plan/17-expr-rename
