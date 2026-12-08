@@ -126,7 +126,7 @@ function apply(vp: Viewport, a: Anim, s: State, frames: Record<string, number[]>
   const b = vp.box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-40, -40, -10), new THREE.Vector3(40, 40, 30)) : vp.box;
   if (s.target) vp.target.set(s.target[0], s.target[1], s.target[2]); else b.getCenter(vp.target);
   // a fitted view leaves room for the parts taken apart
-  vp.half = s.size ? s.size / 2 : vp.halfFor(b, q) * (1 + Math.min(1.5, (s.explode ?? 0) * 0.6));
+  vp.half = s.size ? s.size / 2 : vp.halfFor(b, q, false) * (1 + Math.min(1.5, (s.explode ?? 0) * 0.6));
   if (frames && s.motion != null) vp.pose(motionAt(frames, s.motion)); else if (vp.posed) vp.pose(null);
   const ev = a.explode_view && S.doc.value?.explodes?.find(x => x.name === a.explode_view);
   if (ev && s.step != null) vp.explodeBy(explodeOffsets(ev.steps, s.step)); else vp.explode(s.explode ?? 0);

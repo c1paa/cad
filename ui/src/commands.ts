@@ -217,7 +217,7 @@ export function finishSketch() {
   const k = S.sketching.value;
   S.sketching.value = null; S.override.value = null; S.tab.value = "Solid"; hint.value = "";
   const v = vp.value;
-  if (v && k) { v.look([1, -1, 0.8], [0, 0, 1]); S.sel.value = [{ kind: "sketch", ref: k.id, comp: S.active.value.comp, path: S.active.value.path }]; }
+  if (v && k) { v.lookFit([1, -1, 0.8], [0, 0, 1], true, sketchBox(v, k.id)); S.sel.value = [{ kind: "sketch", ref: k.id, comp: S.active.value.comp, path: S.active.value.path }]; }
 }
 export function startMeasure() { endCommand(); S.cmd.value = { kind: "measure", picks: [] }; hint.value = t("Select") + "…"; measure(S.sel.value); }
 export async function measure(l: Sel[]) {

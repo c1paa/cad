@@ -165,17 +165,55 @@ export class Viewport {
   lookAt(f: Frame, smooth = true, fit?: THREE.Box3) {
     const q = Viewport.quat(f.z, f.y);
     const b = fit && !fit.isEmpty() ? fit : null;
-    this.to(q, b ? b.getCenter(new THREE.Vector3()) : V(f.o), b ? this.halfFor(b, q) : this.half, smooth);
+    if (!b) { this.to(q, V(f.o), this.half, smooth); return; }
+    const h = this.halfFor(b, q);
+    this.to(q, this.framed(b.getCenter(new THREE.Vector3()), q, h), h, smooth);
   }
-  halfFor(b: THREE.Box3, q: THREE.Quaternion) {
+  /** Pixels the overlay panels cover along each edge of the view, so fitting keeps the model in the free part. */
+  insets() {
+    const host = this.el.parentElement, r0 = this.el.getBoundingClientRect(), o = { l: 0, r: 0, t: 0, b: 0 };
+    if (!host || !r0.width) return o;
+    const side = (sel: string, f: (r: DOMRect) => void) => host.querySelectorAll(sel).forEach(e => { const r = (e as HTMLElement).getBoundingClientRect(); if (r.width && r.height) f(r); });
+    side(":scope > .browser:not(.collapsed), :scope > * > .browser:not(.collapsed)", r => (o.l = Math.max(o.l, r.right - r0.left)));
+    side(":scope .pane.dlg, :scope > .nav, :scope > .cube", r => (o.r = Math.max(o.r, r0.right - r.left)));
+    side(":scope > .time", r => (o.b = Math.max(o.b, r0.bottom - r.top)));
+    const cap = (v: number, n: number) => Math.min(v, n * 0.3);
+    return { l: cap(o.l, this.w), r: cap(o.r, this.w), t: 0, b: cap(o.b, this.h) };
+  }
+  /** The target that puts point c in the middle of the free area for a view of the given half-height. */
+  private framed(c: THREE.Vector3, q: THREE.Quaternion, half: number) {
+    const i = this.insets(), k = (2 * half) / this.h;
+    return c.clone()
+      .addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(q), -((i.l - i.r) / 2) * k)
+      .addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(q), -((i.b - i.t) / 2) * k);
+  }
+  halfFor(b: THREE.Box3, q: THREE.Quaternion, free = true) {
     const inv = q.clone().invert(), s = new THREE.Box3(), c = b.getCenter(new THREE.Vector3());
     for (let i = 0; i < 8; i++) s.expandByPoint(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c).applyQuaternion(inv));
     const z = s.getSize(new THREE.Vector3());
-    return Math.max(z.y / 2, (z.x / 2) / (this.w / this.h), 0.5) * 1.35;
+    if (!free) return Math.max(z.y / 2, (z.x / 2) / (this.w / this.h), 0.5) * 1.35;
+    const i = this.insets(), fw = Math.max(1, this.w - i.l - i.r), fh = Math.max(1, this.h - i.t - i.b);
+    return Math.max((z.y / 2) * (this.h / fh), (z.x / 2) * (this.h / fw), 0.5) * 1.18;
+  }
+  /** Whether every corner of the box is on screen now. */
+  inView(b: THREE.Box3) {
+    const c = this.camera();
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).project(c);
+      if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1) return false;
+    }
+    return true;
+  }
+  /** Turn to a direction and fit the whole model in one move. */
+  lookFit(dir: V3, up: V3, smooth = true, also?: THREE.Box3) {
+    const u = this.box.clone(); if (also && !also.isEmpty()) u.union(also);
+    const q = Viewport.quat(dir, up), b = u.isEmpty() ? new THREE.Box3(new THREE.Vector3(-40, -40, -10), new THREE.Vector3(40, 40, 30)) : u, h = this.halfFor(b, q);
+    this.to(q, this.framed(b.getCenter(new THREE.Vector3()), q, h), h, smooth);
   }
   fit(smooth = true, b = this.box) {
     if (b.isEmpty()) b = new THREE.Box3(new THREE.Vector3(-40, -40, -10), new THREE.Vector3(40, 40, 30));
-    this.to(this.q.clone(), b.getCenter(new THREE.Vector3()), this.halfFor(b, this.q), smooth);
+    const h = this.halfFor(b, this.q);
+    this.to(this.q.clone(), this.framed(b.getCenter(new THREE.Vector3()), this.q, h), h, smooth);
   }
   /** The point the view turns about while a turn lasts (decisions/0025); null turns about the target. */
   pivot: THREE.Vector3 | null = null;
@@ -373,7 +411,12 @@ export class Viewport {
     if (o.wantOrigin || o.hidden["origin"] === false) for (const [id, f] of Object.entries(ORIGIN)) this.datum({ id, comp: o.active.comp, path: o.active.path, d: { plane: f }, xf: this.xfOf(o.active.path) }, base++, true);
     // old meshes that nobody shows any more
     if (this.cache.size > 400) { const live = new Set(this.items.map(i => i.body.mesh)); for (const [k, g] of this.cache) if (!live.has(k)) { g.geo.dispose(); g.edges.dispose(); this.cache.delete(k); } }
-    if (first) { this.seen = !this.box.isEmpty(); if (this.seen || !this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); } }
+    if (first) {
+      this.seen = !this.box.isEmpty();
+      // The first solid of a session made while working (an extrude preview) keeps the user's view when it is already in sight.
+      if (!this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); }
+      else if (this.seen && !this.inView(this.box)) this.fit(true);
+    }
     if (this.posed) this.pose(this.posed);
     if (this.exploded) this.explode(this.exploded);
     this.built++;
