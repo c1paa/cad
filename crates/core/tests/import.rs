@@ -147,6 +147,60 @@ fn freecad_ellipses() {
     assert!(d(xy("e2", "b"), m) < 1e-6, "{s}");
 }
 
+/// A B-spline with its poles on construction circles, a weight and a line along its start (decisions/0048).
+#[test]
+fn freecad_bspline_poles() {
+    let a = A::new("fcb");
+    let poles = [[0., 0.], [3., 4.], [7., 5.], [10., 1.], [14., 2.]];
+    let g = |t: &str, x: String, c: bool| format!("<Geometry type=\"Part::Geom{t}\">{x}<Construction value=\"{}\"/></Geometry>", c as i32);
+    let mut geo = vec![g(
+        "BSplineCurve",
+        format!(
+            "<BSplineCurve PolesCount=\"5\" KnotsCount=\"3\" Degree=\"3\" IsPeriodic=\"0\">{}<Knot Value=\"0\" Mult=\"4\"/><Knot Value=\"0.5\" Mult=\"1\"/><Knot Value=\"1\" Mult=\"4\"/></BSplineCurve>",
+            poles.iter().map(|p| format!("<Pole X=\"{}\" Y=\"{}\" Z=\"0\" Weight=\"1\"/>", p[0], p[1])).collect::<String>()
+        ),
+        false,
+    )];
+    for p in poles {
+        geo.push(g("Circle", format!("<Circle CenterX=\"{}\" CenterY=\"{}\" CenterZ=\"0\" NormalX=\"0\" NormalY=\"0\" NormalZ=\"1\" Radius=\"1\"/>", p[0], p[1]), true));
+    }
+    geo.push(g("LineSegment", "<LineSegment StartX=\"-3\" StartY=\"-4\" StartZ=\"0\" EndX=\"0\" EndY=\"0\" EndZ=\"0\"/>".into(), false));
+    let con = |t: i32, f: i32, fp: i32, s: i32, sp: i32, ia: i32, k: i32| format!("<Constrain Name=\"\" Type=\"{t}\" InternalAlignmentType=\"{ia}\" InternalAlignmentIndex=\"{k}\" Value=\"1\" First=\"{f}\" FirstPos=\"{fp}\" Second=\"{s}\" SecondPos=\"{sp}\" Third=\"-2000\" ThirdPos=\"0\" IsDriving=\"1\" IsActive=\"1\"/>");
+    let mut cons: Vec<String> = (0..5).map(|k| con(15, k + 1, 3, 0, 0, 9, k)).collect();
+    cons.push(con(19, 1, 0, -2000, 0, 0, -1));
+    cons.push(con(5, 6, 2, 0, 1, 0, -1));
+    let prop = |n: &str, x: &str| format!("<Property name=\"{n}\" type=\"x\">{x}</Property>");
+    let xml = format!(
+        "<?xml version='1.0'?><Document><Objects><Object type=\"Sketcher::SketchObject\" name=\"Sketch\"/></Objects><ObjectData><Object name=\"Sketch\"><Properties>{}{}{}</Properties></Object></ObjectData></Document>",
+        prop("Geometry", &format!("<GeometryList>{}</GeometryList>", geo.join(""))),
+        prop("Constraints", &format!("<ConstraintList>{}</ConstraintList>", cons.join(""))),
+        prop("Placement", "<PropertyPlacement Px=\"0\" Py=\"0\" Pz=\"0\" Q0=\"0\" Q1=\"0\" Q2=\"0\" Q3=\"1\"/>"),
+    );
+    let p = a.dir.join("bspline.FCStd");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+    z.start_file("Document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(xml.as_bytes()).unwrap();
+    z.finish().unwrap();
+    let r = a.ok("import_file", json!({"path": p, "new_doc": true}));
+    assert!(r["lost_constraints"].as_object().is_none_or(|l| l.is_empty()), "{r}");
+    assert!(r["notes"].to_string().contains("1 weight constraints are kept as fixed weights"), "{r}");
+    let s = a.ok("sketch_get", json!({"sketch": "Sketch"}));
+    let types: Vec<&str> = s["constraints"].as_object().unwrap().values().filter_map(|c| c["type"].as_str()).collect();
+    assert_eq!(types, ["coincident", "coincident", "coincident", "coincident", "coincident", "coincident", "tangent"], "{s}");
+    assert!(s["constraints"].as_object().unwrap().values().all(|c| c["problem"].is_null()), "{s}");
+    assert_eq!(s["entities"]["e1"]["free_poles"], json!(true), "{s}");
+    // the circle of the second pole is dragged: the pole follows, and the line turns to stay along the first leg
+    let r = a.ok("sketch_edit", json!({"sketch": "Sketch", "drag": {"point": "e3.c", "to": [1, 5]}}));
+    assert!(r["errors"].as_array().is_none_or(|e| e.is_empty()), "{r}");
+    let s = a.ok("sketch_get", json!({"sketch": "Sketch"}));
+    let xy = |v: &Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
+    let (p0, p1, c) = (xy(&s["entities"]["e1"]["poles"][0]), xy(&s["entities"]["e1"]["poles"][1]), xy(&s["entities"]["e3"]["c"]));
+    assert!((p1[0] - c[0]).hypot(p1[1] - c[1]) < 1e-6 && p1[0] < 2.5, "{s}");
+    let (la, lb) = (xy(&s["entities"]["e7"]["a"]), xy(&s["entities"]["e7"]["b"]));
+    let (u, w) = ([lb[0] - la[0], lb[1] - la[1]], [p1[0] - p0[0], p1[1] - p0[1]]);
+    assert!((u[0] * w[1] - u[1] * w[0]).abs() / (u[0].hypot(u[1]) * w[0].hypot(w[1])) < 1e-6, "{s}");
+}
+
 #[test]
 fn fusion_timeline() {
     let a = A::new("f3");
