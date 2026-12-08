@@ -25,7 +25,7 @@
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | running | 1 |  |  |  |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
-| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | verifying | 2 |  |  | DONE a787edf после слияния с 13; decisions 0021 |
+| 14 | drawing-balloons-centerlines | tenon/drawing-balloons | — | merged | 2 | d4eb0de | 162 passed | DONE a787edf после слияния с 13; decisions 0021 |
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | fixing | 2 |  |  | DONE 649d5ef, decisions 0024; конфликт в tools/model.rs с main |
@@ -94,3 +94,4 @@
 - 2026-12-08 08:38 — 17: отчёт DONE (649d5ef); при слиянии main конфликт в crates/core/src/tools/model.rs — слияние отменено, отправлено t17 (попытка 2)
 - 2026-12-08 08:39 — Пауза по просьбе человека (лимиты): остановлены агенты 04, 12, 16, 17 и проверка 14; продолжить после обновления лимитов
 - 2026-12-08 13:07 — Продолжение после паузы: проверка 14 запущена заново; агенты 04, 12, 16, 17 возобновлены
+- 2026-12-08 13:39 — 14: влит (d4eb0de), тег plan/14-drawing-balloons-centerlines
