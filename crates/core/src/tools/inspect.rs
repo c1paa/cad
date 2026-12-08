@@ -660,8 +660,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "measure", group: "inspect",
-        doc: "No a, b: size, volume, area, centre of mass, mass of a component. With a: one body, face, edge or point. With a and b: distance, closest points, angle.",
-        props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance of a"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"like a"},"b_instance":{"type":"string","description":"instance of b, if different"},"keep":{"type":"string","description":"save live as m.<name> (measure_list)"}}"#, required: &[], read: false, run: measure,
+        doc: "No a, b: size, volume, area, centre of mass, mass of a component. With a: body, face, edge or point. With a, b: distance, closest points, angle. keep: live m.<name>.",
+        props: r#"{"doc":null,"component":null,"instance":{"type":"string","description":"instance of a"},"a":{"description":"reference, body id or [x,y,z]"},"b":{"description":"like a"},"b_instance":{"type":"string","description":"instance of b"},"keep":{"type":"string"}}"#, required: &[], read: false, run: measure,
     },
     Tool {
         name: "require", group: "inspect",
