@@ -227,6 +227,7 @@ export async function measure(l: Sel[]) {
   const a: any = { a: S.asRef(g[0]) };
   if (g[0].path) a.instance = g[0].path; else a.component = g[0].comp;
   if (g[1]) { a.b = S.asRef(g[1]); if (g[1].path && g[1].path !== g[0].path) a.b_instance = g[1].path; }
+  S.cmd.value = { ...S.cmd.value, args: a };
   S.measured.value = await S.run("measure", a, true);
 }
 /** Strength: faces for supports and loads are clicked in the view. */

@@ -376,6 +376,11 @@ pub fn is_name(n: &str) -> bool {
 }
 
 fn unknown(n: &str) -> String {
+    // kept measurements of the document (decisions/0026)
+    if let Some(m) = n.strip_prefix("m.") {
+        let name = m.split('.').next().unwrap_or(m);
+        return format!("unknown parameter '{n}': there is no kept measurement '{name}'. Keep one with measure {{a, b, keep: \"{name}\"}}; params_set lists them");
+    }
     match n.split_once('.') {
         Some((s, d)) => format!("unknown parameter '{n}': there is no sketch '{s}' with a dimension named '{d}'. Name a dimension with sketch_edit {{sketch: \"{s}\", set: {{\"c1\": {{\"name\": \"{d}\"}}}}}}; a sketch whose name has spaces is reached by its id, such as f3.{d}"),
         None => format!("unknown parameter '{n}'"),
@@ -386,12 +391,14 @@ fn unknown(n: &str) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub vals: BTreeMap<String, Result<f64, String>>,
+    /// the definitions it was made from, so that a scope with more names can be made from it
+    pub defs: Vec<(String, String)>,
 }
 
 impl Scope {
     pub fn new(defs: &[(String, String)]) -> Scope {
         let map: HashMap<&str, &str> = defs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-        let mut s = Scope::default();
+        let mut s = Scope { defs: defs.to_vec(), ..Default::default() };
         for (n, _) in defs {
             let mut stack = vec![];
             let _ = s.resolve(n, &map, &mut stack);
@@ -461,6 +468,7 @@ mod tests {
     fn errors_are_readable() {
         assert!(e("a").unwrap_err().contains("circle"));
         assert!(e("nope + 1").unwrap_err().contains("unknown parameter 'nope'"));
+        assert!(e("m.gap * 2").unwrap_err().contains("no kept measurement 'gap'"));
         assert!(e("1 parsec").unwrap_err().contains("unknown unit"));
         assert!(e("1/0").is_err());
     }

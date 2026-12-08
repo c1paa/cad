@@ -7,6 +7,7 @@ pub mod catalog;
 mod docs;
 mod extend;
 mod inspect;
+mod measures;
 mod model;
 pub mod query;
 mod scene;

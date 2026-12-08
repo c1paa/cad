@@ -349,6 +349,11 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
     </>
   );
 }
+/** Value of a kept measurement with its unit: 12.5 mm, 30°, [1, 2, 3] mm. */
+const measureText = (m: S.Meas) => {
+  const u = m.unit === "deg" ? "°" : m.unit === "mm2" ? " mm²" : m.unit === "mm3" ? " mm³" : " " + (m.unit ?? "mm");
+  return Array.isArray(m.value) ? m.value.map(x => num(x, 2)).join(", ") + u : m.value != null ? num(m.value, 2) + u : "";
+};
 const isSel = (k: Sel["kind"], ref: string, path: string) => S.sel.value.some(s => s.kind === k && s.ref === ref && s.path === path);
 const pickRow = (s: Sel) => (e: MouseEvent) => { const on = S.sel.value.some(x => S.same(x, s)); if (C.commandPick(s, 0, 0)) return; S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(x => !S.same(x, s)) : [...S.sel.value, s]) : [s]; };
 
@@ -364,6 +369,10 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
       ))} />}
       {Object.keys(c.sketches).length > 0 && <Row d={d + 1} k={path + c.id + "s"} icon="folder" name={t("Sketches")} sub={() => c.features.filter(f => f.type === "sketch").map(f => <Row d={d + 2} k={f.id} icon="sketch" name={f.name} on={isSel("sketch", f.id, path)} eye={!(h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id))} onEye={() => { const cur = h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id); S.hiddenItems.value = { ...h, ["s:" + f.id]: !cur }; }} onClick={pickRow({ kind: "sketch", ref: f.id, comp: c.id, path })} onDbl={() => { if (act) C.editSketch(f.id); }} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
       {Object.keys(c.datums).length > 0 && <Row d={d + 1} k={path + c.id + "d"} icon="folder" name={t("Planes")} sub={() => c.features.filter(f => c.datums[f.id]).map(f => <Row d={d + 2} k={f.id} icon={f.type} name={f.name} on={isSel("plane", f.id, path)} eye={!h["s:" + f.id]} onEye={() => S.toggleHidden("s:" + f.id)} onClick={pickRow({ kind: "plane", ref: f.id, comp: c.id, path, info: c.datums[f.id] })} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
+      {!inst && (doc.measurements ?? []).some(m => m.component === c.id) && <Row d={d + 1} k={path + c.id + "m"} icon="folder" name={t("Measurements")} sub={() => (doc.measurements ?? []).filter(m => m.component === c.id).map(m => <Row d={d + 2} k={m.id} icon="measure" name={m.name}
+        badge={m.state === "ok" ? <span class="badge" title={m.use + (m.warnings?.length ? "\n" + m.warnings.join("\n") : "")}>{measureText(m)}</span> : <span style={{ color: m.state === "lost" ? "var(--warn)" : "var(--err)" }} title={m.error}>{t(m.state === "lost" ? "Lost" : "Error")} <Icon n="warn" size={14} /></span>}
+        on={S.shownMeasure.value === m.id} onClick={() => (S.shownMeasure.value = S.shownMeasure.value === m.id ? null : m.id)}
+        menu={() => [{ label: t("Copy expression"), icon: "text", run: () => navigator.clipboard?.writeText(m.use) }, { label: t("Delete"), icon: "close", run: () => { if (S.shownMeasure.value === m.id) S.shownMeasure.value = null; S.run("params_set", { set: { ["m." + m.name]: null } }); } }]} />)} />}
       {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} shut={c.joints.length > 3} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon={COUPLINGS.includes(j.type) ? "gear" : "joint"} name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => editJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => editJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
       {c.instances.map(i => doc.components[i.component] && <CompRows c={doc.components[i.component]} path={path ? path + "/" + i.id : i.id} d={d + 1} inst={i} />)}
     </>
@@ -864,7 +873,9 @@ export function CommandPanel() {
   if (c.kind === "measure") {
     const m = S.measured.value, row = (l: string, v: any) => v != null && <tr><td>{l}</td><td class="n"><b>{Array.isArray(v) ? v.map((x: number) => num(x)).join(", ") : typeof v === "number" ? num(v) : v}</b></td></tr>;
     const one = (x: any) => x && <>{row(t("Length"), x.length)}{row(t("Diameter"), x.diameter)}{row(t("Area"), x.area)}{row(t("Centre"), x.center ?? x.at)}</>;
-    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Select")}…</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle)}</> : one(m)}</tbody></table>}</div></div>;
+    const keep = async () => { const n = await S.ask(t("Measurement name"), "", t("Keep measurement")); if (n) await S.run("measure", { ...c.args, keep: n }); };
+    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Select")}…</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle)}</> : one(m)}</tbody></table>}</div>
+      {m && c.args && !c.args.instance && !c.args.b_instance && <div class="foot"><button class="btn" title={t("Keeps it in the document: it follows changes and can be used in expressions as m.name")} onClick={keep}>{t("Keep measurement")}</button></div>}</div>;
   }
   return null;
 }
