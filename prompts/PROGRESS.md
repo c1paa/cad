@@ -19,7 +19,7 @@
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse |  | 06, 07 | merged | 0 |  |  | 204 теста; decisions 0047; бенчмарк не мерили, UI без изменений |
 | 09 | bspline-poles |  | 08 | merged | 0 |  |  | 213 тестов; decisions 0048; W 14→16 без замедления |
-| 10 | solver-sparse-large |  | 09 | verifying | 0 |  |  | DONE 7f75b84, decisions 0049 |
+| 10 | solver-sparse-large |  | 09 | merged | 0 |  |  | 216 тестов; decisions 0049; порог 60 переменных; 2000 отрезков: 221 с → 22–130 мс; бинарник +0,21 МБ |
 | 11 | edge-history-names | tenon/edge-history-names | — | merged | 1 | e901121 | 143 ok / ok / ok | decisions 0019; скругления пока не дают ключи своим рёбрам |
 | 12 | extrude-upto-patterns | tenon/extrude-upto-patterns | 11 | merged | 1 | 683bba8 | 171 passed | DONE 1c5a5d9, decisions 0030; UpToShape не перенесён |
 | 13 | hole-threads | tenon/hole-threads | — | merged | 1 | 41fd59f | 151 ok / ok / ok | decisions 0020; часть дюймовых цековок/зенковок по памяти о стандарте — в отчёте |
@@ -140,3 +140,4 @@
 - 2026-12-09 00:57 — 15: отчёт DONE (9c55cc0), идёт проверка
 - 2026-12-09 01:05 — 15: проверка зелёная (214 тестов), влита, тег plan/15-sketch-intersection-external
 - 2026-12-09 01:20 — 10: отчёт DONE (7f75b84), идёт проверка
+- 2026-12-09 01:27 — 10: проверка зелёная (216 тестов), влита, тег plan/10-solver-sparse-large
