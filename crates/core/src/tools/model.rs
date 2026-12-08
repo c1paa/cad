@@ -2,7 +2,7 @@
 use super::*;
 use crate::doc::{between, Feature, Tx};
 use crate::engine::Sets;
-use crate::feature::{external, sketch_frame};
+use crate::feature::{sketch_ext, sketch_frame};
 use crate::geo::State;
 use crate::sketch::{solve, Items, Maker, Solved};
 use crate::sketch_check::{analyse, default_tol, fixes, no_region_message};
@@ -12,7 +12,7 @@ use tenon_kernel::Shape;
 /// Solves entities and constraints as the sketch would see them in a given model state.
 pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope, ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> R<Solved> {
     let fr = sketch_frame(st, p, scope)?;
-    Ok(solve(ents, cons, scope, &|v| external(st, &fr, v), pull))
+    Ok(solve(ents, cons, scope, &|v| sketch_ext(st, &fr, v), pull))
 }
 
 /// Constraints and dimensions that fix what is still free in a sketch, chosen so that nothing moves:
@@ -356,6 +356,11 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         }
         for id in shapes_of(&a["remove"]) {
             let id = id.as_str().ok_or("'remove' is a list of ids")?;
+            // a curve of a section (`e5.3`) goes with the whole section `e5` (decisions/0050)
+            let id = match id.split_once('.') {
+                Some((h, _)) if ents.iter().any(|e| e.0 == h && e.1["mode"] == "intersection") => h,
+                _ => id,
+            };
             let n = ents.len() + cons.len();
             ents.retain(|e| e.0 != id);
             cons.retain(|e| e.0 != id);
@@ -914,8 +919,8 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "sketch", group: "modelling",
-        doc: "Creates a 2D sketch on a plane or flat face. Shapes come fully constrained. Coordinates may be expressions; \"construction\":true makes helper geometry. Shapes: rect {center,w,h,r}, circle {center,d}, polygon {center,n,af}, slot {a,b,w}, polyline {pts,closed}, line {a,b}, arc {a,mid,b}, spline {pts,closed}, bspline {poles,knots,degree}, ellipse {center,rx,ry}, text {text,at,size}, point {p}, ref {ref:\"f2.end|f2.e1\"} (projects model edges). Example: {\"type\":\"circle\",\"center\":[10,0],\"d\":6}. Returns ids, freedom, regions.",
-        props: r#"{"doc":null,"component":null,"plane":{"description":"XY, XZ, YZ, datum or flat face (f2.end); default XY"},"offset":{"description":"shift along the normal"},"shapes":{"type":"array","items":{"type":"object"},"description":"shapes, see above"},"constraints":{"type":"array","items":{"type":"object"},"description":"extra {type, of, value, name}: a named dimension (letters, digits, _) is usable in expressions as s1.width; coincident horizontal vertical parallel perpendicular collinear tangent equal concentric midpoint symmetric fix block (stays put, moves with its g: shape) distance(_x,_y) angle radius diameter; active:false switches one off. Points e1.a e1.b e1.c, poles e1.p0; o origin"},"name":{"type":"string","description":"sketch name"},"after":{"type":"string","description":"insert after this feature"},"force":{"type":"boolean","description":"keep even if unsolved"}}"#,
+        doc: "2D sketch on a plane or flat face. Shapes come fully constrained. Coordinates may be expressions; \"construction\":true: helper geometry. Shapes: rect {center,w,h,r}, circle {center,d}, polygon {center,n,af}, slot {a,b,w}, polyline {pts,closed}, line {a,b}, arc {a,mid,b}, spline {pts,closed}, bspline {poles,knots,degree}, ellipse {center,rx,ry}, text {text,at,size}, point {p}, ref {ref:\"f2.e1\"} (projects edges; mode:\"intersection\": section of a body, e5.0..). E.g. {\"type\":\"circle\",\"center\":[10,0],\"d\":6}. Returns ids, dof, regions.",
+        props: r#"{"doc":null,"component":null,"plane":{"description":"XY, XZ, YZ, datum or flat face (f2.end)"},"offset":{"description":"shift along the normal"},"shapes":{"type":"array","items":{"type":"object"},"description":"shapes, see above"},"constraints":{"type":"array","items":{"type":"object"},"description":"extra {type, of, value, name}: a named dimension (letters, digits, _) works in expressions as s1.width; coincident horizontal vertical parallel perpendicular collinear tangent equal concentric midpoint symmetric fix block (stays put, moves with its g: shape) distance(_x,_y) angle radius diameter; active:false turns one off. Points e1.a e1.b e1.c, poles e1.p0; o origin"},"name":{"type":"string","description":"sketch name"},"after":{"type":"string","description":"insert after this feature"},"force":{"type":"boolean","description":"keep even if unsolved"}}"#,
         required: &["shapes"], read: false, run: sketch,
     },
     Tool {

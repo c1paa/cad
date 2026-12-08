@@ -84,7 +84,7 @@ const HINTS: Record<string, string[]> = {
   polygon: ["Pick the centre", "Pick a corner: the mouse turns the polygon"], polygonf: ["Pick the centre", "Pick the middle of a side: the mouse turns the polygon"],
   slot: ["Pick the first centre", "Pick the second centre", "Pick the width"], cslot: ["Pick the centre", "Pick an end", "Pick the width"], spline: ["Pick the first point", "Click on, Enter or double-click to finish"],
   spoint: ["Pick where it goes"], text: ["Pick where it goes"], sfillet: ["Pick two lines that share a corner"], schamfer: ["Pick two lines that share a corner"], extend: ["Click a line near the end to lengthen"],
-  trim: ["Click the piece to remove"], ssplit: ["Click a line, arc or circle where to split it"], srotate: ["Click the centre to rotate about"], sscale: ["Click the centre to scale from"], project: ["Pick an edge of the model"], dimension: ["Select geometry to dimension"],
+  trim: ["Click the piece to remove"], ssplit: ["Click a line, arc or circle where to split it"], srotate: ["Click the centre to rotate about"], sscale: ["Click the centre to scale from"], project: ["Pick an edge of the model"], sintersect: ["Pick the body to cut with the sketch plane"], dimension: ["Select geometry to dimension"],
   patl: ["Pick where the row starts", "Pick the distance between copies, Enter to repeat"], patc: ["Pick the centre: a point or the origin", "Click or press Enter to repeat"],
 };
 function stageHint(tool: string, n: number) {
@@ -385,8 +385,9 @@ export function SketchLayer() {
     }
     cur.value = draw ? snapTo(e) : { p: xy(e), snap: pickAt(e) };
     if (tool === "project") S.hover.value = modelEdge(e);
+    if (tool === "sintersect") S.hover.value = modelEdge(e, x => x === "face" || x === "body");
   }
-  const modelEdge = (e: MouseEvent) => { const r = svg.current!.getBoundingClientRect(); return w.pick(e.clientX - r.left, e.clientY - r.top, x => x === "edge" || x === "vertex"); };
+  const modelEdge = (e: MouseEvent, ok: (x: string) => boolean = x => x === "edge" || x === "vertex") => { const r = svg.current!.getBoundingClientRect(); return w.pick(e.clientX - r.left, e.clientY - r.top, ok); };
   async function onUp(e: PointerEvent) {
     const d = down.current;
     down.current = null;
@@ -436,6 +437,7 @@ export function SketchLayer() {
     }
     if (tool === "extend" && s?.ent) { await edit({ extend: { entity: s.ref, at: R(p) } }, t("Extend")); return; }
     if (tool === "project") { const m = modelEdge(e); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: S.asRef(m), construction: false }] }, t("Project")); return; }
+    if (tool === "sintersect") { const m = modelEdge(e, x => x === "face" || x === "body"); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: m.body ?? S.asRef(m), mode: "intersection" }] }, t("Intersection with body")); return; }
     if (tool === "trim" && s?.ent) await edit({ trim: { entity: s.ref, at: R(p) } }, t("Trim"));
     if (tool === "ssplit" && s?.ent) { if (["line", "arc", "circle"].includes(s.ent.type)) await edit({ split: { entity: s.ent.id, at: R(p) } }, t("Split")); return; }
     if (tool === "srotate" || tool === "sscale") {

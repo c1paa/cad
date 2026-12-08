@@ -2,6 +2,10 @@
 #include "common.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Section.hxx>
+#include <BRep_Tool.hxx>
+#include <GeomConvert.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
@@ -393,6 +397,65 @@ char* tn_section(const TnShape* t, const double pl[12], double tol) {
   TopoDS_Shape s = sec.Shape().Moved(TopLoc_Location(tr));
   std::string o = "["; bool first = true;
   for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) edge2d(o, TopoDS::Edge(ex.Current()), tol, first, "section");
+  o += "]";
+  return tn_dup(o);
+  TN_CATCH(nullptr)
+}
+
+// The curves where a plane cuts a shape, in the plane's coordinates, as JSON in the form of `Curve` on the Rust side:
+// lines, circles and arcs exactly, every other curve as a B-spline (sketch geometry `ref` with `mode: intersection`).
+char* tn_section_curves(const TnShape* t, const double pl[12]) {
+  TN_TRY
+  gp_Ax3 f = tn_ax3(pl);
+  BRepAlgoAPI_Section sec(t->s, gp_Pln(f), false);
+  sec.ComputePCurveOn1(false); sec.Approximation(true);
+  sec.Build();
+  if (!sec.IsDone()) TN_FAIL("section failed");
+  gp_Trsf tr; tr.SetTransformation(f);
+  TopoDS_Shape s = sec.Shape().Moved(TopLoc_Location(tr));
+  std::string o = "["; bool first = true;
+  auto pt = [&](double x, double y) { o += '['; tn_jnum(o, x); o += ','; tn_jnum(o, y); o += ']'; };
+  for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+    if (BRep_Tool::Degenerated(e)) continue;
+    BRepAdaptor_Curve c(e);
+    double u0 = c.FirstParameter(), u1 = c.LastParameter();
+    if (!std::isfinite(u0) || !std::isfinite(u1) || u1 - u0 < 1e-12) continue;
+    if (!first) o += ','; first = false;
+    if (c.GetType() == GeomAbs_Line) {
+      gp_Pnt a = c.Value(u0), b = c.Value(u1);
+      o += "{\"t\":\"line\",\"a\":"; pt(a.X(), a.Y()); o += ",\"b\":"; pt(b.X(), b.Y()); o += '}';
+      continue;
+    }
+    if (c.GetType() == GeomAbs_Circle && std::fabs(std::fabs(c.Circle().Axis().Direction().Z()) - 1) < 1e-6) {
+      gp_Circ k = c.Circle();
+      gp_Pnt m = k.Location();
+      bool full = std::fabs(u1 - u0 - 2 * M_PI) < 1e-6;
+      o += full ? "{\"t\":\"circle\",\"c\":" : "{\"t\":\"arc\",\"c\":"; pt(m.X(), m.Y());
+      o += ",\"r\":"; tn_jnum(o, k.Radius());
+      if (!full) {
+        gp_Pnt a = c.Value(u0), b = c.Value(u1);
+        double a0 = std::atan2(a.Y() - m.Y(), a.X() - m.X()), a1 = std::atan2(b.Y() - m.Y(), b.X() - m.X());
+        if (k.Axis().Direction().Z() < 0) std::swap(a0, a1);
+        while (a1 <= a0 + 1e-12) a1 += 2 * M_PI;
+        o += ",\"a0\":"; tn_jnum(o, a0); o += ",\"a1\":"; tn_jnum(o, a1);
+      }
+      o += '}';
+      continue;
+    }
+    double f0, f1;
+    occ::handle<Geom_Curve> g = BRep_Tool::Curve(e, f0, f1);
+    if (g.IsNull()) { tn_set_error("a section edge has no curve"); return nullptr; }
+    occ::handle<Geom_BSplineCurve> b = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(g, f0, f1));
+    o += "{\"t\":\"bspline\",\"degree\":"; o += std::to_string(b->Degree()); o += ",\"poles\":[";
+    for (int i = 1; i <= b->NbPoles(); i++) { if (i > 1) o += ','; gp_Pnt p = b->Pole(i); pt(p.X(), p.Y()); }
+    o += "],\"weights\":[";
+    if (b->IsRational()) for (int i = 1; i <= b->NbPoles(); i++) { if (i > 1) o += ','; tn_jnum(o, b->Weight(i)); }
+    o += "],\"knots\":[";
+    bool k1 = true;
+    for (int i = 1; i <= b->NbKnots(); i++) for (int j = 0; j < b->Multiplicity(i); j++) { if (!k1) o += ','; k1 = false; tn_jnum(o, b->Knot(i)); }
+    o += "]}";
+  }
   o += "]";
   return tn_dup(o);
   TN_CATCH(nullptr)

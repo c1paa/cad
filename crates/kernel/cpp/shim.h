@@ -80,6 +80,7 @@ TnShape* tn_solids(const TnShape*); // compound that holds only valid solids
 // --- drawing
 char* tn_hlr(const TnShape* const*, int n, const double frame[12], double tol);
 char* tn_section(const TnShape*, const double plane[12], double tol);
+char* tn_section_curves(const TnShape*, const double plane[12]);
 
 // --- exchange
 uint8_t* tn_to_brep(const TnShape*, size_t* len);
