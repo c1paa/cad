@@ -148,6 +148,21 @@ pub enum Res {
     KeepRad(Rad, f64, f64),
 }
 
+/// What a solution must still look like, checked after the residuals vanish (decisions/0005). A check that does not
+/// hold at the start of a solve is not enforced: the solver did not break it.
+#[derive(Clone, Debug)]
+pub enum Check {
+    /// a segment keeps a length
+    MinLen(Pt, Pt),
+    /// a circle, an arc or an ellipse keeps a radius
+    MinRad(Rad),
+    /// an arc (centre, start, end, counter-clockwise from start to end) keeps its sweep, in radians, as built:
+    /// a jump of more than half a turn means its ends passed each other and it turned inside out
+    ArcSense(Pt, Pt, Pt, f64),
+    /// the directed angle from a->b to c->d stays on the branch of `Res::Angle` with this target, degrees
+    AngleBranch(Pt, Pt, Pt, Pt, f64),
+}
+
 #[derive(Default, Clone)]
 pub struct System {
     pub x: Vec<f64>,
@@ -155,6 +170,10 @@ pub struct System {
     alias: Vec<usize>,
     /// residual and the constraint it came from
     pub res: Vec<(Res, usize)>,
+    /// checks of the geometry; `Report::invalid` refers to them by index
+    pub checks: Vec<Check>,
+    /// only the first algorithm, no fallbacks: dragging, where speed matters more
+    pub quick: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -173,7 +192,15 @@ pub struct Report {
     pub groups: Vec<Vec<usize>>,
     /// what to remove, one per group, without repeats; also listed in `redundant` or `conflicting`
     pub suggest: Vec<usize>,
+    /// the algorithm that solved the hardest component: "lm", "dogleg", "bfgs" or "augmented"; "" when something failed.
+    /// For tests and the log, never shown.
+    pub method: &'static str,
+    /// checks (indices into `System::checks`) that every solution found broke, in components left unsolved
+    pub invalid: Vec<usize>,
 }
+
+/// The algorithms in the order they are tried (decisions/0005).
+const METHODS: [&str; 4] = ["lm", "dogleg", "bfgs", "augmented"];
 
 struct Loc {
     vars: [usize; W],
@@ -369,6 +396,58 @@ impl System {
         (j, r, own)
     }
 
+    pub fn check(&mut self, c: Check) -> usize {
+        self.checks.push(c);
+        self.checks.len() - 1
+    }
+
+    fn check_pts(c: &Check) -> Vec<Pt> {
+        let rad = |r: Rad| match r {
+            Rad::Var(_) => vec![],
+            Rad::To(c, p) => vec![c, p],
+        };
+        match *c {
+            Check::MinLen(a, b) => vec![a, b],
+            Check::MinRad(r) => rad(r),
+            Check::ArcSense(c, a, b, _) => vec![c, a, b],
+            Check::AngleBranch(a, b, c, d, _) => vec![a, b, c, d],
+        }
+    }
+
+    /// The free variables a check looks at.
+    fn check_vars(&self, c: &Check) -> Vec<usize> {
+        let mut v: Vec<usize> = Self::check_pts(c).into_iter().flat_map(|p| [p, p + 1]).collect();
+        if let Check::MinRad(Rad::Var(r)) = c {
+            v.push(*r);
+        }
+        let mut v: Vec<usize> = v.into_iter().map(|x| self.root(x)).filter(|x| !self.fixed[*x]).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// Whether the geometry passes a check now. Tolerance 1e-6, as for the residuals.
+    pub fn holds(&self, c: &Check) -> bool {
+        let sub = |p: Pt, q: Pt| {
+            let (p, q) = (self.pt(p), self.pt(q));
+            [q[0] - p[0], q[1] - p[1]]
+        };
+        match *c {
+            Check::MinLen(a, b) => {
+                let d = sub(a, b);
+                d[0].hypot(d[1]) > 1e-6
+            }
+            Check::MinRad(r) => self.rad(r) > 1e-6,
+            Check::ArcSense(c, a, b, s0) => (sweep(self.pt(c), self.pt(a), self.pt(b)) - s0).abs() <= std::f64::consts::PI,
+            Check::AngleBranch(a, b, c, d, deg) => {
+                let (u, v) = (sub(a, b), sub(c, d));
+                let (s, co) = deg.to_radians().sin_cos();
+                let w = [v[0] * co + v[1] * s, v[1] * co - v[0] * s];
+                u[0] * w[0] + u[1] * w[1] > 0.0
+            }
+        }
+    }
+
     /// Solves everything and analyses freedom and redundancy.
     pub fn solve(&mut self) -> Report {
         let nv = self.x.len();
@@ -392,7 +471,7 @@ impl System {
             }
             touch.push((l.n > 0).then(|| l.vars[0]));
         }
-        let mut groups: std::collections::BTreeMap<usize, (Vec<usize>, Vec<usize>)> = Default::default();
+        let mut groups: std::collections::BTreeMap<usize, (Vec<usize>, Vec<usize>, Vec<usize>)> = Default::default();
         for v in 0..nv {
             if self.root(v) == v && !self.fixed[v] {
                 groups.entry(find(&mut comp, v)).or_default().0.push(v);
@@ -422,12 +501,22 @@ impl System {
                 }
             }
         }
-        for (_, (vars, eqs)) in groups {
+        // a check belongs to the component of its variables; one on fixed geometry cannot change
+        for (i, c) in self.checks.iter().enumerate() {
+            if let Some(v) = self.check_vars(c).first() {
+                groups.get_mut(&find(&mut comp, *v)).unwrap().2.push(i);
+            }
+        }
+        let mut best = 0;
+        for (_, (vars, eqs, checks)) in groups {
             for (k, v) in vars.iter().enumerate() {
                 col[*v] = k;
             }
-            self.solve_group(&vars, &eqs, &col, &mut rep);
+            if let Some(m) = self.solve_group(&vars, &eqs, &checks, &col, &mut rep) {
+                best = best.max(m);
+            }
         }
+        rep.method = if rep.solved && rep.invalid.is_empty() { METHODS[best] } else { "" };
         for v in 0..nv {
             rep.determined[v] = rep.determined[self.root(v)];
         }
@@ -437,13 +526,41 @@ impl System {
         rep.conflicting.dedup();
         rep.suggest.sort();
         rep.suggest.dedup();
+        rep.invalid.sort();
+        rep.invalid.dedup();
         rep
     }
 
-    /// Damped Newton from the current values. Returns the Jacobian, the residuals and the owner of each row.
-    fn converge(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+    fn take(&self, vars: &[usize]) -> Vec<f64> {
+        vars.iter().map(|v| self.x[*v]).collect()
+    }
+    fn put(&mut self, vars: &[usize], x: &[f64]) {
+        for (k, v) in vars.iter().enumerate() {
+            self.x[*v] = x[k];
+        }
+    }
+
+    /// Rows of the residuals, and with `anchor` one more row per variable, `w (x - x0)`, owned by nothing.
+    fn rows_a(&self, vars: &[usize], eqs: &[usize], col: &[usize], anchor: Option<(&[f64], f64)>) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
         let n = vars.len();
         let (mut j, mut r, mut own) = self.rows(eqs, col, n);
+        if let Some((x0, w)) = anchor {
+            for (k, v) in vars.iter().enumerate() {
+                let st = j.len();
+                j.resize(st + n, 0.0);
+                j[st + k] = w;
+                r.push(w * (self.x[*v] - x0[k]));
+                own.push(usize::MAX);
+            }
+        }
+        (j, r, own)
+    }
+
+    /// Levenberg-Marquardt with minimum-norm steps from the current values. Returns the Jacobian, the residuals and
+    /// the owner of each row.
+    fn lm(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize, anchor: Option<(&[f64], f64)>) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+        let n = vars.len();
+        let (mut j, mut r, mut own) = self.rows_a(vars, eqs, col, anchor);
         let mut e = norm2(&r);
         let mut lam = 1e-9;
         for _ in 0..200 {
@@ -452,11 +569,11 @@ impl System {
                 break;
             }
             let dx = step(&j, &r, n, lam);
-            let old: Vec<f64> = vars.iter().map(|v| self.x[*v]).collect();
+            let old = self.take(vars);
             for (k, v) in vars.iter().enumerate() {
                 self.x[*v] = old[k] - dx[k];
             }
-            let (j2, r2, o2) = self.rows(eqs, col, n);
+            let (j2, r2, o2) = self.rows_a(vars, eqs, col, anchor);
             let e2 = norm2(&r2);
             let small = dx.iter().map(|x| x.abs()).fold(0.0, f64::max) < 1e-14;
             if e2.is_finite() && e2 < e {
@@ -468,9 +585,7 @@ impl System {
                     break;
                 }
             } else {
-                for (k, v) in vars.iter().enumerate() {
-                    self.x[*v] = old[k];
-                }
+                self.put(vars, &old);
                 lam = (lam * 30.0).max(1e-8);
                 if lam > 1e8 {
                     break;
@@ -483,20 +598,203 @@ impl System {
         (j, r, own)
     }
 
-    fn solve_group(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], rep: &mut Report) {
+    /// Powell's dog leg in a trust region: the Gauss-Newton step (the same minimum-norm step, almost no damping) when
+    /// it fits, the steepest descent (Cauchy) step along Jᵀr when even that does not, a mix on the boundary otherwise.
+    /// The idea of `solve_DL` in FreeCAD's planegcs/GCS.cpp.
+    fn dogleg(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) {
+        let n = vars.len();
+        let (mut j, mut r, _) = self.rows(eqs, col, n);
+        let mut e = norm2(&r);
+        let size = self.take(vars).iter().map(|x| x.abs()).fold(0.0, f64::max);
+        let mut delta = (0.1 * size).max(1.0);
+        for _ in 0..200 {
+            *iters += 1;
+            if hard(&r) < 1e-11 || !e.is_finite() {
+                break;
+            }
+            let m = r.len();
+            let g = jt(&j, &r, n);
+            let gg = norm2(&g);
+            if gg < 1e-30 {
+                break; // a stationary point: nothing points downhill
+            }
+            let jg = jv(&j, &g, m, n);
+            let alpha = gg / norm2(&jg).max(1e-300);
+            let gn = step(&j, &r, n, 0.0);
+            let ln = norm2(&gn).sqrt();
+            let h: Vec<f64> = if ln <= delta {
+                gn
+            } else if alpha * gg.sqrt() >= delta {
+                g.iter().map(|x| x * delta / gg.sqrt()).collect()
+            } else {
+                // from the Cauchy point towards Gauss-Newton until the boundary
+                let a: Vec<f64> = g.iter().map(|x| x * alpha).collect();
+                let d: Vec<f64> = gn.iter().zip(&a).map(|(x, y)| x - y).collect();
+                let (aa, ad, dd) = (norm2(&a), dot(&a, &d), norm2(&d));
+                let beta = (-ad + (ad * ad + dd * (delta * delta - aa)).max(0.0).sqrt()) / dd.max(1e-300);
+                a.iter().zip(&d).map(|(x, y)| x + beta * y).collect()
+            };
+            let jh = jv(&j, &h, m, n);
+            let pred = e - norm2(&r.iter().zip(&jh).map(|(x, y)| x - y).collect::<Vec<_>>());
+            let old = self.take(vars);
+            for (k, v) in vars.iter().enumerate() {
+                self.x[*v] = old[k] - h[k];
+            }
+            let (j2, r2, _) = self.rows(eqs, col, n);
+            let e2 = norm2(&r2);
+            let rho = if pred > 0.0 { (e - e2) / pred } else { -1.0 };
+            let lh = norm2(&h).sqrt();
+            if e2.is_finite() && e2 < e {
+                (j, r) = (j2, r2);
+                e = e2;
+            } else {
+                self.put(vars, &old);
+            }
+            if rho > 0.75 {
+                delta = delta.max(3.0 * lh);
+            } else if rho < 0.25 {
+                delta = lh / 2.0;
+            }
+            if delta < 1e-12 * (1.0 + size) {
+                break;
+            }
+        }
+    }
+
+    /// BFGS on ½‖r‖² with an Armijo backtracking line search and the inverse Hessian updated each step; the idea of
+    /// `solve_BFGS` in planegcs. Slow near the end, so once the residuals are small the minimum-norm steps finish.
+    fn bfgs(&mut self, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) {
+        let n = vars.len();
+        let f = |s: &Self| -> (f64, Vec<f64>) {
+            let (j, r, _) = s.rows(eqs, col, n);
+            (0.5 * norm2(&r), jt(&j, &r, n))
+        };
+        let (mut fx, mut g) = f(self);
+        let mut h = vec![0.0; n * n];
+        (0..n).for_each(|i| h[i * n + i] = 1.0);
+        let mut first = true;
+        for _ in 0..300 {
+            *iters += 1;
+            if fx < 1e-16 || !fx.is_finite() || norm2(&g) < 1e-30 {
+                break;
+            }
+            let mut d: Vec<f64> = (0..n).map(|i| -(0..n).map(|k| h[i * n + k] * g[k]).sum::<f64>()).collect();
+            let mut slope = dot(&g, &d);
+            if slope >= 0.0 {
+                // the inverse Hessian lost its way: start again from steepest descent
+                h.iter_mut().for_each(|x| *x = 0.0);
+                (0..n).for_each(|i| h[i * n + i] = 1.0);
+                d = g.iter().map(|x| -x).collect();
+                slope = -norm2(&g);
+                first = true;
+            }
+            let x0 = self.take(vars);
+            let mut t = 1.0;
+            let mut ok = false;
+            for _ in 0..50 {
+                let x: Vec<f64> = x0.iter().zip(&d).map(|(a, b)| a + t * b).collect();
+                self.put(vars, &x);
+                let (f2, _) = f(self);
+                if f2.is_finite() && f2 <= fx + 1e-4 * t * slope {
+                    ok = true;
+                    break;
+                }
+                t *= 0.5;
+            }
+            if !ok {
+                self.put(vars, &x0);
+                break;
+            }
+            let (f2, g2) = f(self);
+            let s: Vec<f64> = d.iter().map(|x| x * t).collect();
+            let y: Vec<f64> = g2.iter().zip(&g).map(|(a, b)| a - b).collect();
+            let sy = dot(&s, &y);
+            if sy > 1e-12 * norm2(&s).sqrt() * norm2(&y).sqrt() {
+                if first {
+                    // scale the first guess of the inverse Hessian to the curvature just seen
+                    let k = sy / norm2(&y).max(1e-300);
+                    h.iter_mut().for_each(|x| *x *= k);
+                    first = false;
+                }
+                // H = (I - ρ s yᵀ) H (I - ρ y sᵀ) + ρ s sᵀ
+                let rho = 1.0 / sy;
+                let hy: Vec<f64> = (0..n).map(|i| (0..n).map(|k| h[i * n + k] * y[k]).sum()).collect();
+                let yhy = dot(&y, &hy);
+                for a in 0..n {
+                    for b in 0..n {
+                        h[a * n + b] += -rho * (hy[a] * s[b] + s[a] * hy[b]) + (rho * rho * yhy + rho) * s[a] * s[b];
+                    }
+                }
+            }
+            let gain = (fx - f2) / fx.max(1e-300);
+            (fx, g) = (f2, g2);
+            if gain < 1e-14 {
+                break;
+            }
+        }
+        let (_, r, _) = self.rows(eqs, col, n);
+        if hard(&r) < 1e-3 {
+            self.lm(vars, eqs, col, iters, None);
+        }
+    }
+
+    /// Runs one algorithm from the current values and leaves the solver where it ended.
+    fn attempt(&mut self, k: usize, vars: &[usize], eqs: &[usize], col: &[usize], iters: &mut usize) {
+        match METHODS[k] {
+            "lm" => drop(self.lm(vars, eqs, col, iters, None)),
+            "dogleg" => self.dogleg(vars, eqs, col, iters),
+            "bfgs" => self.bfgs(vars, eqs, col, iters),
+            _ => {
+                // every variable held softly where it started, then the same without the hold from where that ended
+                let x0 = self.take(vars);
+                self.lm(vars, eqs, col, iters, Some((&x0, 1e-3)));
+                self.lm(vars, eqs, col, iters, None);
+            }
+        }
+    }
+
+    /// Solves one component: the algorithms in turn, each from the starting values, until one reaches a solution that
+    /// passes the checks. Returns which one did; analyses rank and conflicts at the end point.
+    fn solve_group(&mut self, vars: &[usize], eqs: &[usize], checks: &[usize], col: &[usize], rep: &mut Report) -> Option<usize> {
         let n = vars.len();
         if eqs.is_empty() {
             rep.dof += n;
             vars.iter().for_each(|v| rep.determined[*v] = false);
-            return;
+            return None;
         }
-        let start: Vec<f64> = vars.iter().map(|v| self.x[*v]).collect();
-        let (j, r, own) = self.converge(vars, eqs, col, &mut rep.iterations);
+        let start = self.take(vars);
         if eqs.iter().any(|i| matches!(self.res[*i].0, Res::Pull(..) | Res::PullOn(..) | Res::PullLine(..) | Res::KeepRad(..))) {
-            return; // dragging: the pull is never satisfied exactly, the caller solves again without it
+            self.lm(vars, eqs, col, &mut rep.iterations, None);
+            return None; // dragging: the pull is never satisfied exactly, the caller solves again without it
         }
+        // checks that hold now are the ones a solution must keep
+        let checks: Vec<usize> = checks.iter().copied().filter(|c| self.holds(&self.checks[*c])).collect();
+        let broken = |s: &Self| -> Vec<usize> { checks.iter().copied().filter(|c| !s.holds(&s.checks[*c])).collect() };
+        let tries = if self.quick { 1 } else { METHODS.len() };
+        let mut found = None;
+        let mut first_end = None; // where the first algorithm ended, for the analysis when nothing works
+        let mut invalid: Vec<usize> = vec![];
+        for k in 0..tries {
+            self.put(vars, &start);
+            self.attempt(k, vars, eqs, col, &mut rep.iterations);
+            let (_, r, _) = self.rows(eqs, col, n);
+            let done = hard(&r) < 1e-6;
+            let bad = if done { broken(self) } else { vec![] };
+            if done && bad.is_empty() {
+                found = Some(k);
+                break;
+            }
+            invalid.extend(bad);
+            if k == 0 {
+                first_end = Some(self.take(vars));
+            }
+        }
+        if found.is_none() {
+            self.put(vars, first_end.as_deref().unwrap_or(&start));
+        }
+        let (j, r, own) = self.rows(eqs, col, n);
         let mut err = hard(&r);
-        let mut ok = err < 1e-6;
+        let mut ok = found.is_some();
         // rank analysis: QR of the transposed Jacobian, one column per residual row, each scaled to length 1
         let m = r.len();
         let cols: Vec<Vec<f64>> = (0..m)
@@ -534,25 +832,23 @@ impl System {
         if !cand.is_empty() && !ok {
             // without the candidates: if the rest converges and the candidates hold there, they only repeated the others
             let mut s2 = self.clone();
-            for (k, v) in vars.iter().enumerate() {
-                s2.x[*v] = start[k];
-            }
+            s2.put(vars, &start);
             let keep: Vec<usize> = eqs.iter().copied().filter(|i| !cand.contains(&self.res[*i].1)).collect();
             let gone: Vec<usize> = eqs.iter().copied().filter(|i| cand.contains(&self.res[*i].1)).collect();
-            let (_, r2, _) = s2.converge(vars, &keep, col, &mut rep.iterations);
+            let (_, r2, _) = s2.lm(vars, &keep, col, &mut rep.iterations, None);
             let (_, rc, _) = s2.rows(&gone, col, n);
-            if hard(&r2) < 1e-6 && hard(&rc) < 1e-6 {
+            if hard(&r2) < 1e-6 && hard(&rc) < 1e-6 && broken(&s2).is_empty() {
                 // the first attempt got stuck: the whole system holds after all
-                for v in vars {
-                    self.x[*v] = s2.x[*v];
-                }
+                self.put(vars, &s2.take(vars));
                 err = hard(&r2).max(hard(&rc));
                 ok = true;
+                found = Some(0);
             }
         }
         rep.error = rep.error.max(err);
         if !ok {
             rep.solved = false;
+            rep.invalid.extend(invalid);
         }
         rep.groups.extend(groups);
         rep.suggest.extend(cand.iter().copied());
@@ -570,11 +866,40 @@ impl System {
                     }
                 }
             }
-            for (k, v) in vars.iter().enumerate() {
-                self.x[*v] = start[k];
-            }
+            self.put(vars, &start);
+        }
+        found
+    }
+}
+
+/// Sweep of the arc counter-clockwise from a to b around c, in (0, 2π], as `sketch::arc_from` draws it.
+pub fn sweep(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+    let mut a1 = (b[1] - c[1]).atan2(b[0] - c[0]);
+    while a1 <= a0 + 1e-9 {
+        a1 += std::f64::consts::TAU;
+    }
+    a1 - a0
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// Jᵀ r for J with `n` columns.
+fn jt(j: &[f64], r: &[f64], n: usize) -> Vec<f64> {
+    let mut g = vec![0.0; n];
+    for (p, rp) in r.iter().enumerate() {
+        if *rp != 0.0 {
+            g.iter_mut().zip(&j[p * n..(p + 1) * n]).for_each(|(x, y)| *x += y * rp);
         }
     }
+    g
+}
+
+/// J v for J with `m` rows and `n` columns.
+fn jv(j: &[f64], v: &[f64], m: usize, n: usize) -> Vec<f64> {
+    (0..m).map(|p| dot(&j[p * n..(p + 1) * n], v)).collect()
 }
 
 fn norm2(r: &[f64]) -> f64 {
@@ -922,4 +1247,71 @@ mod tests {
         assert!(rep.solved, "{rep:?}");
         assert!((s.pt(b)[0] + 5.0).abs() < 1e-7 && s.pt(b)[1] > 8.0, "{:?}", s.pt(b));
     }
+
+    /// An open chain of five links from the origin: every length and every turn given, the first link at 20° to x.
+    fn chain(start: &[[f64; 2]]) -> System {
+        let mut s = System::default();
+        let x0 = s.point([0., 0.]);
+        let ax = s.point([1., 0.]);
+        for v in [x0, x0 + 1, ax, ax + 1] {
+            s.fix(v);
+        }
+        let mut p = vec![x0];
+        p.extend(start.iter().map(|q| s.point(*q)));
+        s.add(Res::Angle(x0, ax, p[0], p[1], 20.0), 0);
+        for i in 0..5 {
+            s.add(Res::Dist(p[i], p[i + 1], 10.0 + 3.0 * i as f64), 1 + i);
+        }
+        for (i, t) in [150.0, -100.0, 120.0, 170.0].into_iter().enumerate() {
+            s.add(Res::Angle(p[i], p[i + 1], p[i + 1], p[i + 2], t), 6 + i);
+        }
+        s
+    }
+
+    #[test]
+    fn fallbacks_solve_what_lm_does_not() {
+        // starts where LM stalls in a local minimum (found by random search over this chain)
+        for (start, want) in [
+            ([[-14.227326963156901, -21.36511638464793], [12.40213928891584, -24.22162178501955], [-9.241029790406083, 10.8642206819699], [-4.166493545561187, -0.09120194181717167], [-6.731758828782775, 29.669019001841768]], "dogleg"),
+            ([[11.075526539732188, -13.863538247295992], [4.896122414619608, -6.7985960628756885], [-17.516154115063834, 1.0821494273019594], [-7.0015670406459325, 16.061419850789985], [27.507749091467264, 27.57096803939487]], "bfgs"),
+            ([[1.5883863636398865, 21.482656219067138], [-18.223210230920557, 26.058416217397674], [-21.67591461135285, 2.5656429024099725], [-6.624770453854911, -15.723850679391255], [-12.167150394050392, -9.295856625868542]], "augmented"),
+        ] {
+            let mut quick = chain(&start);
+            quick.quick = true;
+            let r = quick.solve();
+            assert!(!r.solved && r.method.is_empty(), "LM alone fails from here: {r:?}");
+            assert_eq!(quick.x[4..].iter().zip(start.iter().flatten()).filter(|(a, b)| a != b).count(), 0, "and leaves the geometry alone");
+            let mut s = chain(&start);
+            let r = s.solve();
+            assert!(r.solved && r.dof == 0, "{r:?}");
+            assert_eq!(r.method, want);
+            // the first link really is at 20° and 10 long
+            let p = s.pt(4);
+            assert!((p[0] - 10.0 * 20f64.to_radians().cos()).abs() < 1e-7 && (p[1] - 10.0 * 20f64.to_radians().sin()).abs() < 1e-7, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_flipped_arc_is_refused() {
+        // arc around a fixed centre from (10, 0) to (5, 8.66); its end has to go to (8, -6): only solution turns it inside out
+        let mut s = System::default();
+        let c = s.point([0., 0.]);
+        s.fix(c);
+        s.fix(c + 1);
+        let a = s.point([10., 0.]);
+        let b = s.point([5., 8.660254]);
+        s.fix(a);
+        s.fix(a + 1);
+        s.add(Res::EqLen(c, a, c, b), HELD);
+        s.add(Res::DistX(c, b, 8.0), 0);
+        s.add(Res::DistY(b, c, 6.0), 1);
+        let k = s.check(Check::ArcSense(c, a, b, sweep([0., 0.], [10., 0.], [5., 8.660254])));
+        let r = s.solve();
+        assert!(!r.solved && r.invalid == vec![k] && r.method.is_empty(), "{r:?}");
+        assert_eq!(s.pt(b), [5., 8.660254]);
+        // without the check the same system solves
+        s.checks.clear();
+        assert!(s.solve().solved);
+    }
 }
+

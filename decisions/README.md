@@ -59,5 +59,8 @@
 | [0018](0018-freecad-corpus-pin-and-report.md) | Корпус FreeCAD: закреплённый коммит, проверка по хешам, отчёт импорта о потерях | proposed |
 | [0019](0019-edge-history-keys-and-signatures.md) | Ключи истории рёбер (`f2.e1.a`), подписи ссылок `hist`/`sig`, явная потеря ссылки | proposed |
 | [0020](0020-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |
+| [0021](0021-drawing-balloons-centerlines.md) | Позиции на чертеже нумеруются как в `bom`; осевые и выноски на слоях `CENTER`, `BALLOON` | proposed |
+| [0022](0022-solver-fallback-details.md) | Запасная цепочка решателя: алгоритмы, проверки геометрии (`ArcSense` по размаху), тексты ошибок | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
 | [0024](0024-document-units.md) | Единицы документа (`units`, `angle_units`, `decimals`, `doc_units`) меняют только окно; модель и инструменты в мм и градусах | proposed |
+| [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
