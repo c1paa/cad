@@ -61,3 +61,4 @@
 | [0020](0020-thread-designations-and-hole-sizes.md) | Резьбы в `threads.rs`: формат, разбор обозначений, размеры `hole` | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
+| [0030](0030-extrude-up-to-and-point-path-patterns.md) | Выдавливание `next`/`to_body` с `offset`; массивы `pattern_points` и `pattern_path`; импорт `UpToFirst` | proposed |
