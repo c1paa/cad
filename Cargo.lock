@@ -3898,6 +3898,7 @@ name = "tenon-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "faer",
  "flate2",
  "font8x8",
  "glam",

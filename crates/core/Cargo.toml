@@ -23,6 +23,8 @@ font8x8 = "0.3"
 ttf-parser = "0.25"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
 sha2 = "0.10"
+# the sparse path of the sketch solver (decisions/0049); the same version and features as tenon-fem
+faer = { version = "0.24", default-features = false, features = ["std", "rayon", "linalg", "sparse", "sparse-linalg"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

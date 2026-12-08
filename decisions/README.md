@@ -72,3 +72,4 @@
 | [0046](0046-sketch-split-rotate-scale.md) | Эскиз: `split` с переносом ограничений, `rotate`/`scale` с копиями, `keep_corner` у скругления | proposed |
 | [0047](0047-ellipse-constraints.md) | Эллипс в ограничениях: `Curve2`, `OnCurve`, `AngleViaPoint`, дуга эллипса, `major_axis`/`minor_axis`/`focus`, `sketch_edit {ellipse_axes}` | proposed |
 | [0048](0048-bspline-free-poles.md) | B-сплайн с подвижными полюсами: `Curve2::BSpline`, `W = 16`, касание на конце, `free_poles` и `fix` у старых документов | proposed |
+| [0049](0049-sparse-solver-path.md) | Разреженный путь решателя от 300 переменных: шаг Холецким `faer`, ранг и группы своим разреженным исключением | proposed |
