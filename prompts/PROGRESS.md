@@ -13,7 +13,7 @@
 | 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
-| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | running | 1 |  |  |  |
+| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | verifying | 1 |  |  | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
@@ -29,7 +29,7 @@
 | 15 | sketch-intersection-external | | 09 | pending | 0 | | | |
 | 16 | live-measurements | tenon/live-measurements | 11 | running | 1 |  |  |  |
 | 17 | expressions-rename-sketch-dims | tenon/expr-rename | — | running | 1 |  |  |  |
-| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | verifying | 1 |  |  | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
+| 18 | viewport-pivot-selection-filter | tenon/viewport-pivot | — | merged | 1 | 7f4d283 | 157 passed | отчёт DONE (ff151ec), decisions 0025; лицо больше не заполняет Edges у fillet |
 | 19 | datum-attach-modes | | 12 | pending | 0 | | | |
 | 20 | modeled-conical-threads | | 13 | pending | 0 | | | |
 
@@ -85,3 +85,4 @@
 - 2026-12-08 08:05 — Продолжение после сброса лимита: t14 (слияние с main), t02, t17, t18 возобновлены; t16 ждёт свободного места
 - 2026-12-08 08:06 — 18: отчёт DONE (ff151ec), начата проверка; t16 возобновлён
 - 2026-12-08 08:07 — 18: main влит в ветку (конфликт только в decisions/README.md, решён), идёт полная проверка
+- 2026-12-08 08:14 — 18: влит (7f4d283), тег plan/18-viewport-pivot-selection-filter; 02: отчёт DONE (be25a0f), начата проверка
