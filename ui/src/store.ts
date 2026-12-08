@@ -62,6 +62,12 @@ export const dialog = signal<any>(null);
 export function ask(label: string, value = "", title?: string): Promise<string | null> {
   return new Promise(res => { dialog.value = { kind: "ask", title: title ?? label, label, value, ok: (v: string) => res(v), cancel: () => res(null) }; });
 }
+/** Asks a yes-or-no question in a dialog of the window (the native window has no confirm()). */
+export function confirmAsk(text: string, title: string, ok: string): Promise<boolean> {
+  return new Promise(res => { dialog.value = { kind: "ask", title, note: text, noInput: true, okLabel: ok, ok: () => res(true), cancel: () => res(false) }; });
+}
+// in a plain browser the file dialogs ask for a path in a dialog of the window
+api.setAskPath((title, value) => ask(title, value, title));
 export const knocks = signal<any[]>([]);
 export const menu = signal<{ x: number; y: number; items: any[] } | null>(null);
 export const people = signal<Record<string, any>>({});

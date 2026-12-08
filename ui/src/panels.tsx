@@ -1118,7 +1118,7 @@ function Configs() {
         {cfgs.map(c => <option value={c.name}>{c.name}</option>)}
       </select>
       <button class="btn" onClick={save}>{t("Save values as configuration")}</button>
-      {d.config && <button class="btn" onClick={() => confirm(t("Delete") + " " + d.config + "?") && S.run("configure", { action: "delete", name: d.config })}>{t("Delete")}</button>}
+      {d.config && <button class="btn" onClick={async () => { if (await S.confirmAsk(`${t("Delete")} «${d.config}»?`, t("Configuration"), t("Delete"))) S.run("configure", { action: "delete", name: d.config }); }}>{t("Delete")}</button>}
       <span style={{ flex: 1 }} />
       {links.map(l => <span class="badge" title={l.file}>{l.file.split("/").pop()} <button class="ib" aria-label={t("Delete")} onClick={() => S.run("variables", { file: S.linkedPath(l.file), remove: true })}><Icon n="close" size={11} /></button></span>)}
       <button class="btn" onClick={use}>{t("Use variables from…")}</button>
@@ -1364,8 +1364,8 @@ function KeysDlg() {
 function Ask() {
   const d = S.dialog.value, v = useSignal(d.value ?? ""), go = () => { S.dialog.value = null; d.ok(v.value); };
   useEffect(() => () => { if (S.dialog.value !== d) d.cancel?.(); }, []);
-  return <Win title={d.title} foot={<><button class="btn" onClick={() => (S.dialog.value = null)}>{t("Cancel")}</button><button class="btn pri" onClick={go}>{t("OK")}</button></>}>
-    <div class="fld"><label>{d.label}</label><input list="params" ref={x => { x?.focus(); }} value={v.value} onInput={e => (v.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} /></div>
+  return <Win title={d.title} foot={<><button class="btn" onClick={() => (S.dialog.value = null)}>{t("Cancel")}</button><button class="btn pri" ref={x => { if (d.noInput) x?.focus(); }} onClick={go}>{d.okLabel ?? t("OK")}</button></>}>
+    {!d.noInput && <div class="fld"><label>{d.label}</label><input list="params" ref={x => { x?.focus(); }} value={v.value} onInput={e => (v.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} /></div>}
     {d.note && <p style={{ color: "var(--dim)" }}>{d.note}</p>}
   </Win>;
 }
