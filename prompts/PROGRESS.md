@@ -15,7 +15,7 @@
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
 | 04 | constraint-active-block | tenon/constraint-active-block | 02, 03 | merged | 3 | 0e9abe7 | 179 passed | попытка 3: описания сокращены, профиль model 16915; HEAD e3491aa |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
-| 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | verifying | 1 |  |  | DONE 199f0c0, decisions 0046 |
+| 06 | sketch-split-rotate-scale | tenon/sketch-ops | 04 | merged | 1 |  |  | 194 теста; decisions 0046; окно вручную не проверено |
 | 07 | freecad-test-corpus | tenon/freecad-corpus | — | merged | 1 | 2d3e6d2 | 144 ok / ok / ok | decisions 0018 (перенумерована из 0016); 42 файла, непочиненное — в таблице теста |
 | 08 | solver-curves-ellipse | | 06, 07 | pending | 0 | | | |
 | 09 | bspline-poles | | 08 | pending | 0 | | | |
@@ -125,3 +125,4 @@
 - 2026-12-08 20:30 — 16: отчёт DONE (6e11c17), идёт проверка; t06 предупреждён о лимитах the_list_is_short
 - 2026-12-08 20:39 — 16: проверка зелёная (187 тестов), влита, тег plan/16-live-measurements
 - 2026-12-08 20:48 — 06: отчёт DONE (199f0c0), идёт проверка
+- 2026-12-08 20:56 — 06: проверка зелёная (194 теста), влита, тег plan/06-sketch-split-rotate-scale
