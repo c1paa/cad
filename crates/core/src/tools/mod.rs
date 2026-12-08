@@ -4,7 +4,7 @@ pub mod branch;
 pub mod cam;
 mod link;
 pub mod catalog;
-mod docs;
+pub(crate) mod docs;
 mod extend;
 mod inspect;
 mod model;

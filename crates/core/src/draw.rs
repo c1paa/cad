@@ -29,6 +29,9 @@ pub struct Sheet {
     pub balloons: Vec<Value>,
     /// what could not be drawn as asked, in words for the agent
     pub notes: Vec<String>,
+    /// the document's length unit and millimetres in one of it: sizes on the sheet are written in it (decisions/0024)
+    pub unit: String,
+    pub per: f64,
 }
 
 struct View {
@@ -132,7 +135,9 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         }
     }
     let (size_name, w, h, scale) = pick.ok_or("unknown sheet size (A4, A3, A2, A1)")?;
-    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![] };
+    let unit = if snap.view.units.is_empty() { "mm".to_string() } else { snap.view.units.clone() };
+    let per = crate::tools::docs::LENGTH_UNITS.iter().find(|u| u.0 == unit).map_or(1.0, |u| u.1);
+    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![], unit, per };
     let fr = |a: f64| vec![[a, a], [w - a, a], [w - a, h - a], [a, h - a]];
     sh.items.push(Item::Path("frame", fr(m * 0.6), true));
 
@@ -216,10 +221,11 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         }
     }
     // overall sizes, with a tolerance when one is given
-    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", num(n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
-    dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", num(fw)));
-    dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", num(fh)));
-    dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", num(th)));
+    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", sh.len(n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
+    let (lfw, lfh, lth) = (sh.len(fw), sh.len(fh), sh.len(th));
+    dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", lfw));
+    dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", lfh));
+    dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", lth));
     let fit = opts["hole_fit"].as_str().unwrap_or("");
     // centre marks on circles always, axes of turned faces on parts: unless told otherwise
     let part = comps.iter().all(|c| c == top);
@@ -422,7 +428,7 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str, notes: &[(
         c.sort_by(|a, b| (b[0] - b[1]).total_cmp(&(a[0] - a[1])));
         let q = c[0];
         let thread = notes.iter().find(|n| (n.0 - d).abs() < 0.005).map(|n| n.1.clone());
-        let size = thread.clone().unwrap_or_else(|| format!("\u{2300}{}", num(d)));
+        let size = thread.clone().unwrap_or_else(|| format!("\u{2300}{}", sh.len(d)));
         let mut t = if c.len() > 1 { format!("{}x {size}", c.len()) } else { size };
         if !fit.is_empty() && thread.is_none() {
             t = format!("{t} {fit}");
@@ -863,7 +869,7 @@ fn annotate(sh: &mut Sheet, opts: &Value, views: &[View], place: &[(usize, f64, 
             return Err(format!("{sym} is measured from a datum: give 'datum', such as \"A\""));
         }
         let q = tk(k, to2(&view_frame(views[k].name), at_of(g, "a tolerance frame")?));
-        let text = format!("{}{}", if dia { "\u{2300}" } else { "" }, num(val));
+        let text = format!("{}{}", if dia { "\u{2300}" } else { "" }, sh.len(val));
         let tw = text.chars().count() as f64 * 1.9 + 3.0;
         let (h, cw) = (6.0, 7.0);
         let fw = cw + tw + 6.0 * datums.len() as f64;
@@ -996,7 +1002,7 @@ fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     let by = opts["author"].as_str().unwrap_or("").to_string();
     let tol = opts["tolerance"].as_str().unwrap_or("ISO 2768-m").to_string();
     let rows = [
-        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", "mm".into(), 70.0), ("sheet", sh.size_name.to_string(), 95.0)],
+        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", sh.unit.clone(), 70.0), ("sheet", sh.size_name.to_string(), 95.0)],
         [("mass", mass, 0.0), ("drawn by", if by.is_empty() { "-".into() } else { by }, 40.0), ("date", today(), 70.0), ("tolerances", tol, 95.0)],
     ];
     for (i, row) in rows.into_iter().enumerate() {
@@ -1041,6 +1047,14 @@ fn style(k: &str) -> (&'static str, f64, &'static str) {
 }
 
 impl Sheet {
+    /// A length in mm written in the document's unit: two decimals for mm and cm, three for the larger units.
+    pub fn len(&self, v: f64) -> String {
+        if self.per == 1.0 {
+            return num(v);
+        }
+        let s = format!("{:.*}", if self.per > 10.0 { 3 } else { 2 }, v / self.per);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
     pub fn scale_text(&self) -> String {
         if self.scale >= 1.0 { format!("{}:1", num(self.scale)) } else { format!("1:{}", num(1.0 / self.scale)) }
     }
