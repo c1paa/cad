@@ -312,7 +312,7 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
 export type Allow = (k: Sel["kind"], s?: Sel) => boolean;
 export function allowed(): Allow {
   const c = S.cmd.value;
-  if (S.sketching.value) return k => (S.sketching.value!.tool === "project" ? k === "edge" || k === "vertex" : false);
+  if (S.sketching.value) { const tl = S.sketching.value.tool; return k => (tl === "project" ? k === "edge" || k === "vertex" : tl === "sintersect" ? k === "face" || k === "body" : false); }
   if (!c) { const a = S.active.value; void a; return k => k !== "sketch_pt" && k !== "region" && k !== "vertex"; }
   if (c.kind === "sketchplane") return k => k === "plane" || k === "face";
   if (c.kind === "measure") return k => ["face", "edge", "vertex"].includes(k);

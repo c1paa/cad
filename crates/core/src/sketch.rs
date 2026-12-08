@@ -87,7 +87,12 @@ impl Solved {
         if r == "o" {
             return Some([0.0; 2]);
         }
-        let (e, p) = r.split_once('.').unwrap_or((r, "p"));
+        // `e5.3.c` is a point of the curve `e5.3` of a section (decisions/0050)
+        let (e, p) = match r.rsplit_once('.') {
+            Some((e, p)) if self.ent(e).is_some() => (e, p),
+            _ if self.ent(r).is_some() => (r, "p"),
+            _ => r.split_once('.').unwrap_or((r, "p")),
+        };
         let e = self.ent(e)?;
         e.points.get(p).or_else(|| e.points.get("c")).copied()
     }
@@ -117,6 +122,8 @@ struct B<'a> {
     ay: Pt,
     /// per check of the solver: what to tell when a solution would break it, or the constraint it guards
     checks: Vec<Result<String, usize>>,
+    /// `ref` entities with `mode: intersection`: what they cut and how many curves came out (decisions/0050)
+    sections: HashMap<String, (String, usize)>,
 }
 
 impl B<'_> {
@@ -154,13 +161,35 @@ impl B<'_> {
     }
 
     fn ent<'b>(&'b self, r: &str) -> Result<&'b Ent, String> {
-        self.ents.get(r).map(|i| &self.list[*i]).ok_or_else(|| format!("no sketch entity '{r}'"))
+        self.ents.get(r).map(|i| &self.list[*i]).ok_or_else(|| match r.split_once('.').and_then(|(s, _)| self.sections.get(s).map(|x| (s, x))) {
+            // a curve of a section that is gone after the body changed: the constraints on it tell so
+            Some((s, (body, n))) => {
+                let has = match n {
+                    0 => "nothing now".to_string(),
+                    1 => format!("only {s}.0"),
+                    _ => format!("{s}.0 to {s}.{}", n - 1),
+                };
+                format!("the section of {body} no longer has {r}; it has {has}: tie the constraint to one of them or remove it")
+            }
+            None => format!("no sketch entity '{r}'"),
+        })
+    }
+    /// Splits a reference into an entity and a point: `e1.a`, `e1`, and for the curves of a section `e5.3` and `e5.3.c`.
+    fn split_ref<'r>(&self, r: &'r str) -> (&'r str, &'r str) {
+        if self.ents.contains_key(r) {
+            return (r, "");
+        }
+        match r.split_once('.') {
+            Some((s, k)) if self.sections.contains_key(s) => if k.contains('.') { r.rsplit_once('.').unwrap() } else { (r, "") },
+            Some(x) => x,
+            None => (r, ""),
+        }
     }
     fn pt(&self, r: &str) -> Result<Pt, String> {
         if r == "o" || r == "origin" {
             return Ok(self.o);
         }
-        let (e, p) = r.split_once('.').unwrap_or((r, ""));
+        let (e, p) = self.split_ref(r);
         let en = self.ent(e)?;
         if p.is_empty() {
             return match en.ty.as_str() {
@@ -172,7 +201,7 @@ impl B<'_> {
         en.pts.get(p).copied().ok_or_else(|| format!("'{e}' ({}) has no point '{p}'; it has {}", en.ty, en.pts.keys().cloned().collect::<Vec<_>>().join(", ")))
     }
     fn is_pt(&self, r: &str) -> bool {
-        r == "o" || r == "origin" || r.contains('.') || self.ent(r).is_ok_and(|e| e.ty == "point")
+        r == "o" || r == "origin" || !self.split_ref(r).1.is_empty() || self.ent(r).is_ok_and(|e| e.ty == "point")
     }
     fn line(&self, r: &str) -> Result<(Pt, Pt), String> {
         match r {
@@ -261,20 +290,42 @@ impl B<'_> {
     }
 }
 
-pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Curve, String>;
+/// The geometry a `ref` entity brings in, given the whole entity: one curve for a projection, every curve of the section
+/// for `mode: intersection` (decisions/0050).
+pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Vec<Curve>, String>;
 
 pub const DIMS: [&str; 6] = ["distance", "distance_x", "distance_y", "angle", "radius", "diameter"];
 
 /// Solves a sketch. `pull` drags a point towards a position.
 pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(&str, [f64; 2])>) -> Solved {
     let mut out = Solved::default();
-    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0, checks: vec![] };
+    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0, checks: vec![], sections: HashMap::new() };
     b.s.quick = pull.is_some();
     b.o = b.fixed_point([0., 0.]);
     b.ax = b.fixed_point([1., 0.]);
     b.ay = b.fixed_point([0., 1.]);
 
     for (id, v) in ents {
+        if v["type"] == "ref" && v["mode"] == "intersection" {
+            // every curve of the section is an entity of its own, `e5.0`, `e5.1`, ... in the order of their centres
+            let what = v["ref"].as_str().or(v["ref"]["ref"].as_str()).unwrap_or("the body").to_string();
+            let cs = match ext(v) {
+                Ok(c) => c,
+                Err(e) => {
+                    out.errors.push(format!("{id}: {e}"));
+                    vec![]
+                }
+            };
+            let cs = section_order(cs);
+            b.sections.insert(id.clone(), (what, cs.len()));
+            for (k, c) in cs.iter().enumerate() {
+                let mut e = Ent { id: format!("{id}.{k}"), ty: "ref".into(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, spl: None, val: v.as_object().cloned().unwrap_or_default(), external: true };
+                ref_ent(&mut b, &mut e, c);
+                b.ents.insert(e.id.clone(), b.list.len());
+                b.list.push(e);
+            }
+            continue;
+        }
         match build(&mut b, id, v, ext) {
             Ok(e) => {
                 b.ents.insert(id.clone(), b.list.len());
@@ -792,47 +843,71 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
         }
         "ref" => {
             e.external = true;
-            let c = ext(v.get("ref").unwrap_or(&Value::Null))?;
-            match &c {
-                Curve::Line { a, b: q } => {
-                    e.ty = if a == q { "point" } else { "line" }.into();
-                    let (pa, pb) = (b.fixed_point(*a), b.fixed_point(*q));
-                    e.pts.insert("a".into(), pa);
-                    e.pts.insert("b".into(), pb);
-                    if a == q {
-                        e.pts = [("p".to_string(), pa)].into();
-                    }
-                }
-                Curve::Circle { c, r } => {
-                    e.ty = "circle".into();
-                    let pc = b.fixed_point(*c);
-                    e.pts.insert("c".into(), pc);
-                    let r = b.s.var(*r);
-                    b.s.fix(r);
-                    e.rv = Some(r);
-                    e.rad = Some(Rad::Var(r));
-                }
-                Curve::Arc { c, r, a0, a1 } => {
-                    e.ty = "arc".into();
-                    for (k, p) in [("c", *c), ("a", [c[0] + r * a0.cos(), c[1] + r * a0.sin()]), ("b", [c[0] + r * a1.cos(), c[1] + r * a1.sin()])] {
-                        let q = b.fixed_point(p);
-                        e.pts.insert(k.into(), q);
-                    }
-                    e.rad = Some(Rad::To(e.pts["c"], e.pts["a"]));
-                }
-                _ => {
-                    e.ty = "bspline".into();
-                    let s = c.sample();
-                    let (pa, pb) = (b.fixed_point(s[0]), b.fixed_point(*s.last().unwrap()));
-                    e.pts.insert("a".into(), pa);
-                    e.pts.insert("b".into(), pb);
-                    e.extra = Some(c);
-                }
-            }
+            let c = ext(v)?.into_iter().next().ok_or("the reference brings no geometry")?;
+            ref_ent(b, &mut e, &c);
         }
         _ => return Err(format!("unknown entity type '{ty}' (point, line, circle, arc, arc3, ellipse, spline, bspline, text, ref)")),
     }
     Ok(e)
+}
+
+/// The curves of a section in a stable order: by the centre of their bounds, x then y, to 1e-4 (decisions/0050).
+fn section_order(mut cs: Vec<Curve>) -> Vec<Curve> {
+    let key = |c: &Curve| {
+        let s = c.sample();
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in &s {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let r = |x: f64| (x * 1e4).round() as i64;
+        let m = s.get(s.len() / 2).copied().unwrap_or([0.0; 2]);
+        (r((lo[0] + hi[0]) / 2.0), r((lo[1] + hi[1]) / 2.0), r(m[0]), r(m[1]))
+    };
+    cs.sort_by_cached_key(key);
+    cs
+}
+
+/// A fixed entity for a curve of the model: a line, circle or arc the constraints can take, anything else shown as it is.
+fn ref_ent(b: &mut B, e: &mut Ent, c: &Curve) {
+    match c {
+        Curve::Line { a, b: q } => {
+            e.ty = if a == q { "point" } else { "line" }.into();
+            let (pa, pb) = (b.fixed_point(*a), b.fixed_point(*q));
+            e.pts.insert("a".into(), pa);
+            e.pts.insert("b".into(), pb);
+            if a == q {
+                e.pts = [("p".to_string(), pa)].into();
+            }
+        }
+        Curve::Circle { c, r } => {
+            e.ty = "circle".into();
+            let pc = b.fixed_point(*c);
+            e.pts.insert("c".into(), pc);
+            let r = b.s.var(*r);
+            b.s.fix(r);
+            e.rv = Some(r);
+            e.rad = Some(Rad::Var(r));
+        }
+        Curve::Arc { c, r, a0, a1 } => {
+            e.ty = "arc".into();
+            for (k, p) in [("c", *c), ("a", [c[0] + r * a0.cos(), c[1] + r * a0.sin()]), ("b", [c[0] + r * a1.cos(), c[1] + r * a1.sin()])] {
+                let q = b.fixed_point(p);
+                e.pts.insert(k.into(), q);
+            }
+            e.rad = Some(Rad::To(e.pts["c"], e.pts["a"]));
+        }
+        _ => {
+            e.ty = "bspline".into();
+            let s = c.sample();
+            let (pa, pb) = (b.fixed_point(s[0]), b.fixed_point(*s.last().unwrap()));
+            e.pts.insert("a".into(), pa);
+            e.pts.insert("b".into(), pb);
+            e.extra = Some(c.clone());
+        }
+    }
 }
 
 pub fn arc_from(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Curve {

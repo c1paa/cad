@@ -834,3 +834,49 @@ fn datum_points_on_curves_crossings_and_centres() {
     let z = t.add("point", json!({"on": "Z", "plane": pl}));
     close(point_of(&mut t, &z), [0.0, 0.0, 7.0]);
 }
+
+fn sketch_of(r: &CompResult, id: &str) -> tenon_core::sketch::Solved {
+    r.state.sketches[id].solved.clone()
+}
+
+/// A sketch takes the curves where its plane cuts a body (decisions/0050): through the axis of a cylinder its outline,
+/// across it a circle whose centre and outline the constraints hold; the section follows the cylinder.
+#[test]
+fn sketch_intersection_with_a_body() {
+    let mut t = T::new(&[("d", "20")]);
+    t.add("cylinder", json!({"d": "d", "h": 30}));
+    // through the axis: the body gives the rectangle of its outline, the side face its two lines
+    t.add("sketch", json!({"plane": "XZ", "shapes": [{"type": "ref", "ref": "f1", "mode": "intersection"}]}));
+    let side = t.ok().state.topo(0).faces.iter().find(|f| f.kind == "cylinder").unwrap().name.clone();
+    t.add("sketch", json!({"plane": "XZ", "shapes": [{"type": "ref", "ref": side, "mode": "intersection"}]}));
+    let r = t.ok();
+    let s = sketch_of(&r, "f2");
+    assert_eq!(s.ents.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["e1.0", "e1.1", "e1.2", "e1.3"], "{:?}", s.ents);
+    assert!(s.ents.iter().all(|e| e.ty == "line" && e.external && e.construction && e.fixed), "{:?}", s.ents);
+    let s = sketch_of(&r, "f3");
+    assert_eq!(s.ents.len(), 2, "{:?}", s.ents);
+    let xs: Vec<f64> = s.ents.iter().map(|e| e.points["a"][0]).collect();
+    assert!(s.ents.iter().all(|e| e.ty == "line") && (xs[0] + 10.0).abs() < 1e-6 && (xs[1] - 10.0).abs() < 1e-6, "{:?}", s.ents);
+    // across: a circle; a circle of the sketch sits on its centre, a point on its outline
+    t.add("sketch", json!({"plane": "XY", "offset": 10, "shapes": [
+        {"type": "ref", "ref": "f1", "mode": "intersection"},
+        {"type": "circle", "center": [3, 4], "r": 2, "dims": false},
+        {"type": "point", "p": [12, 1], "dims": false}]}));
+    t.set("f4", "c.on_c", json!({"type": "coincident", "of": ["e2.c", "e1.0.c"]}));
+    t.set("f4", "c.on_o", json!({"type": "coincident", "of": ["e3", "e1.0"]}));
+    let s = sketch_of(&t.ok(), "f4");
+    assert!(s.solved, "{:?}", s.errors);
+    let (c, p) = (s.point("e2.c").unwrap(), s.point("e3").unwrap());
+    assert!(c[0].hypot(c[1]) < 1e-6 && (p[0].hypot(p[1]) - 10.0).abs() < 1e-6, "{c:?} {p:?}");
+    assert_eq!(s.ent("e1.0").unwrap().ty, "circle");
+    // a bigger cylinder: the same constraints hold on the new section
+    t.set("v0", "expr", json!("30"));
+    let s = sketch_of(&t.ok(), "f4");
+    let p = s.point("e3").unwrap();
+    assert!(s.solved && (p[0].hypot(p[1]) - 15.0).abs() < 1e-6, "{p:?} {:?}", s.errors);
+    // a curve that is not in the section: the constraint says so, nothing breaks
+    t.set("f4", "c.gone", json!({"type": "coincident", "of": ["e2.c", "e1.3.c"]}));
+    let s = sketch_of(&t.raw(), "f4");
+    let gone = s.cons.iter().find(|c| c.id == "gone").unwrap();
+    assert!(gone.problem.as_deref().is_some_and(|p| p.starts_with("the section of f1 no longer has e1.3")), "{gone:?}");
+}

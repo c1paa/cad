@@ -65,7 +65,7 @@ impl Replay {
         }
         let fr = feature::sketch_frame(&self.st, p.as_object().unwrap(), &self.scope)?;
         let st = self.st.clone();
-        let ext = |v: &Value| feature::external(&st, &fr, v);
+        let ext = |v: &Value| feature::sketch_ext(&st, &fr, v);
         let drawn = solve(&ents, &vec![], &self.scope, &ext, None);
         let total = cons.len();
         let moved = |r: &crate::sketch::Solved| r.ents.iter().zip(&drawn.ents).flat_map(|(a, b)| a.points.iter().filter_map(|(k, p)| b.points.get(k).map(|q| (p[0] - q[0]).hypot(p[1] - q[1])))).fold(0.0, f64::max);

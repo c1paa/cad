@@ -524,6 +524,69 @@ fn far(st: &State, o: DVec3) -> f64 {
     ((hi - lo).length() + (o - (lo + hi) / 2.0).length()) * 1.5 + 10.0
 }
 
+/// What a sketch `ref` entity brings in, given the whole entity (decisions/0050): the projection of an edge, a vertex
+/// or a curve of another sketch (`mode: "projection"`, the default), or every curve where the sketch plane cuts a body
+/// or a face (`mode: "intersection"`).
+pub fn sketch_ext(st: &State, fr: &Frame, e: &Value) -> R<Vec<Curve>> {
+    let r = e.get("ref").unwrap_or(&Value::Null);
+    match e.get("mode").and_then(|m| m.as_str()).unwrap_or("projection") {
+        "projection" => Ok(vec![external(st, fr, r)?]),
+        "intersection" => section(st, fr, r),
+        m => Err(format!("unknown ref mode '{m}': use \"projection\" (the default) or \"intersection\"")),
+    }
+}
+
+/// The curves where the sketch plane cuts a body or faces, arcs of one circle joined.
+fn section(st: &State, fr: &Frame, r: &Value) -> R<Vec<Curve>> {
+    let s = r.as_str().or(r["ref"].as_str()).ok_or("mode intersection needs 'ref': a body such as \"f2/1\" or a face of it")?;
+    let shapes: Vec<Shape> = match st.body(s) {
+        Ok(i) => vec![st.bodies[i].shape.clone()],
+        Err(no_body) => match st.faces(r) {
+            Ok(l) => l.iter().map(|a| st.bodies[a.body].shape.face(a.idx)).collect::<R<_>>()?,
+            Err(_) => return Err(no_body),
+        },
+    };
+    let mut out = vec![];
+    for x in &shapes {
+        out.extend(x.section_curves(fr)?);
+    }
+    if out.is_empty() {
+        return Err(format!("the sketch plane does not cut {s}; move the sketch plane or take another body"));
+    }
+    Ok(join_arcs(out))
+}
+
+/// Arcs of one circle that follow each other become one arc, or the circle when they close it.
+fn join_arcs(l: Vec<Curve>) -> Vec<Curve> {
+    use std::f64::consts::TAU;
+    let (mut arcs, mut out): (Vec<([f64; 2], f64, f64, f64)>, Vec<Curve>) = (vec![], vec![]);
+    for c in l {
+        match c {
+            Curve::Arc { c, r, a0, a1 } => arcs.push((c, r, a0, a1)),
+            c => out.push(c),
+        }
+    }
+    let same = |x: &([f64; 2], f64, f64, f64), y: &([f64; 2], f64, f64, f64)| (x.0[0] - y.0[0]).hypot(x.0[1] - y.0[1]) < 1e-7 && (x.1 - y.1).abs() < 1e-7;
+    let meets = |a: f64, b: f64| ((a - b).rem_euclid(TAU) < 1e-7) || ((b - a).rem_euclid(TAU) < 1e-7);
+    'grow: loop {
+        for i in 0..arcs.len() {
+            for j in 0..arcs.len() {
+                if i != j && same(&arcs[i], &arcs[j]) && meets(arcs[i].3, arcs[j].2) {
+                    let b = arcs.remove(j);
+                    let i = if j < i { i - 1 } else { i };
+                    arcs[i].3 += (b.3 - b.2).max(0.0);
+                    continue 'grow;
+                }
+            }
+        }
+        break;
+    }
+    for (c, r, a0, a1) in arcs {
+        out.push(if a1 - a0 >= TAU - 1e-7 { Curve::Circle { c, r } } else { Curve::Arc { c, r, a0, a1 } });
+    }
+    out
+}
+
 /// Geometry of the model projected into a sketch plane.
 pub fn external(st: &State, fr: &Frame, v: &Value) -> R<Curve> {
     if let Some(s) = v.as_str().or(v["ref"].as_str()) {
@@ -698,7 +761,7 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
     match f.ty.as_str() {
         "sketch" => {
             let fr = sketch_frame(st, &fp, cx.scope)?;
-            let ext = |v: &Value| external(st, &fr, v);
+            let ext = |v: &Value| sketch_ext(st, &fr, v);
             let solved = sketch::solve(&f.ents, &f.cons, cx.scope, &ext, None);
             let errs = solved.errors.clone();
             st.sketches.insert(id.into(), Arc::new(SketchOut { frame: fr, solved, regions: OnceLock::new() }));

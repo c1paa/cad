@@ -84,6 +84,7 @@ extern "C" {
     pub fn tn_continuity(s: *const TnShape, edges: *const c_int, n: c_int, samples: c_int) -> *mut c_char;
     pub fn tn_cam_rings(part: *const TnShape, bound: *const TnShape, zs: f64, z: f64, r: f64, step: f64, mode: c_int, tol: f64) -> *mut c_char;
     pub fn tn_section(a0: *const TnShape, plane: *const f64, tol: f64) -> *mut c_char;
+    pub fn tn_section_curves(a0: *const TnShape, plane: *const f64) -> *mut c_char;
     pub fn tn_to_brep(a0: *const TnShape, len: *mut usize) -> *mut u8;
     pub fn tn_from_brep(a0: *const u8, len: usize) -> *mut TnShape;
     pub fn tn_from_mesh(pos: *const f32, npos: u32, idx: *const u32, nidx: u32, solid: *mut c_int) -> *mut TnShape;
