@@ -1388,6 +1388,20 @@ fn drawings_name_threaded_holes() {
 }
 
 #[test]
+fn drawings_name_taper_and_modelled_threads() {
+    let a = A::new("drawtaper");
+    a.ok("doc_new", json!({"name": "Manifold"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 60, 30]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[-25, 0]], "thread": "1/2 NPT", "depth": 25}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[25, 0]], "thread": "Rc1/2", "depth": 25}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[0, 15]], "thread": "M8", "modeled": true, "depth": 15}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    for t in ["1/2 NPT", "Rc 1/2", "M8"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+}
+
+#[test]
 fn drawings_carry_tolerances_datums_and_a_detail() {
     let a = A::new("drawgdt");
     a.ok("doc_new", json!({"name": "Plate"}));

@@ -439,6 +439,125 @@ fn an_edge_found_by_its_signature_moves_with_a_warning() {
     assert_eq!(s.pins[0].r, "f9.e2|f9.end");
 }
 
+// ---- taper pipe threads and modelled threads (decisions/0038)
+
+fn removed_by(p: Value) -> f64 {
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 30]}));
+    t.add("hole", p);
+    40.0 * 40.0 * 30.0 - t.vol()
+}
+
+fn errors(t: &mut T) -> String {
+    t.raw().status.iter().filter(|s| s.state == "error").flat_map(|s| s.messages.clone()).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn taper_pipe_holes_are_cones() {
+    // 1/2 NPT: a cone 1:16 over L2 = 0.5337" from the reamer drill 45/64" at its small end, then that drill
+    let (r, l) = (45.0 / 64.0 * 25.4 / 2.0, 0.5337 * 25.4);
+    let mouth = r + l / 32.0;
+    let cone = PI * l * (mouth * mouth + mouth * r + r * r) / 3.0;
+    let flat = |depth: f64| cone + PI * r * r * (depth - l);
+    near(removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "1/2 NPT", "depth": 25, "tip": 180})), flat(25.0));
+    // wider at the mouth than at the bottom
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 30]}));
+    t.add("hole", json!({"on": "f1.top", "at": [[0, 0]], "thread": "1/2 NPT", "depth": 25}));
+    let res = t.ok();
+    let topo = res.state.topo(0);
+    let taper = topo.faces.iter().find(|f| f.name == "f2.taper").expect("the cone is named taper");
+    assert_eq!(taper.kind, "cone");
+    let s = &res.state.bodies[0].shape;
+    let at = |x: f64, z: f64| s.contains(glam::DVec3::new(x, 0.0, z));
+    assert!(!at(mouth - 0.05, 29.9) && at(mouth - 0.05, 30.0 - l + 0.5) && at(r + 0.05, 10.0), "the cone opens towards the face");
+    // ISO 7-1: Rc (and R, cut as Rc in a hole) drills a cone from d1 - l/16; Rp a parallel hole
+    let rc = removed_by(json!({"on": "f1.top", "at": [[0, 0]], "screw": "Rc1/2", "depth": 25, "tip": 180}));
+    near(removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "R1/2", "depth": 25, "tip": 180})), rc);
+    let (r2, l2) = (17.8 / 2.0, 13.2);
+    let m2 = r2 + l2 / 32.0;
+    near(rc, PI * l2 * (m2 * m2 + m2 * r2 + r2 * r2) / 3.0 + PI * r2 * r2 * (25.0 - l2));
+    near(removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "Rp1/2", "depth": 25, "tip": 180})), PI * 9.5 * 9.5 * 25.0);
+    // a through hole: the cone, then the drill to the far side
+    near(removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "1/2 NPT"})), flat(30.0));
+}
+
+#[test]
+fn modelled_threads_cut_a_helix() {
+    let plain = |d: f64| PI * (d / 2.0).powi(2) * 15.0;
+    let start = std::time::Instant::now();
+    let m8 = removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "M8", "modeled": true, "depth": 15, "tip": 180}));
+    eprintln!("modelled M8 hole 15 deep: {:?}", start.elapsed());
+    assert!(m8 > plain(6.8) && m8 < plain(8.0), "{m8} between {} and {}", plain(6.8), plain(8.0));
+    // a cosmetic thread is the drill alone, as before
+    near(removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "M8", "depth": 15, "tip": 180})), plain(6.8));
+    let left = removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "M8", "modeled": true, "left": true, "depth": 15, "tip": 180}));
+    assert!((left - m8).abs() < 1e-3 * m8, "left {left} right {m8}");
+    // through a plate 20 thick (the case the prompt times)
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 20]}));
+    t.add("hole", json!({"on": "f1.top", "at": [[0, 0]], "thread": "M8", "modeled": true}));
+    let start = std::time::Instant::now();
+    let r = t.ok();
+    eprintln!("modelled M8 through 20: {:?}", start.elapsed());
+    let removed = 40.0 * 40.0 * 20.0 - r.state.bodies[0].shape.props().volume;
+    assert!(removed > PI * 3.4 * 3.4 * 20.0 && removed < PI * 16.0 * 20.0, "{removed}");
+    // the helix is one name, not one per turn
+    let topo = r.state.topo(0);
+    let names: Vec<&String> = topo.faces.iter().map(|f| &f.name).collect();
+    assert!(names.iter().any(|n| n.starts_with("f2.thread")), "{names:?}");
+    assert!(names.iter().all(|n| n.starts_with("f1.") || n.starts_with("f2.")), "{names:?}");
+    // a taper thread modelled in its cone
+    let npt = removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "1/2 NPT", "modeled": true, "depth": 25}));
+    assert!(npt > removed_by(json!({"on": "f1.top", "at": [[0, 0]], "thread": "1/2 NPT", "depth": 25})), "{npt}");
+    // a clearance hole has no thread to model
+    let mut t = T::new(&[]);
+    t.add("box", json!({"size": [40, 40, 20]}));
+    t.add("hole", json!({"on": "f1.top", "at": [[0, 0]], "screw": "M8", "modeled": true}));
+    let m = errors(&mut t);
+    assert!(m.contains("drilled for tapping"), "{m}");
+}
+
+#[test]
+fn external_threads_on_shafts() {
+    let shaft = |p: Value| {
+        let mut t = T::new(&[]);
+        t.add("cylinder", json!({"d": 20, "h": 50}));
+        let f = t.add("thread", p);
+        let start = std::time::Instant::now();
+        let r = t.ok();
+        eprintln!("thread {f}: {:?}", start.elapsed());
+        (r.state.bodies.iter().map(|b| b.shape.props().volume).sum::<f64>(), r)
+    };
+    let cyl = |d: f64, h: f64| PI * (d / 2.0).powi(2) * h;
+    let (v, r) = shaft(json!({"face": "f1.side", "thread": "M20", "length": 40}));
+    // M20: minor d1 = 20 - 1.0825 * 2.5 = 17.29
+    assert!(v < cyl(20.0, 50.0) && v > cyl(17.29, 40.0) + cyl(20.0, 10.0), "{v}");
+    let topo = r.state.topo(0);
+    let names: Vec<&String> = topo.faces.iter().map(|f| &f.name).collect();
+    assert!(names.iter().any(|n| n.starts_with("f2.thread")), "{names:?}");
+    assert!(names.iter().any(|n| n.starts_with("f2.runout")), "{names:?}");
+    let (vl, _) = shaft(json!({"face": "f1.side", "thread": "M20", "length": 40, "left": true}));
+    assert!((vl - v).abs() < 1e-3 * v, "left {vl} right {v}");
+    // the size comes from the diameter when none is named; cosmetic changes nothing
+    let (vd, _) = shaft(json!({"face": "f1.side", "length": 40}));
+    near(vd, v);
+    let (vc, _) = shaft(json!({"face": "f1.side", "modeled": false}));
+    near(vc, cyl(20.0, 50.0));
+    // a wrong size says what fits
+    let mut t = T::new(&[]);
+    t.add("cylinder", json!({"d": 20, "h": 50}));
+    t.add("thread", json!({"face": "f1.side", "thread": "M12"}));
+    let m = errors(&mut t);
+    assert!(m.contains("M20"), "{m}");
+    // a taper pipe thread on its pipe: 1/2 NPT on the 0.840" pipe
+    let mut t = T::new(&[]);
+    t.add("cylinder", json!({"d": 21.336, "h": 30}));
+    t.add("thread", json!({"face": "f1.side", "thread": "1/2 NPT"}));
+    let v = t.vol();
+    assert!(v < cyl(21.336, 30.0) && v > cyl(17.0, 30.0), "{v}");
+}
+
 fn error_of(r: &CompResult) -> String {
     r.status.iter().find(|s| s.state == "error").map(|s| s.messages.join(" ")).unwrap_or_default()
 }
