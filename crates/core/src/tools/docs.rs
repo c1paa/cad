@@ -468,8 +468,8 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "version", group: "documents", doc: "Named versions of a document: save one before a risky change, list them, restore one, or compare one with another or with the document now: features and parameters that changed, and the geometry (volume added and removed, size, faces).", props: r#"{"doc":null,"action":{"type":"string","enum":["save","list","restore","compare"],"description":"default list"},"name":{"type":"string","description":"version name or id"},"with":{"type":"string","description":"compare: the other version; default the document now"}}"#, required: &[], read: false, run: version },
     Tool {
         name: "doc_units", group: "documents",
-        doc: "Shows or sets the units of the window: lengths in mm, cm, m, in or ft, angles in deg or rad, and how many decimals it shows. The window shows sizes in them and reads bare numbers typed there in them. Geometry and tool arguments are not affected: bare numbers in tools are always mm and degrees.",
-        props: r#"{"doc":null,"length":{"type":"string","enum":["mm","cm","m","in","ft"],"description":"length unit the window shows and reads"},"angle":{"type":"string","enum":["deg","rad"],"description":"angle unit the window shows and reads"},"decimals":{"type":"integer","description":"digits after the point the window shows, 0..6"}}"#,
+        doc: "Shows or sets the window's units and decimals. The window shows sizes and reads typed bare numbers in them. Tool arguments and geometry stay in mm and degrees.",
+        props: r#"{"doc":null,"length":{"type":"string","enum":["mm","cm","m","in","ft"],"description":"window length unit"},"angle":{"type":"string","enum":["deg","rad"],"description":"window angle unit"},"decimals":{"type":"integer","description":"digits after the point the window shows, 0..6"}}"#,
         required: &[], read: false, run: doc_units,
     },
     Tool {
