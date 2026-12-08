@@ -350,14 +350,7 @@ fn flat(snap: &Snap, top: &str, path: &Path, ext: &str, opts: &Value) -> R<Value
             prims.push(curve2(&st.bodies[a.body].shape.project_edge(*e, &f)?));
         }
     } else {
-        let sheet = crate::draw::sheet(snap, top, opts)?;
-        let data = match ext {
-            "svg" => sheet.svg().into_bytes(),
-            "pdf" => sheet.pdf(),
-            _ => sheet.dxf().into_bytes(),
-        };
-        std::fs::write(path, &data).map_err(|e| format!("{}: {e}", path.display()))?;
-        return Ok(json!({"path": path, "bytes": data.len(), "sheet": sheet.size_name, "scale": sheet.scale_text()}));
+        return crate::draw::write(&crate::draw::sheets(snap, top, opts)?, path);
     }
     if prims.is_empty() {
         return Err("there are no curves to export".into());

@@ -32,6 +32,8 @@ pub struct Sheet {
     /// the document's length unit and millimetres in one of it: sizes on the sheet are written in it (decisions/0024)
     pub unit: String,
     pub per: f64,
+    /// what the title block names: the component, with its item number on a part sheet of a set
+    pub title: String,
 }
 
 struct View {
@@ -81,6 +83,83 @@ pub fn view_frame(name: &str) -> Frame {
     Frame { o: DVec3::ZERO, x, y: d.cross(x), z: d }
 }
 
+/// The sheets of a drawing: one, or with `set` for an assembly the assembly sheet (balloons and parts list unless told otherwise)
+/// and then one sheet per row of the parts list, each part alone in its own coordinates (decisions/0027).
+pub fn sheets(snap: &Snap, top: &str, opts: &Value) -> R<Vec<Sheet>> {
+    let set = match &opts["set"] {
+        Value::Null | Value::Bool(false) => false,
+        Value::Bool(true) => true,
+        _ => return Err("'set' is true or false".into()),
+    };
+    let drawable = |c: &str| visible(snap, c).iter().any(|v| !v.hidden && !v.body.mesh);
+    let rows: Vec<_> = if set { crate::export::bom_rows(snap, top).into_iter().filter(|r| r.comp != top && drawable(&r.comp)).collect() } else { vec![] };
+    if rows.is_empty() {
+        return Ok(vec![sheet(snap, top, opts)?]);
+    }
+    let n = rows.len() + 1;
+    let mut a = opts.clone();
+    for (k, v) in [("balloons", Value::from("auto")), ("bom_table", Value::Bool(true))] {
+        if a[k].is_null() {
+            a[k] = v;
+        }
+    }
+    a["_page"] = serde_json::json!([1, n]);
+    let first = sheet(snap, top, &a)?;
+    // what a part sheet keeps of the options: the general ones, not those that point at the assembly
+    let keep = ["projection", "tolerance", "roughness", "hole_fit", "dim_tol", "author", "centerlines", "hole_positions"];
+    let parts: Vec<Sheet> = {
+        use rayon::prelude::*;
+        rows.par_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut o = serde_json::Map::new();
+                for k in keep {
+                    if !opts[k].is_null() {
+                        o.insert(k.into(), opts[k].clone());
+                    }
+                }
+                o.insert("_page".into(), serde_json::json!([i + 2, n]));
+                o.insert("_item".into(), r.item.into());
+                o.insert("_qty".into(), r.quantity.into());
+                sheet(snap, &r.comp, &Value::Object(o)).map_err(|e| format!("sheet {} ({}): {e}", i + 2, snap.view.comps[&r.comp].name))
+            })
+            .collect::<R<Vec<_>>>()?
+    };
+    Ok(std::iter::once(first).chain(parts).collect())
+}
+
+/// Writes sheets by the extension: one PDF with a page each, or for SVG and DXF a file each (name-1.svg, name-2.svg…).
+pub fn write(sheets: &[Sheet], path: &std::path::Path) -> R<Value> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let put = |p: &std::path::Path, d: &[u8]| std::fs::write(p, d).map_err(|e| format!("{}: {e}", p.display()));
+    let one = |s: &Sheet| -> Vec<u8> { if ext == "svg" { s.svg().into_bytes() } else { s.dxf().into_bytes() } };
+    let first = &sheets[0];
+    let mut o = serde_json::json!({"path": path, "sheet": first.size_name, "scale": first.scale_text()});
+    if ext == "pdf" {
+        let d = pdf_pages(sheets);
+        put(path, &d)?;
+        o["bytes"] = d.len().into();
+    } else if sheets.len() == 1 {
+        let d = one(first);
+        put(path, &d)?;
+        o["bytes"] = d.len().into();
+    } else {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut paths = vec![];
+        for (i, s) in sheets.iter().enumerate() {
+            let p = path.with_file_name(format!("{stem}-{}.{ext}", i + 1));
+            put(&p, &one(s))?;
+            paths.push(p);
+        }
+        o["path"] = serde_json::json!(paths[0]);
+        o["paths"] = serde_json::json!(paths);
+    }
+    if sheets.len() > 1 {
+        o["sheets"] = sheets.iter().map(|s| serde_json::json!({"title": s.title, "sheet": s.size_name, "scale": s.scale_text()})).collect();
+    }
+    Ok(o)
+}
+
 pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let mut l: Vec<_> = visible(snap, top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
     if l.is_empty() {
@@ -122,29 +201,46 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let sz = |v: &View| (v.hi[0] - v.lo[0], v.hi[1] - v.lo[1]);
     let ((fw, fh), (_, th), (sw, _), (iw, ih)) = (sz(&views[0]), sz(&views[1]), sz(&views[2]), sz(&views[3]));
     let (gap, m) = (26.0, 12.0);
-    let want = opts["size"].as_str().unwrap_or("");
-    let sizes: Vec<(&'static str, f64, f64)> = vec![("A4", 297., 210.), ("A3", 420., 297.), ("A2", 594., 420.), ("A1", 841., 594.)];
-    let std_scales = [10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
-    let mut pick = None;
-    for (n, w, h) in sizes.iter().filter(|s| want.is_empty() || s.0.eq_ignore_ascii_case(want)) {
-        let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0, h - 2.0 * m - 36.0 - 1.5 * gap - tab_h);
-        let s = std_scales.iter().copied().find(|s| (fw + sw) * s <= aw * 0.86 && (fh + th) * s <= ah).unwrap_or(0.001);
-        pick = Some((*n, *w, *h, s));
-        if s >= 0.5 || !want.is_empty() {
-            break;
-        }
-    }
-    let (size_name, w, h, scale) = pick.ok_or("unknown sheet size (A4, A3, A2, A1)")?;
     let unit = if snap.view.units.is_empty() { "mm".to_string() } else { snap.view.units.clone() };
     let per = crate::tools::docs::LENGTH_UNITS.iter().find(|u| u.0 == unit).map_or(1.0, |u| u.1);
-    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![], unit, per };
+    // where the holes are, on a part: ordinate sizes from the left and bottom edge of each view that sees them as circles
+    let part = comps.iter().all(|c| c == top);
+    let ord_on = match &opts["hole_positions"] {
+        Value::Null => part,
+        Value::Bool(b) => *b,
+        _ => return Err("'hole_positions' is true or false".into()),
+    };
+    // the tolerance written after the overall sizes
+    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", fmt_len(per, n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
+    let ords: Vec<Option<Ords>> = (0..3).map(|i| if ord_on { ordinates(&views[i], per, &dt) } else { None }).collect();
+    // the bands take room on the sheet whatever the scale: left of a view and below it
+    let pad_l = |i: usize| ords[i].as_ref().map_or(0.0, |o| ORD_OFF + o.ly + 2.0);
+    let pad_b = |i: usize| ords[i].as_ref().map_or(0.0, |o| ORD_OFF + o.lx + 2.0);
+    let left1 = pad_l(0).max(pad_l(1));
+    let below = if first_angle { pad_b(0).max(pad_b(2)) } else { pad_b(1) };
+    let below_all = below + if first_angle { pad_b(1) } else { pad_b(0).max(pad_b(2)) };
+    let want = opts["size"].as_str().unwrap_or("");
+    let sizes: Vec<(&'static str, f64, f64)> = vec![("A4", 297., 210.), ("A3", 420., 297.), ("A2", 594., 420.), ("A1", 841., 594.), ("A0", 1189., 841.)];
+    let std_scales = [10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
+    let fits: Vec<(&'static str, f64, f64, f64)> = sizes
+        .iter()
+        .filter(|s| want.is_empty() || s.0.eq_ignore_ascii_case(want))
+        .map(|(n, w, h)| {
+            let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0 - left1 - pad_l(2), h - 2.0 * m - 36.0 - 1.5 * gap - tab_h - below_all);
+            (*n, *w, *h, std_scales.iter().copied().find(|s| (fw + sw) * s <= aw * 0.86 && (fh + th) * s <= ah).unwrap_or(0.001))
+        })
+        .collect();
+    // full size on A4 or A3 when it fits there, else the smallest sheet that keeps 1:2, else the largest sheet
+    let pick = fits.iter().take(2).find(|f| f.3 >= 1.0).or_else(|| fits.iter().find(|f| f.3 >= 0.5)).or(fits.last()).copied();
+    let (size_name, w, h, scale) = pick.ok_or("unknown sheet size: A4, A3, A2, A1 or A0")?;
+    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![], unit, per, title: String::new() };
     let fr = |a: f64| vec![[a, a], [w - a, a], [w - a, h - a], [a, h - a]];
     sh.items.push(Item::Path("frame", fr(m * 0.6), true));
 
     // the front view sits top left in first angle projection (top below, left to the right)
-    let x0 = m + gap * 0.9;
-    let x1 = x0 + fw * scale + gap;
-    let (yf, yt) = if first_angle { (m + gap * 0.5, m + gap * 0.5 + fh * scale + gap) } else { (m + gap * 0.5 + th * scale + gap, m + gap * 0.5) };
+    let x0 = m + gap * 0.9 + left1;
+    let x1 = x0 + fw * scale + gap + pad_l(2);
+    let (yf, yt) = if first_angle { (m + gap * 0.5, m + gap * 0.5 + fh * scale + gap + below) } else { (m + gap * 0.5 + th * scale + gap + below, m + gap * 0.5) };
     let place = [(0usize, x0, yf), (1, x0, yt), (2, x1, yf)];
     for (i, x, y) in place {
         put(&mut sh, &views[i], x, y, scale, true);
@@ -221,14 +317,17 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         }
     }
     // overall sizes, with a tolerance when one is given
-    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", sh.len(n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
     let (lfw, lfh, lth) = (sh.len(fw), sh.len(fh), sh.len(th));
-    dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", lfw));
-    dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", lfh));
-    dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", lth));
+    // a view with ordinate sizes ends each band at the far edge: that is its overall size
+    if ords[0].is_none() {
+        dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", lfw));
+        dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", lfh));
+    }
+    if ords[1].is_none() {
+        dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", lth));
+    }
     let fit = opts["hole_fit"].as_str().unwrap_or("");
     // centre marks on circles always, axes of turned faces on parts: unless told otherwise
-    let part = comps.iter().all(|c| c == top);
     let (marks, axes_on) = match &opts["centerlines"] {
         Value::Null => (true, part),
         Value::Bool(b) => (*b, *b),
@@ -237,6 +336,9 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let notes = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
     for (i, x, y) in place {
         holes(&mut sh, &views[i], x, y, scale, fit, &notes, marks);
+        if let Some(o) = &ords[i] {
+            ordinate(&mut sh, &views[i], o, x, y, scale);
+        }
         if axes_on {
             axes(&mut sh, &shapes, &views[i], x, y, scale);
         }
@@ -441,6 +543,85 @@ fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str, notes: &[(
         sh.items.push(Item::Path("dim", vec![tip, [ex, ey], [ex + 15.0, ey]], false));
         sh.items.push(Item::Arrow(tip, [-dx / n, -dy / n]));
         sh.items.push(Item::Text([ex + 1.0, ey - 0.9], 3.0, t, "start", 0.0));
+    }
+}
+
+/// How far the band of ordinate sizes lies from the edge of its view, past the overall size.
+const ORD_OFF: f64 = 15.0;
+/// Text height of ordinate sizes, and the least distance between two of them along the band.
+const ORD_H: f64 = 3.0;
+const ORD_STEP: f64 = 3.4;
+
+/// Hole centres of a view as ordinates: for each different x the hole nearest the bottom edge, for each y the one nearest the left
+/// edge (value, the other coordinate, radius), in view units; and the longest text of either band in sheet mm.
+struct Ords {
+    xs: Vec<(f64, f64, f64)>,
+    ys: Vec<(f64, f64, f64)>,
+    lx: f64,
+    ly: f64,
+    /// the tolerance of overall sizes, after the far edge
+    dt: String,
+}
+
+fn ordinates(v: &View, per: f64, dt: &str) -> Option<Ords> {
+    let (mut xs, mut ys): (Vec<(f64, f64, f64)>, Vec<(f64, f64, f64)>) = (vec![], vec![]);
+    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
+        let (cx, cy, r) = (d.p[0] - v.lo[0], d.p[1] - v.lo[1], d.p[2]);
+        // a circle around the whole view is the outline of a round part, not a hole
+        if cx - r < 1e-6 && cy - r < 1e-6 && cx + r > v.hi[0] - v.lo[0] - 1e-6 {
+            continue;
+        }
+        match xs.iter_mut().find(|q| (q.0 - cx).abs() < 0.01) {
+            Some(q) if cy < q.1 => *q = (cx, cy, r),
+            Some(_) => {}
+            None => xs.push((cx, cy, r)),
+        }
+        match ys.iter_mut().find(|q| (q.0 - cy).abs() < 0.01) {
+            Some(q) if cx < q.1 => *q = (cy, cx, r),
+            Some(_) => {}
+            None => ys.push((cy, cx, r)),
+        }
+    }
+    if xs.is_empty() || xs.len() > 24 || ys.len() > 24 {
+        return None;
+    }
+    xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let wide = |l: &[(f64, f64, f64)], edge: f64| l.iter().map(|q| fmt_len(per, q.0).chars().count()).chain([fmt_len(per, edge).chars().count() + dt.chars().count()]).max().unwrap_or(1) as f64 * ORD_H * 0.6;
+    Some(Ords { lx: wide(&xs, v.hi[0] - v.lo[0]), ly: wide(&ys, v.hi[1] - v.lo[1]), xs, ys, dt: dt.to_string() })
+}
+
+/// Ordinate sizes (ISO 129-1): a 0 on the left and the bottom edge of the view, then the position of every hole centre,
+/// x along a band under the view and y along a band left of it; numbers too close together are moved apart with a jog.
+fn ordinate(sh: &mut Sheet, v: &View, o: &Ords, x: f64, y: f64, s: f64) {
+    let bottom = y + (v.hi[1] - v.lo[1]) * s;
+    let (band_y, band_x) = (bottom + ORD_OFF, x - ORD_OFF);
+    let (vw, vh) = (v.hi[0] - v.lo[0], v.hi[1] - v.lo[1]);
+    let mut last = f64::NEG_INFINITY;
+    for (val, other, r) in std::iter::once((0.0, f64::NAN, 0.0)).chain(o.xs.iter().copied()).chain(std::iter::once((vw, f64::NAN, 0.0))) {
+        let sx = x + val * s;
+        if val > 1e-9 && ((sx - x).abs() < 0.05 || (other.is_nan() && o.xs.iter().any(|q| (q.0 - val).abs() < 0.01))) {
+            continue;
+        }
+        let tx = sx.max(last + ORD_STEP);
+        last = tx;
+        let start = if other.is_nan() { bottom + 1.0 } else { bottom - other * s + r * s + 1.0 };
+        sh.items.push(Item::Path("dim", vec![[sx, start], [sx, band_y - 3.0], [tx, band_y - 1.0]], false));
+        let t = if other.is_nan() && val > 1e-9 { format!("{}{}", sh.len(val), o.dt) } else { sh.len(val) };
+        sh.items.push(Item::Text([tx + 1.1, band_y], ORD_H, t, "end", -90.0));
+    }
+    let mut last = f64::INFINITY;
+    for (val, other, r) in std::iter::once((0.0, f64::NAN, 0.0)).chain(o.ys.iter().copied()).chain(std::iter::once((vh, f64::NAN, 0.0))) {
+        let sy = bottom - val * s;
+        if val > 1e-9 && ((sy - bottom).abs() < 0.05 || (other.is_nan() && o.ys.iter().any(|q| (q.0 - val).abs() < 0.01))) {
+            continue;
+        }
+        let ty = sy.min(last - ORD_STEP);
+        last = ty;
+        let start = if other.is_nan() { x - 1.0 } else { x + other * s - r * s - 1.0 };
+        sh.items.push(Item::Path("dim", vec![[start, sy], [band_x + 3.0, sy], [band_x + 1.0, ty]], false));
+        let t = if other.is_nan() && val > 1e-9 { format!("{}{}", sh.len(val), o.dt) } else { sh.len(val) };
+        sh.items.push(Item::Text([band_x, ty + 1.1], ORD_H, t, "end", 0.0));
     }
 }
 
@@ -987,8 +1168,11 @@ fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     for k in [40.0, 70.0, 95.0] {
         sh.items.push(Item::Path("dim", vec![[x + k, y + 12.0], [x + k, h]], false));
     }
-    sh.items.push(Item::Text([x + 3.0, y + 8.0], 5.0, c.name.clone(), "start", 0.0));
-    sh.items.push(Item::Text([w - 3.0, y + 8.0], 3.0, snap.view.name.clone(), "end", 0.0));
+    let item = opts["_item"].as_u64();
+    sh.title = match item { Some(i) => format!("{i}. {}", c.name), None => c.name.clone() };
+    sh.items.push(Item::Text([x + 3.0, y + 8.0], if sh.title.chars().count() > 22 { 3.6 } else { 5.0 }, sh.title.clone(), "start", 0.0));
+    let doc = match (item, opts["_qty"].as_u64()) { (Some(_), Some(q)) => format!("{} \u{b7} qty {q}", snap.view.name), _ => snap.view.name.clone() };
+    sh.items.push(Item::Text([w - 3.0, y + 8.0], 3.0, doc, "end", 0.0));
     let mat = if c.material.is_empty() { if bodies > 1 { format!("{bodies} bodies") } else { "-".into() } } else { c.material.clone() };
     let note = opts["note"].as_str().unwrap_or("").to_string();
     // the mass when every part has a material
@@ -1002,7 +1186,7 @@ fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     let by = opts["author"].as_str().unwrap_or("").to_string();
     let tol = opts["tolerance"].as_str().unwrap_or("ISO 2768-m").to_string();
     let rows = [
-        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", sh.unit.clone(), 70.0), ("sheet", sh.size_name.to_string(), 95.0)],
+        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", sh.unit.clone(), 70.0), ("sheet", match opts["_page"].as_array() { Some(p) => format!("{} \u{b7} {}/{}", sh.size_name, p[0], p[1]), None => sh.size_name.to_string() }, 95.0)],
         [("mass", mass, 0.0), ("drawn by", if by.is_empty() { "-".into() } else { by }, 40.0), ("date", today(), 70.0), ("tolerances", tol, 95.0)],
     ];
     for (i, row) in rows.into_iter().enumerate() {
@@ -1033,6 +1217,14 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+fn fmt_len(per: f64, v: f64) -> String {
+    if per == 1.0 {
+        return num(v);
+    }
+    let s = format!("{:.*}", if per > 10.0 { 3 } else { 2 }, v / per);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 fn style(k: &str) -> (&'static str, f64, &'static str) {
     match k {
         "visible" => ("#101418", 0.45, ""),
@@ -1049,11 +1241,7 @@ fn style(k: &str) -> (&'static str, f64, &'static str) {
 impl Sheet {
     /// A length in mm written in the document's unit: two decimals for mm and cm, three for the larger units.
     pub fn len(&self, v: f64) -> String {
-        if self.per == 1.0 {
-            return num(v);
-        }
-        let s = format!("{:.*}", if self.per > 10.0 { 3 } else { 2 }, v / self.per);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        fmt_len(self.per, v)
     }
     pub fn scale_text(&self) -> String {
         if self.scale >= 1.0 { format!("{}:1", num(self.scale)) } else { format!("1:{}", num(1.0 / self.scale)) }
@@ -1120,6 +1308,11 @@ impl Sheet {
 
     /// A small vector PDF, one page.
     pub fn pdf(&self) -> Vec<u8> {
+        pdf_pages(std::slice::from_ref(self))
+    }
+
+    /// The page content stream in PDF points.
+    fn pdf_content(&self) -> String {
         let k = 72.0 / 25.4;
         let mut s = format!("{k} 0 0 {k} 0 0 cm 1 J 1 j\n");
         let col = |c: &str| { let v = crate::render::parse_color(c).unwrap_or([0; 3]); format!("{:.3} {:.3} {:.3}", v[0] as f64 / 255., v[1] as f64 / 255., v[2] as f64 / 255.) };
@@ -1168,13 +1361,26 @@ impl Sheet {
                 }
             }
         }
-        let objs = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", self.w * k, self.h * k),
-            format!("<< /Length {} >>\nstream\n{s}endstream", s.len()),
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
-        ];
+        s
+    }
+}
+
+/// A vector PDF with a page for each sheet, each page the size of its sheet.
+pub fn pdf_pages(sheets: &[Sheet]) -> Vec<u8> {
+    let k = 72.0 / 25.4;
+    // 1 catalog, 2 page tree, 3 font, then a page and its content for each sheet
+    let kids: Vec<String> = (0..sheets.len()).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), sheets.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    for (i, sh) in sheets.iter().enumerate() {
+        let s = sh.pdf_content();
+        objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>", sh.w * k, sh.h * k, 5 + 2 * i));
+        objs.push(format!("<< /Length {} >>\nstream\n{s}endstream", s.len()));
+    }
+    {
         let mut o = String::from("%PDF-1.4\n");
         let mut off = vec![];
         for (i, b) in objs.iter().enumerate() {

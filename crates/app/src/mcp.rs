@@ -389,6 +389,6 @@ mod tests {
         assert!(model < 17_500, "the model profile grew to {model} characters");
         let both = size(&["model", "assembly"]);
         assert!(both < 35_000, "model and assembly grew to {both} characters");
-        assert!(serde_json::to_string(&all_tools()).unwrap().len() < 60_000);
+        let n = serde_json::to_string(&all_tools()).unwrap().len(); assert!(n < 60_000, "all tools: {n}");
     }
 }

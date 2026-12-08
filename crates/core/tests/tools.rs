@@ -1677,6 +1677,56 @@ fn assembly_drawings_carry_balloons_numbered_as_the_parts_list() {
 }
 
 #[test]
+fn assembly_drawing_sets_give_every_part_a_sheet() {
+    let a = A::new("drawset");
+    a.ok("doc_new", json!({"name": "Stand"}));
+    let part = |n: &str, at: Value, f: Value| {
+        a.ok("component_add", json!({"name": n, "at": at, "material": "steel"}));
+        a.ok("feature_add", json!({"component": n, "type": f["type"], "params": f["params"]}))["id"].as_str().unwrap().to_string()
+    };
+    let base = part("base", json!([0, 0, 0]), json!({"type": "box", "params": {"size": [80, 50, 10]}}));
+    a.ok("feature_add", json!({"component": "base", "type": "hole", "params": {"on": format!("{base}.top"), "at": [[-25, 0], [25, 0]], "d": 6}}));
+    part("post", json!([-25, 0, 10]), json!({"type": "cylinder", "params": {"d": 10, "h": 40}}));
+    a.ok("instance_add", json!({"component": "post", "at": [25, 0, 10]}));
+    let r = a.ok("drawing", json!({"set": true}));
+    let sheets = r["sheets"].as_array().unwrap();
+    assert_eq!(sheets.len(), 3, "{r:#}");
+    let s0 = sheets[0]["svg"].as_str().unwrap();
+    assert!(s0.contains("class=\"balloon\"") && s0.contains(">Qty<"), "the assembly sheet carries balloons and the parts list");
+    assert!(s0.contains("1/3"), "sheet numbers");
+    assert_eq!(sheets[1]["title"], "1. base");
+    assert_eq!(sheets[2]["title"], "2. post");
+    let s2 = sheets[2]["svg"].as_str().unwrap();
+    assert!(s2.contains("qty 2") && s2.contains("3/3"), "the part sheet says how many and which sheet");
+    // the base sheet places its holes from the edges: 15 and 65 along 80
+    let s1 = sheets[1]["svg"].as_str().unwrap();
+    for t in [">15<", ">65<", ">0<"] {
+        assert!(s1.contains(t), "{t} missing on the part sheet");
+    }
+    assert!(!s0.contains(">65<"), "no hole positions on the assembly sheet");
+    if let Ok(p) = std::env::var("TENON_DRAWING_SET") {
+        for (i, x) in sheets.iter().enumerate() {
+            std::fs::write(format!("{p}-{i}.svg"), x["svg"].as_str().unwrap()).unwrap();
+        }
+    }
+    // a PDF with a page per sheet, SVG files numbered
+    let p = a.dir.join("stand.pdf");
+    a.ok("drawing", json!({"set": true, "path": p}));
+    let pdf = String::from_utf8_lossy(&std::fs::read(&p).unwrap()).to_string();
+    assert!(pdf.contains("/Count 3"), "three pages");
+    let p = a.dir.join("stand.svg");
+    let r = a.ok("drawing", json!({"set": true, "path": p}));
+    assert_eq!(r["paths"].as_array().unwrap().len(), 3, "{r}");
+    assert!(a.dir.join("stand-3.svg").exists());
+    // a part alone stays one sheet; positions can be turned off
+    let one = a.ok("drawing", json!({"component": "base", "set": true}));
+    assert!(one["svg"].as_str().unwrap().contains(">65<"));
+    assert!(!a.ok("drawing", json!({"component": "base", "hole_positions": false}))["svg"].as_str().unwrap().contains(">65<"));
+    assert!(a.err("drawing", json!({"set": "yes"})).contains("true or false"));
+    assert!(a.err("drawing", json!({"path": a.dir.join("x.png")})).contains(".pdf, .svg or .dxf"));
+}
+
+#[test]
 fn part_drawings_have_axes_and_centre_marks() {
     let a = A::new("axes");
     a.ok("doc_new", json!({"name": "Flange"}));
