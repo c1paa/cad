@@ -13,7 +13,7 @@
 | 2026-12-08 08:05 | be4dc0d | ok (618fa87..be4dc0d): 07, 13, 03 |
 | 2026-12-07 23:14 | 618fa87 | ok (b6e74d5..618fa87): 05, 01, 11 |
 | 01 | sketch-conflict-groups | tenon/sketch-conflict-groups | — | merged | 1 | 83b10c9 | 134 ok / ok / ok | decisions 0017 (перенумерована из 0016) |
-| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | verifying | 1 |  |  | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
+| 02 | solver-fallback-validation | tenon/solver-fallback | 01 | merged | 1 | f5cca66 | 160 passed | DONE be25a0f, decisions 0022; dogleg/bfgs/augmented, проверки переворота дуги |
 | 03 | sketch-analysis | tenon/sketch-analysis | 01 | merged | 1 | edc59ad | 157 ok / ok / ok | decisions 0023 |
 | 04 | constraint-active-block | | 02, 03 | pending | 0 | | | |
 | 05 | sketch-autoconstraints | tenon/sketch-autoconstraints | — | merged | 1 | 6bb9f72 | 129 ok / ok / ok | decisions 0016; arc midpoint gives only coincident (core midpoint is lines only) |
@@ -87,3 +87,4 @@
 - 2026-12-08 08:07 — 18: main влит в ветку (конфликт только в decisions/README.md, решён), идёт полная проверка
 - 2026-12-08 08:14 — 18: влит (7f4d283), тег plan/18-viewport-pivot-selection-filter; 02: отчёт DONE (be25a0f), начата проверка
 - 2026-12-08 08:15 — 12: запущен (t12); 20 ждёт слияния 14 (оба трогают draw.rs)
+- 2026-12-08 08:27 — 02: влит (f5cca66), тег plan/02-solver-fallback
