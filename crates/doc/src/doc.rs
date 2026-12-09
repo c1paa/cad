@@ -3,7 +3,7 @@
 //! Any two replicas that have seen the same operations are equal, whatever the order of arrival. The same
 //! property lets two diverged copies of a file be merged, and lets a relay server stay dumb.
 //!
-//! Object kinds: doc, param, component, feature, instance, joint, comment, plugin, version.
+//! Object kinds: doc, param, component, feature, instance, joint, comment, plugin, version, req, measure and more.
 //! Fields of a feature: `p.<name>` parameters, `e.<id>` sketch entities, `c.<id>` sketch constraints.
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -452,6 +452,9 @@ pub struct Component {
     pub features: Vec<Arc<Feature>>,
     pub instances: Vec<Instance>,
     pub joints: Vec<Joint>,
+    /// live measurements of its own bodies: {id, name, component, type, of, by, pos} (decisions/0026)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub measures: Vec<Value>,
     #[serde(skip)]
     pub pos: String,
 }
@@ -512,6 +515,7 @@ impl Store {
             [0, 1, 2].map(|i| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0))
         };
         let (mut feats, mut insts, mut joints): (Vec<Feature>, Vec<Instance>, Vec<Joint>) = Default::default();
+        let mut measures: Vec<Value> = vec![];
         for (o, f) in &self.objs {
             if !self.alive(o) {
                 continue;
@@ -558,6 +562,7 @@ impl Store {
                 }
                 "comment" => v.comments.push(json!({"id": o, "text": s("text"), "by": s("by"), "time": self.get(o, "time"), "on": self.get(o, "on"), "resolved": b("resolved")})),
                 "config" => v.configs.push(json!({"id": o, "name": s("name"), "params": self.get(o, "params").cloned().unwrap_or(json!({})), "suppress": self.get(o, "suppress").cloned().unwrap_or(json!([])), "pos": s("pos")})),
+                "measure" => measures.push(json!({"id": o, "name": s("name"), "component": if s("component").is_empty() { ROOT.to_string() } else { s("component") }, "type": if s("type").is_empty() { "auto".to_string() } else { s("type") }, "of": self.get(o, "of").cloned().unwrap_or(json!([])), "by": s("by"), "pos": s("pos")})),
                 "req" => v.reqs.push(json!({"id": o, "text": s("text"), "expr": s("expr"), "component": s("component"), "study": s("study"), "by": s("by"), "pos": s("pos")})),
                 "paramlink" => v.param_links.push(json!({"id": o, "file": s("file"), "doc": s("doc")})),
                 "study" => v.studies.push(json!({"id": o, "name": s("name"), "p": self.get(o, "p")})),
@@ -593,6 +598,12 @@ impl Store {
                 c.joints.push(j);
             }
         }
+        measures.sort_by(|a, b| a["pos"].as_str().cmp(&b["pos"].as_str()).then_with(|| natural(a["id"].as_str().unwrap_or(""), b["id"].as_str().unwrap_or(""))));
+        for m in measures {
+            if let Some(c) = m["component"].as_str().and_then(|k| v.comps.get_mut(k)) {
+                c.measures.push(m);
+            }
+        }
         v.configs.sort_by(|a, b| a["pos"].as_str().cmp(&b["pos"].as_str()));
         v.reqs.sort_by(|a, b| a["pos"].as_str().cmp(&b["pos"].as_str()).then_with(|| natural(a["id"].as_str().unwrap_or(""), b["id"].as_str().unwrap_or(""))));
         let cfg = self.str(META, "config");
@@ -602,9 +613,20 @@ impl Store {
 }
 
 impl View {
+    /// Parameters, with the values of the active configuration, and the named dimensions of sketches (`s1.width`).
     pub fn scope(&self) -> crate::expr::Scope {
+        self.scope_with(None)
+    }
+    /// Like `scope`, with other constraints for one sketch: the edit of that sketch being checked before it is made.
+    pub fn scope_with(&self, sketch: Option<(&str, &[(String, Value)])>) -> crate::expr::Scope {
         let over = self.configs.iter().find(|c| c["name"] == self.config.as_str()).map(|c| c["params"].clone()).unwrap_or(Value::Null);
-        crate::expr::Scope::new(&self.params.iter().map(|p| (p.name.clone(), over[&p.name].as_str().map(String::from).or_else(|| over[&p.name].as_f64().map(|x| x.to_string())).unwrap_or_else(|| p.expr.clone()))).collect::<Vec<_>>())
+        let mut defs: Vec<(String, String)> = self.params.iter().map(|p| (p.name.clone(), over[&p.name].as_str().map(String::from).or_else(|| over[&p.name].as_f64().map(|x| x.to_string())).unwrap_or_else(|| p.expr.clone()))).collect();
+        for d in crate::refs::dim_defs(self, sketch) {
+            if !defs.iter().any(|x| x.0 == d.0) {
+                defs.push(d);
+            }
+        }
+        crate::expr::Scope::new(&defs)
     }
     /// Makes a configuration active: its values and the features it switches off. An unknown name means none.
     pub fn use_config(&mut self, name: &str) {

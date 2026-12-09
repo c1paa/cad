@@ -2,7 +2,7 @@
 use super::*;
 use crate::doc::{between, Feature, Tx};
 use crate::engine::Sets;
-use crate::feature::{external, sketch_frame};
+use crate::feature::{sketch_ext, sketch_frame};
 use crate::geo::State;
 use crate::sketch::{solve, Items, Maker, Solved};
 use crate::sketch_check::{analyse, default_tol, fixes, no_region_message};
@@ -12,7 +12,7 @@ use tenon_kernel::Shape;
 /// Solves entities and constraints as the sketch would see them in a given model state.
 pub fn solve_for(st: &State, p: &Map<String, Value>, scope: &crate::expr::Scope, ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> R<Solved> {
     let fr = sketch_frame(st, p, scope)?;
-    Ok(solve(ents, cons, scope, &|v| external(st, &fr, v), pull))
+    Ok(solve(ents, cons, scope, &|v| sketch_ext(st, &fr, v), pull))
 }
 
 /// Constraints and dimensions that fix what is still free in a sketch, chosen so that nothing moves:
@@ -220,15 +220,40 @@ fn add_constraints(m: &mut Maker, list: &Value) -> R<Vec<String>> {
         let of = of.iter().map(|r| placeholder(&m.made, r)).collect::<R<Vec<_>>>()?;
         let id = m.con(ty, &of.iter().map(|s| s.as_str()).collect::<Vec<_>>(), c.get("value").filter(|v| !v.is_null()));
         if let Some(x) = m.cons.last_mut() {
-            for k in ["driven", "at", "sense"] {
+            for k in ["driven", "at", "sense", "name"] {
                 if !c[k].is_null() {
                     x.1[k] = c[k].clone();
                 }
+            }
+            // on is the default and is not stored
+            if c["active"] == false {
+                x.1["active"] = json!(false);
             }
         }
         ids.push(id);
     }
     Ok(ids)
+}
+
+/// Names of dimensions: words that expressions can use as `sketch.name`, one per dimension, unique in the sketch.
+fn check_dim_names(cons: &crate::sketch::Items) -> R<()> {
+    let mut seen: Vec<&str> = vec![];
+    for (id, c) in cons {
+        let Some(n) = c.get("name").filter(|n| !n.is_null()) else { continue };
+        let n = n.as_str().ok_or_else(|| format!("constraint {id}: 'name' must be a string such as \"width\""))?;
+        let ty = c["type"].as_str().unwrap_or("");
+        if !crate::sketch::DIMS.contains(&ty) {
+            return Err(format!("constraint {id} ({ty}) cannot have a name: only dimensions ({}) can be used in expressions", crate::sketch::DIMS.join(", ")));
+        }
+        if !crate::expr::is_name(n) {
+            return Err(format!("constraint {id}: '{n}' cannot be a dimension name: use letters, digits and _, start with a letter, and avoid unit names, e.g. \"width\""));
+        }
+        if seen.contains(&n) {
+            return Err(format!("two dimensions of this sketch are called '{n}': give {id} another name"));
+        }
+        seen.push(n);
+    }
+    Ok(())
 }
 
 fn sketch(c: &Cx, a: &Value) -> R<Reply> {
@@ -257,6 +282,7 @@ fn sketch(c: &Cx, a: &Value) -> R<Reply> {
             m.add(x).map_err(|e| format!("shape {} ({}): {e}", i + 1, x["type"].as_str().unwrap_or("?")))?;
         }
         let cids = add_constraints(&mut m, &a["constraints"])?;
+        check_dim_names(&m.cons)?;
         let made = m.made.clone();
         let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, None)?;
         if !r.solved && a["force"].as_bool() != Some(true) {
@@ -316,7 +342,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     } else {
         "edit"
     };
-    let ((made, cids, dropped, (fixed, unfixed)), snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("{what} {}", f0.name)), c.by(), |_, v| {
+    let ((made, cids, dropped, (fixed, unfixed), held), snap, tx) = c.e.edit(&d, a["label"].as_str().unwrap_or(&format!("{what} {}", f0.name)), c.by(), |_, v| {
         let f = v.feature(&f0.id, None)?;
         let sc = v.scope();
         let (mut ents, mut cons) = (f.ents.clone(), f.cons.clone());
@@ -330,6 +356,11 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         }
         for id in shapes_of(&a["remove"]) {
             let id = id.as_str().ok_or("'remove' is a list of ids")?;
+            // a curve of a section (`e5.3`) goes with the whole section `e5` (decisions/0050)
+            let id = match id.split_once('.') {
+                Some((h, _)) if ents.iter().any(|e| e.0 == h && e.1["mode"] == "intersection") => h,
+                _ => id,
+            };
             let n = ents.len() + cons.len();
             ents.retain(|e| e.0 != id);
             cons.retain(|e| e.0 != id);
@@ -344,7 +375,11 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             for (id, ch) in m {
                 let it = ents.iter_mut().chain(cons.iter_mut()).find(|e| e.0 == *id).ok_or_else(|| format!("no entity or constraint '{id}' in {}", f.name))?;
                 for (k, x) in ch.as_object().ok_or("'set' maps ids to objects of changed fields")? {
-                    if x.is_null() {
+                    if k == "active" && !x.is_null() && !x.is_boolean() {
+                        return Err(format!("'active' of {id} is true or false, got {x}"));
+                    }
+                    // a constraint is on unless it says otherwise: on is not stored
+                    if x.is_null() || (k == "active" && *x == true) {
                         it.1.as_object_mut().unwrap().shift_remove(k);
                     } else {
                         it.1[k] = x.clone();
@@ -384,7 +419,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         }
         for x in shapes_of(&a["fillet"]) {
             let l = x["lines"].as_array().filter(|l| l.len() == 2).ok_or("a sketch fillet needs 'lines': [e1, e2] and 'r'")?;
-            let id = m.fillet(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true)?;
+            let id = m.fillet_at(l[0].as_str().unwrap_or(""), l[1].as_str().unwrap_or(""), &x["r"], true, x["keep_corner"] == true)?;
             m.made.push(vec![id]);
         }
         for x in shapes_of(&a["chamfer"]) {
@@ -401,6 +436,10 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             let made = m.mirror(&ids, x.get("about").and_then(|v| v.as_str()).ok_or("'mirror' needs 'about': a line id, x or y")?)?;
             m.made.push(made);
         }
+        if let Some(x) = a["ellipse_axes"].as_str() {
+            let made = m.ellipse_axes(x)?;
+            m.made.push(made);
+        }
         if let Some(x) = a["pattern"].as_object() {
             let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
             let count = x.get("count").and_then(|v| v.as_u64()).ok_or("'pattern' needs 'count'")? as usize;
@@ -414,6 +453,20 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         if let Some(x) = a["offset_curves"].as_object() {
             let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
             let made = m.offset(&ids, x.get("distance").ok_or("'offset_curves' needs 'distance'")?)?;
+            m.made.push(made);
+        }
+        for x in shapes_of(&a["split"]) {
+            let p = x["at"].as_array().filter(|p| p.len() == 2).ok_or("'split' needs 'entity' and 'at': [x, y], a point on the curve where it is cut")?;
+            let made = m.split(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
+            m.made.push(made);
+        }
+        for (k, x) in [("rotate", &a["rotate"]), ("scale", &a["scale"])] {
+            let Some(x) = x.as_object() else { continue };
+            let ids: Vec<String> = shapes_of(x.get("entities").unwrap_or(&Value::Null)).iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            let center = x.get("center").cloned().unwrap_or(json!("o"));
+            let copy = x.get("copy") == Some(&json!(true));
+            let n = |f: &str| x.get(f).ok_or(format!("'{k}' needs '{f}'")).and_then(|v| sc.num(v).map_err(|e| format!("'{k}.{f}': {e}")));
+            let made = if k == "rotate" { m.rotate(&ids, &center, n("angle")?, copy)? } else { m.scale(&ids, &center, n("factor")?, copy)? };
             m.made.push(made);
         }
         for x in shapes_of(&a["trim"]) {
@@ -460,7 +513,20 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             })),
             None => None,
         };
+        check_dim_names(&m.cons)?;
+        // a renamed dimension: this sketch's own expressions follow before it is solved, the rest of the document in
+        // Engine::edit (decisions/0024)
+        let rules = crate::refs::dim_renames(&f.name, &f.id, &f.cons, &m.cons);
+        let what = format!("{} ({})", f.name, f.id);
+        let mut rw = crate::refs::follow_items(&what, &mut m.cons, &rules);
+        rw.extend(crate::refs::follow_items(&what, &mut m.ents, &rules));
+        crate::engine::note("rewritten_expressions", rw);
+        // named dimensions of this sketch are read with their new values (s1.height = s1.width*2)
+        let sc = v.scope_with(Some((&f.id, &m.cons)));
         let r = solve_for(&st, &p, &sc, &m.ents, &m.cons, pull.as_ref().map(|x| (x.0.as_str(), x.1)))?;
+        if let Some(e) = m.pulled_back(&r).filter(|_| a["force"].as_bool() != Some(true)) {
+            return Err(e);
+        }
         if !r.solved && a["force"].as_bool() != Some(true) {
             return Err(format!("the change was not made, the sketch could not be solved: {}", r.errors.join("; ")));
         }
@@ -471,7 +537,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             sets.push(set(&f.id, &format!("c.{k}"), Value::Null));
         }
         store_sketch(&mut sets, &f.id, &m.ents, &m.cons, &r);
-        Ok((sets, (m.made.clone(), cids, dropped, (fixed, unfixed))))
+        Ok((sets, (m.made.clone(), cids, dropped, (fixed, unfixed), (r.held.clone(), m.notes.clone()))))
     })?;
     let _: Option<Tx> = tx;
     let r = snap.result(&f0.comp)?;
@@ -484,6 +550,13 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
     }
     if a["remove_redundant"] == true {
         o["removed"] = json!(dropped);
+    }
+    let (held, notes) = held;
+    if let Some(h) = held {
+        o["held"] = json!(h);
+    }
+    if !notes.is_empty() {
+        o["notes"] = json!(notes);
     }
     if fix_what.is_some() {
         o["fixed"] = json!(fixed);
@@ -846,14 +919,14 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "sketch", group: "modelling",
-        doc: "Creates a 2D sketch on a plane or flat face. Shapes come fully constrained and stay parametric. Any coordinate may be an expression; \"construction\":true makes helper geometry. Shapes: rect {center,w,h,r}, circle {center,d}, polygon {center,n,af}, slot {a,b,w}, polyline {pts,closed}, line {a,b}, arc {a,mid,b}, spline {pts,closed}, ellipse {center,rx,ry}, text {text,at,size}, point {p}, ref {ref:\"f2.end|f2.e1\"} (projects model edges). Example: {\"type\":\"circle\",\"center\":[10,0],\"d\":6}. Returns entity ids, freedom left and closed regions.",
-        props: r#"{"doc":null,"component":null,"plane":{"description":"XY, XZ, YZ, datum or flat face (f2.end); default XY"},"offset":{"description":"shift along the normal"},"shapes":{"type":"array","items":{"type":"object"},"description":"shapes, see above"},"constraints":{"type":"array","items":{"type":"object"},"description":"extra {type, of, value}: coincident horizontal vertical parallel perpendicular collinear tangent equal concentric midpoint symmetric fix distance(_x,_y) angle radius diameter. Points e1.a e1.b e1.c; o origin"},"name":{"type":"string","description":"sketch name"},"after":{"type":"string","description":"insert after this feature; default end"},"force":{"type":"boolean","description":"keep even if unsolved"}}"#,
+        doc: "2D sketch on a plane or flat face. Shapes come fully constrained. Coordinates may be expressions; \"construction\":true: helper geometry. Shapes: rect {center,w,h,r}, circle {center,d}, polygon {center,n,af}, slot {a,b,w}, polyline {pts,closed}, line {a,b}, arc {a,mid,b}, spline {pts,closed}, bspline {poles,knots,degree}, ellipse {center,rx,ry}, text {text,at,size}, point {p}, ref {ref:\"f2.e1\"} (projects edges; mode:\"intersection\": section of a body, e5.0..). E.g. {\"type\":\"circle\",\"center\":[10,0],\"d\":6}. Returns ids, dof, regions.",
+        props: r#"{"doc":null,"component":null,"plane":{"description":"XY, XZ, YZ, datum or flat face (f2.end)"},"offset":{"description":"shift along the normal"},"shapes":{"type":"array","items":{"type":"object"},"description":"shapes, see above"},"constraints":{"type":"array","items":{"type":"object"},"description":"extra {type, of, value, name}: a named dimension (letters, digits, _) works in expressions as s1.width; coincident horizontal vertical parallel perpendicular collinear tangent equal concentric midpoint symmetric fix block (stays put, moves with its g: shape) distance(_x,_y) angle radius diameter; active:false turns one off. Points e1.a e1.b e1.c, poles e1.p0; o origin"},"name":{"type":"string","description":"sketch name"},"after":{"type":"string","description":"insert after this feature"},"force":{"type":"boolean","description":"keep even if unsolved"}}"#,
         required: &["shapes"], read: false, run: sketch,
     },
     Tool {
         name: "sketch_edit", group: "modelling",
-        doc: "Changes a sketch: add shapes, add constraints, change fields of entities or constraints by id ({\"c5\":{\"value\":30}}), remove ids, round or cut corners, trim and extend lines, mirror or offset entities, or drag a point. Everything is solved together; when that fails nothing changes.",
-        props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"constraints as in 'sketch'; in 'of', $1 is the first entity of the first shape added in this same call, $1.2 its second, $1.a or $1.2.b a point, so a shape and its constraints are one change and one undo step"},"set":{"type":"object","description":"{id: {field: value}}, null removes a field","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids of entities or constraints"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r:3}]"},"chamfer":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], d:2, d2}]: cuts a corner with a line"},"extend":{"description":"{entity:\"e1\", at:[x,y]}: lengthens the line from the end near 'at' to the next curve"},"trim":{"description":"{entity:\"e1\", at:[x,y]}: removes the piece between the crossings around that point"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}; point \"g:<shape>\" moves a whole slot, polygon or rectangle by to:[dx,dy]"},"sides":{"type":"object","description":"{shape:\"g3\", n:8}: a polygon gets another number of sides, keeping its centre, size and the direction of its first side"},"define":{"type":"boolean","description":"add the constraints and dimensions that fix what is still free, without moving anything: coincident ends, horizontal and vertical lines, sizes, positions from the origin"},"mirror":{"type":"object","description":"{entities:[ids], about: line id, x or y}: copies tied by symmetry"},"pattern":{"type":"object","description":"{kind:linear|circular, entities:[ids], count, dx, dy (spacing of linear) | angle (360 spreads round), center (point id or o)}: copies of lines, arcs, circles and points that follow the originals"},"offset_curves":{"type":"object","description":"{entities:[ids], distance}: copies of lines, arcs and circles at a distance; a closed outline grows for a positive distance"},"plane":{"description":"move the sketch to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name of this change in the history"},"force":{"type":"boolean","description":"keep the change even when the sketch cannot be solved"},"fix":{"description":"true, or a list of \"near\" and \"hv\": adds a coincident for each pair of ends in 'analysis.near' (ends closer than analysis.tol with nothing joining them) and horizontal or vertical for each line in 'analysis.almost_hv' (within 1° of an axis); one undo step; the reply lists 'fixed' and, when one would break the sketch, 'not_fixed'"},"remove_redundant":{"type":"boolean","description":"remove the constraints listed in 'suggest' that are redundant (they repeat others, problem starts with 'redundant:'); nothing moves and the freedom stays the same; refused with an explanation when a suggested one conflicts instead"}}"#,
+        doc: "Changes a sketch by ids: add shapes or constraints, set fields ({\"c5\":{\"value\":30}}), remove, fillet, chamfer, trim, extend, split, mirror, offset, pattern, rotate, scale, drag. Solved together; failure changes nothing.",
+        props: r#"{"doc":null,"sketch":{"type":"string","description":"id or name"},"add":{"type":"array","items":{"type":"object"},"description":"shapes as in 'sketch'"},"constrain":{"type":"array","items":{"type":"object"},"description":"as in 'sketch'; in 'of' $1 is the first entity of the first shape added in this call, $1.2 its second, $1.a or $1.2.b a point"},"set":{"type":"object","description":"{id: {field: value}}, null removes; {\"c3\": {\"name\": \"width\"}} names a dimension (s1.width in expressions; renaming rewrites them)","additionalProperties":true},"remove":{"type":"array","items":{"type":"string"},"description":"ids"},"fillet":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], r, keep_corner:true leaves the corner as a point}]"},"chamfer":{"type":"array","items":{"type":"object"},"description":"[{lines:[e1,e2], d, d2}]"},"extend":{"description":"{entity, at:[x,y]}: the end near 'at' to the next curve"},"trim":{"description":"{entity, at}: removes the piece between crossings there"},"split":{"description":"{entity, at}: cuts a line, arc or circle (2 arcs) there; constraints follow ('notes')"},"rotate":{"type":"object","description":"{entities:[ids|g3], center:o|point|[x,y], angle:deg ccw, copy}; in place, ties to the rest must hold"},"scale":{"type":"object","description":"as rotate with factor; numeric sizes scale"},"drag":{"type":"object","description":"{point:\"e1.b\", to:[x,y]}; \"g:<shape>\" moves a whole shape by to:[dx,dy]; 'held' explains a blocked one"},"sides":{"type":"object","description":"{shape:\"g3\", n:8}: polygon side count, keeping centre, size, first side"},"define":{"type":"boolean","description":"constrain what is free without moving it: ends, h/v, sizes, positions"},"mirror":{"type":"object","description":"{entities, about: line id, x or y}: copies tied by symmetry"},"pattern":{"type":"object","description":"{kind:linear|circular, entities, count, dx, dy | angle (360 spreads round), center (point or o)}: linked copies"},"ellipse_axes":{"type":"string","description":"ellipse id: construction axes and foci tied to it"},"offset_curves":{"type":"object","description":"{entities, distance}: positive grows a closed outline"},"plane":{"description":"move to another plane"},"offset":{"description":"shift along the normal"},"label":{"type":"string","description":"name in the history"},"force":{"type":"boolean","description":"keep even if unsolved"},"fix":{"description":"true or [\"near\",\"hv\"]: coincident for 'analysis.near' pairs, h/v for 'analysis.almost_hv' lines; reply 'fixed', 'not_fixed'"},"remove_redundant":{"type":"boolean","description":"removes redundant 'suggest' ids; refused if one conflicts"}}"#,
         required: &["sketch"], read: false, run: sketch_edit,
     },
     Tool { name: "sketch_get", group: "modelling", doc: "Everything in a sketch: entities, constraints, coordinate frame, regions, freedom, and 'analysis': open ends (with the nearest other end), ends that almost meet ('near'), lines almost horizontal or vertical, curves with no size.", props: r#"{"doc":null,"sketch":{"type":"string","description":"sketch id or name"}}"#, required: &["sketch"], read: true, run: sketch_get },
@@ -866,7 +939,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "feature_edit", group: "modelling",
         doc: "Changes parameters of a feature (only those given; null resets), renames, suppresses or moves it. A change that breaks the feature is taken back.",
-        props: r#"{"doc":null,"component":{"type":"string","description":"only if the name is ambiguous"},"feature":{"type":"string","description":"feature id or name"},"params":{"type":"object","description":"parameters to change","additionalProperties":true},"name":{"type":"string","description":"new name"},"suppressed":{"type":"boolean","description":"switch off or on"},"move_after":{"type":"string","description":"feature or \"start\""},"force":{"type":"boolean","description":"keep even if it fails"}}"#,
+        props: r#"{"doc":null,"component":{"type":"string","description":"only if the name is ambiguous"},"feature":{"type":"string","description":"feature id or name"},"params":{"type":"object","description":"parameters to change","additionalProperties":true},"name":{"type":"string","description":"new name; expressions that use the old one (s1.width) are rewritten in the same undo step"},"suppressed":{"type":"boolean","description":"switch off or on"},"move_after":{"type":"string","description":"feature or \"start\""},"force":{"type":"boolean","description":"keep even if it fails"}}"#,
         required: &["feature"], read: false, run: feature_edit,
     },
     Tool {

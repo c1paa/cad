@@ -6,7 +6,7 @@ import * as api from "./api";
 import * as C from "./commands";
 import { Icon } from "./icons";
 import { lang, setLang, t, tShort } from "./i18n";
-import { closeGaps, constrain, defineSketch, mirrorSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
+import { closeGaps, constrain, defineSketch, mirrorSel, moveSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
 import * as Keys from "./keys";
 import * as Lesson from "./lesson";
 import { filterOf } from "./pickfilter";
@@ -64,8 +64,8 @@ function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("extrude", "e"), F("revolve"), F("sweep"), F("loft"), F("coil"), F("pipe"), F("thicken"), F("box"), F("cylinder"), F("sphere"), F("torus")], 5],
-      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
-      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
+      ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("thread"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
+      ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular"), F("pattern_points"), F("pattern_path")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
       ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize)], 2],
       DOCUMENT(),
@@ -113,8 +113,8 @@ function bar(): Record<string, [string, Act[], number][]> {
     ],
     Sketch: [
       ["Create", [K("line", "Line", "l"), Vr("rect"), Vr("circle"), Vr("arc"), Vr("slot"), Vr("polygon"), K("spline", "Spline"), K("spoint", "Point"), K("text", "Text")], 8],
-      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), Vr("pattern"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 6],
-      ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix"].map(Z), 8],
+      ["Modify", [K("dimension", "Dimension", "d"), K("sfillet", "Fillet", "f"), K("schamfer", "Chamfer"), K("trim", "Trim", "t"), K("extend", "Extend", "w"), K("ssplit", "Split"), { id: "srotate", label: "Rotate", icon: "srotate", run: () => moveSel("srotate") }, { id: "sscale", label: "Scale", icon: "sscale", run: () => moveSel("sscale") }, Vr("pattern"), { id: "skoffset", label: "Offset curves", icon: "skoffset", key: "o", run: offsetSel }, { id: "skmirror", label: "Mirror", icon: "mirror", run: mirrorSel }, K("project", "Project", "p"), K("sintersect", "Intersection with body"), { id: "construction", label: "Construction", icon: "construction", key: "x", run: toggleConstruction }], 6],
+      ["Constraints", ["coincident", "hv", "parallel", "perpendicular", "tangent", "equal", "concentric", "midpoint", "symmetric", "collinear", "fix", "block"].map(Z), 8],
     ],
   };
 }
@@ -166,6 +166,7 @@ const toolHelp: Record<string, string> = {
   sweep: "Carry a profile along a path.",
   loft: "Blend between two or more profiles.",
   hole: "Drill into a flat face. Choose the diameter and depth.",
+  thread: "Cut a real screw thread on a shaft or in a hole.",
   shell: "Hollow out a solid and set the wall thickness.",
   fillet: "Round an edge with a radius.",
   chamfer: "Cut a straight bevel along an edge.",
@@ -360,6 +361,11 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
     </>
   );
 }
+/** Value of a kept measurement with its unit: 12.5 mm, 30°, [1, 2, 3] mm. */
+const measureText = (m: S.Meas) => {
+  const u = m.unit === "deg" ? "°" : m.unit === "mm2" ? " mm²" : m.unit === "mm3" ? " mm³" : " " + (m.unit ?? "mm");
+  return Array.isArray(m.value) ? m.value.map(x => num(x, 2)).join(", ") + u : m.value != null ? num(m.value, 2) + u : "";
+};
 const isSel = (k: Sel["kind"], ref: string, path: string) => S.sel.value.some(s => s.kind === k && s.ref === ref && s.path === path);
 const pickRow = (s: Sel) => (e: MouseEvent) => { const on = S.sel.value.some(x => S.same(x, s)); if (C.commandPick(s, 0, 0)) return; S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(x => !S.same(x, s)) : [...S.sel.value, s]) : [s]; };
 
@@ -381,6 +387,10 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
       ))} />}
       {Object.keys(c.sketches).length > 0 && <Row d={d + 1} k={path + c.id + "s"} icon="folder" name={t("Sketches")} sub={() => c.features.filter(f => f.type === "sketch").map(f => <Row d={d + 2} k={f.id} icon="sketch" name={f.name} on={isSel("sketch", f.id, path)} eye={!(h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id))} onEye={() => { const cur = h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id); S.hiddenItems.value = { ...h, ["s:" + f.id]: !cur }; }} onClick={pickRow({ kind: "sketch", ref: f.id, comp: c.id, path })} onDbl={() => { if (act) C.editSketch(f.id); }} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
       {Object.keys(c.datums).length > 0 && <Row d={d + 1} k={path + c.id + "d"} icon="folder" name={t("Planes")} sub={() => c.features.filter(f => c.datums[f.id]).map(f => <Row d={d + 2} k={f.id} icon={f.type} name={f.name} on={isSel("plane", f.id, path)} eye={!h["s:" + f.id]} onEye={() => S.toggleHidden("s:" + f.id)} onClick={pickRow({ kind: "plane", ref: f.id, comp: c.id, path, info: c.datums[f.id] })} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
+      {!inst && (doc.measurements ?? []).some(m => m.component === c.id) && <Row d={d + 1} k={path + c.id + "m"} icon="folder" name={t("Measurements")} sub={() => (doc.measurements ?? []).filter(m => m.component === c.id).map(m => <Row d={d + 2} k={m.id} icon="measure" name={m.name}
+        badge={m.state === "ok" ? <span class="badge" title={m.use + (m.warnings?.length ? "\n" + m.warnings.join("\n") : "")}>{measureText(m)}</span> : <span style={{ color: m.state === "lost" ? "var(--warn)" : "var(--err)" }} title={m.error}>{t(m.state === "lost" ? "Lost" : "Error")} <Icon n="warn" size={14} /></span>}
+        on={S.shownMeasure.value === m.id} onClick={() => (S.shownMeasure.value = S.shownMeasure.value === m.id ? null : m.id)}
+        menu={() => [{ label: t("Copy expression"), icon: "text", run: () => navigator.clipboard?.writeText(m.use) }, { label: t("Delete"), icon: "close", run: () => { if (S.shownMeasure.value === m.id) S.shownMeasure.value = null; S.run("params_set", { set: { ["m." + m.name]: null } }); } }]} />)} />}
       {c.joints.length > 0 && <Row d={d + 1} k={path + c.id + "j"} shut={c.joints.length > 3} icon="folder" name={t("Joints")} sub={() => c.joints.map(j => <Row d={d + 2} k={j.id} icon={COUPLINGS.includes(j.type) ? "gear" : "joint"} name={j.name} badge={j.problem && <span style={{ color: "var(--err)" }} title={j.problem}><Icon n="warn" size={14} /></span>} on={isSel("joint", j.id, path)} onClick={() => (S.sel.value = [{ kind: "joint", ref: j.id, comp: c.id, path }])} onDbl={() => editJoint(j)} rename={(v: string) => S.run("joint_edit", { joint: j.id, name: v })} menu={() => [{ label: t("Edit"), icon: "joint", run: () => editJoint(j) }, { label: t("Delete"), icon: "close", run: () => S.run("joint_edit", { joint: j.id, delete: true }) }]} />)} />}
       {c.instances.map(i => doc.components[i.component] && <CompRows c={doc.components[i.component]} path={path ? path + "/" + i.id : i.id} d={d + 1} inst={i} />)}
     </>
@@ -762,10 +772,13 @@ function human(v: any, i: number, n: number): string {
   return `${f.name}: ${t(end === "end" ? "end face" : end === "start" ? "start face" : "face")}`;
 }
 
-const seriesLabels: Record<string, string> = { iso: "ISO metric", iso_fine: "ISO metric fine", unc: "UNC", unf: "UNF", g: "G (BSPP)" };
-/** The thread series a designation belongs to, for the hole dialog: M8 iso, M8x1 iso_fine, 1/4-20 UNC unc, G1/2 g. */
+const seriesLabels: Record<string, string> = { iso: "ISO metric", iso_fine: "ISO metric fine", unc: "UNC", unf: "UNF", g: "G (BSPP)", npt: "NPT (taper)", rc: "Rc (BSPT taper)", rp: "Rp (BSPT parallel)" };
+/** The thread series a designation belongs to, for the hole dialog: M8 iso, M8x1 iso_fine, 1/4-20 UNC unc, G1/2 g, 1/2 NPT npt, Rc1/2 rc, Rp1/2 rp. */
 function seriesOf(s: any): string {
   const n = typeof s === "string" ? s.trim().toUpperCase() : "";
+  if (/NPT$/.test(n)) return "npt";
+  if (/^RP/.test(n)) return "rp";
+  if (/^RC?\s*\d/.test(n)) return "rc";
   if (/UNF$/.test(n)) return "unf";
   if (/UNC$/.test(n)) return "unc";
   if (/^G/.test(n)) return "g";
@@ -902,7 +915,9 @@ export function CommandPanel() {
     const L = (x: number) => num(U.toUnit(x), U.decimals());
     const row = (l: string, v: any, f: (x: number) => string = x => U.fmt(x)) => v != null && <tr><td>{l}</td><td class="n"><b>{Array.isArray(v) ? v.map(L).join(", ") + " " + U.lenUnit() : typeof v === "number" ? f(v) : v}</b></td></tr>;
     const m = S.measured.value, one = (x: any) => x && <>{row(t("Length"), x.length)}{row(t("Diameter"), x.diameter)}{row(t("Area"), x.area, a => U.fmtPow(a, 2))}{row(t("Centre"), x.center ?? x.at)}</>;
-    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Pick one or two points, edges or faces")}</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle, a => U.fmt(a, "angle"))}</> : one(m)}</tbody></table>}</div></div>;
+    const keep = async () => { const n = await S.ask(t("Measurement name"), "", t("Keep measurement")); if (n) await S.run("measure", { ...c.args, keep: n }); };
+    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Pick one or two points, edges or faces")}</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle, a => U.fmt(a, "angle"))}</> : one(m)}</tbody></table>}</div>
+      {m && c.args && !c.args.instance && !c.args.b_instance && <div class="foot"><button class="btn" title={t("Keeps it in the document: it follows changes and can be used in expressions as m.name")} onClick={keep}>{t("Keep measurement")}</button></div>}</div>;
   }
   return null;
 }
@@ -1088,7 +1103,7 @@ function Params() {
   return (
     <Win title={t("Parameters")} wide>
       <table><thead><tr><th style={{ width: "22%" }}>{t("Name")}</th><th>{t("Expression")}</th><th style={{ width: "14%", textAlign: "right" }}>{t("Value")}</th><th style={{ width: "30%" }}>{t("Note")}</th><th /></tr></thead><tbody>
-        {d.params.map(p => String(p.id).startsWith("link:") ? <tr key={p.id}><td><b>{p.name}</b></td><td style={{ color: "var(--faint)" }}>{p.expr}</td><td class="n">{num(p.value)}</td><td style={{ color: "var(--faint)" }}>↗ {p.note}</td><td /></tr> : <tr key={p.id}><td><b>{p.name}</b></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
+        {d.params.map(p => String(p.id).startsWith("link:") ? <tr key={p.id}><td><b>{p.name}</b></td><td style={{ color: "var(--faint)" }}>{p.expr}</td><td class="n">{num(p.value)}</td><td style={{ color: "var(--faint)" }}>↗ {p.note}</td><td /></tr> : <tr key={p.id}><td><input style={{ fontWeight: 600 }} aria-label={t("Name")} defaultValue={p.name} key={p.name} onChange={x => { const v = x.currentTarget.value.trim(); if (v && v !== p.name) S.run("params_set", { rename: { [p.name]: v } }); }} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td><input defaultValue={p.expr} key={p.expr} onChange={x => set({ [p.name]: x.currentTarget.value })} onKeyDown={x => x.key === "Enter" && x.currentTarget.blur()} /></td><td class="n" style={p.error ? { color: "var(--err)" } : {}} title={p.error ?? ""}>{p.error ? "!" : num(p.value)}</td><td><input defaultValue={p.note} onChange={x => set({}, { [p.name]: x.currentTarget.value })} /></td><td><button class="ib" aria-label={t("Delete")} onClick={() => set({ [p.name]: null })}><Icon n="close" size={13} /></button></td></tr>)}
         <tr><td><input placeholder="width" value={n.value} onInput={x => (n.value = x.currentTarget.value)} /></td><td><input value={e.value} onInput={x => (e.value = x.currentTarget.value)} onKeyDown={x => x.key === "Enter" && n.value && set({ [n.value]: e.value }).then(r => r && (n.value = ""))} /></td><td /><td><button class="btn" disabled={!n.value} onClick={() => set({ [n.value]: e.value }).then(r => r && (n.value = ""))}>{t("Add")}</button></td><td /></tr>
       </tbody></table>
       <Configs />
@@ -1362,10 +1377,11 @@ function KeysDlg() {
 }
 /** A question with one answer, such as a distance. */
 function Ask() {
-  const d = S.dialog.value, v = useSignal(d.value ?? ""), go = () => { S.dialog.value = null; d.ok(v.value); };
+  const d = S.dialog.value, v = useSignal(d.value ?? ""), ck = useSignal(!!d.checked), go = () => { S.dialog.value = null; d.ok(v.value, ck.value); };
   useEffect(() => () => { if (S.dialog.value !== d) d.cancel?.(); }, []);
   return <Win title={d.title} foot={<><button class="btn" onClick={() => (S.dialog.value = null)}>{t("Cancel")}</button><button class="btn pri" ref={x => { if (d.noInput) x?.focus(); }} onClick={go}>{d.okLabel ?? t("OK")}</button></>}>
     {!d.noInput && <div class="fld"><label>{d.label}</label><input list="params" ref={x => { x?.focus(); }} value={v.value} onInput={e => (v.value = e.currentTarget.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} /></div>}
+    {d.check && <label class="chk"><input type="checkbox" checked={ck.value} onChange={e => (ck.value = e.currentTarget.checked)} /> {d.check}</label>}
     {d.note && <p style={{ color: "var(--dim)" }}>{d.note}</p>}
   </Win>;
 }
@@ -1539,7 +1555,8 @@ const ALIASES: Record<string, string[]> = {
   flange: ["Fusion: Flange on edge", "Onshape: Flange", "SolidWorks: Edge Flange"],
   offset_face: ["Fusion: Press Pull", "Onshape: Move face", "SolidWorks: Move Face", "push pull"],
   fillet: ["Onshape: Fillet", "SolidWorks: Fillet", "round"],
-  hole: ["SolidWorks: Hole Wizard", "Onshape: Hole", "counterbore", "countersink", "tapped"],
+  hole: ["SolidWorks: Hole Wizard", "Onshape: Hole", "counterbore", "countersink", "tapped", "NPT", "pipe thread"],
+  thread: ["Fusion: Thread", "SolidWorks: Thread", "Onshape: Thread", "modeled thread", "bolt", "screw thread"],
   shell: ["Fusion: Shell", "SolidWorks: Shell", "FreeCAD: Thickness", "hollow"],
   draft: ["SolidWorks: Draft", "Onshape: Draft", "taper"],
   combine: ["Fusion: Combine", "Onshape: Boolean", "SolidWorks: Combine", "union", "subtract", "intersect"],
@@ -1549,6 +1566,8 @@ const ALIASES: Record<string, string[]> = {
   mirror: ["SolidWorks: Mirror", "symmetry"],
   pattern_linear: ["Fusion: Rectangular Pattern", "Onshape: Linear pattern", "SolidWorks: Linear Pattern", "array"],
   pattern_circular: ["Fusion: Circular Pattern", "Onshape: Circular pattern", "SolidWorks: Circular Pattern", "polar array"],
+  pattern_points: ["SolidWorks: Sketch Driven Pattern", "Onshape: Sketch pattern", "FreeCAD: PointPattern", "pattern on points"],
+  pattern_path: ["Fusion: Pattern on Path", "Onshape: Curve pattern", "SolidWorks: Curve Driven Pattern", "array along a curve"],
   plane: ["Fusion: Offset Plane", "Onshape: Plane", "SolidWorks: Reference Plane", "datum"],
   axis: ["SolidWorks: Reference Axis", "datum"],
   component: ["Fusion: New Component", "Onshape: Part Studio", "SolidWorks: New Part"],

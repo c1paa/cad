@@ -330,12 +330,43 @@ fn doc_units(c: &Cx, a: &Value) -> R<Reply> {
 fn params_set(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let empty = Map::new();
-    let m = a["set"].as_object().unwrap_or(&empty);
+    let mut m = a["set"].as_object().unwrap_or(&empty).clone();
+    // m.<name>: null deletes a kept measurement (decisions/0026); they cannot be set like parameters
+    for k in m.keys().filter(|k| k.starts_with(crate::measure::PREFIX)).cloned().collect::<Vec<_>>() {
+        let n = &k[crate::measure::PREFIX.len()..];
+        if !m[&k].is_null() {
+            return Err(format!("{k} is a kept measurement, not a parameter: measure it again with measure {{a, b, keep: \"{n}\"}}, or delete it with \"{k}\": null"));
+        }
+        super::measures::remove(c, &d, n)?;
+        m.remove(&k);
+    }
+    let m = &m;
     let notes = a["notes"].as_object().unwrap_or(&empty);
-    if !m.is_empty() || !notes.is_empty() {
-        c.e.edit(&d, &format!("set {}", m.keys().chain(notes.keys()).take(4).cloned().collect::<Vec<_>>().join(", ")), c.by(), |s, v| {
+    let ren = a["rename"].as_object().unwrap_or(&empty);
+    if !m.is_empty() || !notes.is_empty() || !ren.is_empty() {
+        let mvals: Vec<(String, String)> = d.snap().scope.vals.iter().filter(|(k, _)| k.starts_with(crate::measure::PREFIX)).map(|(k, v)| (k.clone(), v.as_ref().map_or("0".to_string(), |x| format!("{x}")))).collect();
+        let label = if ren.is_empty() { format!("set {}", m.keys().chain(notes.keys()).take(4).cloned().collect::<Vec<_>>().join(", ")) } else { format!("rename {}", ren.iter().take(4).map(|(a, b)| format!("{a} to {}", b.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")) };
+        c.e.edit(&d, &label, c.by(), |s, v| {
             let mut sets = vec![];
+            // renames come first: 'set' and 'notes' of the same call already use the new names
+            let mut params = v.params.clone();
+            for (old, new) in ren {
+                let new = new.as_str().ok_or_else(|| format!("rename: the new name of '{old}' must be a string"))?;
+                let p = params.iter().find(|p| p.name == *old).ok_or_else(|| format!("rename: no parameter '{old}'. Parameters: {}", params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")))?;
+                if !crate::expr::is_name(new) {
+                    return Err(format!("rename: '{new}' cannot be a parameter name: use letters, digits and _, start with a letter, and avoid unit names"));
+                }
+                if params.iter().any(|q| q.name == new) {
+                    return Err(format!("rename: there already is a parameter '{new}': delete it or choose another name"));
+                }
+                sets.push(set(&p.id, "name", json!(new)));
+                let id = p.id.clone();
+                params.iter_mut().filter(|p| p.id == id).for_each(|p| p.name = new.to_string());
+            }
+            let v = &crate::doc::View { params, ..v.clone() };
             let mut defs: Vec<(String, String)> = v.params.iter().map(|p| (p.name.clone(), p.expr.clone())).collect();
+            // named sketch dimensions (s1.width) can be used too
+            defs.extend(crate::refs::dim_defs(v, None).into_iter().filter(|d| !v.params.iter().any(|p| p.name == d.0)));
             let mut taken = vec![];
             let mut pos = v.params.last().map_or(String::new(), |p| p.pos.clone());
             for (n, x) in m {
@@ -375,6 +406,9 @@ fn params_set(c: &Cx, a: &Value) -> R<Reply> {
                     sets.push(set(&id, "note", t.clone()));
                 }
             }
+            // kept measurements as they are now (decisions/0026); a lost one does not stop a parameter from using it
+            let mut defs = defs.clone();
+            defs.extend(mvals.iter().cloned());
             let sc = crate::expr::Scope::new(&defs);
             for n in m.keys() {
                 if let Some(Err(e)) = sc.vals.get(n) {
@@ -388,6 +422,13 @@ fn params_set(c: &Cx, a: &Value) -> R<Reply> {
     let o = overview(&s, &d, false, Some("-"));
     let bad: Vec<Value> = s.results.iter().flat_map(|(c, r)| r.status.iter().filter(|s| s.state == "error").map(move |s| json!({"component": c, "feature": s.id, "message": s.messages.first()}))).collect();
     let mut r = json!({"params": o["params"]});
+    let ms = crate::measure::list(&s, None);
+    if ms.iter().any(|m| m["state"] != "ok") {
+        r["hint"] = json!("a lost measurement names a face or edge that no longer exists: keep it again with the same name and new references, or delete it with m.<name>: null");
+    }
+    if !ms.is_empty() {
+        r["measurements"] = json!(ms);
+    }
     if !bad.is_empty() {
         r["features_with_errors"] = json!(bad);
     }
@@ -441,7 +482,7 @@ pub fn repack(b: &str) -> R<String> {
 }
 
 pub static TOOLS: &[Tool] = &[
-    Tool { name: "doc_list", group: "documents", doc: "Lists open documents, agents that are at work, and unsaved drafts. A good first call.", props: "{}", required: &[], read: true, run: doc_list },
+    Tool { name: "doc_list", group: "documents", doc: "Lists open documents, agents at work and unsaved drafts. A good first call.", props: "{}", required: &[], read: true, run: doc_list },
     Tool {
         name: "doc_new", group: "documents",
         doc: "Creates a document and makes it current. Every change is saved at once; without a path it stays a draft until doc_save.",
@@ -468,14 +509,14 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "version", group: "documents", doc: "Named versions of a document: save one before a risky change, list them, restore one, or compare one with another or with the document now: features and parameters that changed, and the geometry (volume added and removed, size, faces).", props: r#"{"doc":null,"action":{"type":"string","enum":["save","list","restore","compare"],"description":"default list"},"name":{"type":"string","description":"version name or id"},"with":{"type":"string","description":"compare: the other version; default the document now"}}"#, required: &[], read: false, run: version },
     Tool {
         name: "doc_units", group: "documents",
-        doc: "Shows or sets the window's units and decimals. The window shows sizes and reads typed bare numbers in them. Tool arguments and geometry stay in mm and degrees.",
-        props: r#"{"doc":null,"length":{"type":"string","enum":["mm","cm","m","in","ft"],"description":"window length unit"},"angle":{"type":"string","enum":["deg","rad"],"description":"window angle unit"},"decimals":{"type":"integer","description":"digits after the point the window shows, 0..6"}}"#,
+        doc: "Shows or sets the units and decimals the window shows and reads typed numbers in; tool arguments and geometry stay in mm and degrees.",
+        props: r#"{"doc":null,"length":{"type":"string","enum":["mm","cm","m","in","ft"],"description":"window length unit"},"angle":{"type":"string","enum":["deg","rad"],"description":"window angle unit"},"decimals":{"type":"integer","description":"digits shown after the point, 0..6"}}"#,
         required: &[], read: false, run: doc_units,
     },
     Tool {
         name: "params_set", group: "documents",
-        doc: "Creates, changes or deletes (null) named parameters; returns all. Values are expressions with units: 40, \"2 in\", \"width/2 - wall\".",
-        props: r#"{"doc":null,"set":{"type":"object","description":"{name: expression or null}","additionalProperties":true},"notes":{"type":"object","description":"{name: what it is for}","additionalProperties":{"type":"string"}}}"#,
+        doc: "Creates, changes, renames or deletes (null) named parameters; returns all. Values are expressions with units: 40, \"2 in\", \"width/2 - wall\". Renaming rewrites every expression that uses the name, in the same undo step, and the reply lists them in 'rewritten_expressions'. Expressions may also use named sketch dimensions: s1.width.",
+        props: r#"{"doc":null,"set":{"type":"object","description":"{name: expression or null}","additionalProperties":true},"rename":{"type":"object","description":"{old name: new name}; done before 'set' and 'notes'","additionalProperties":{"type":"string"}},"notes":{"type":"object","description":"{name: what it is for}","additionalProperties":{"type":"string"}}}"#,
         required: &[], read: false, run: params_set,
     },
     Tool {

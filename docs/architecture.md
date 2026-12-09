@@ -68,6 +68,7 @@ Release build on an M4, from `scripts/bench.py`:
 | Assembly of 800 parts (400 plates, 400 screws): placing them | 0.47 s |
 | ... measuring it, a parameter change, `check` without overlaps | 2 ms, 0.27 s, 5 ms |
 | ... gaps under 2 mm between all parts | 1.5 s |
+| Sketch of 2000 lines in one connected grid (4000 variables, 6009 constraints), solved and analysed (`big_sketch` example) | 0.13 s, 221 s before the sparse path |
 
 ## Working on it
 

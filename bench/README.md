@@ -33,3 +33,11 @@ different plates (box, four holes, rounded corners), then measures saving, openi
 recomputing after one change and meshing everything for the window. The last line is a JSON summary to compare
 between versions. On an M-series Mac with Tenon 0.1: open 0.2 s, describe 0.85 s, mass 0.73 s, a change 0.07 s,
 meshes 0.19 s. Frame rate in the window is not measured here.
+
+## Large sketches
+
+`cargo run -p tenon-core --release --example big_sketch -- 500 1000 2000 [conflicts]` solves one connected grid of
+rectangles with that many lines (sizes, horizontals, verticals, each placed from its neighbour, a few redundant
+constraints; with `conflicts` a few that cannot hold) and times the solve with its rank analysis and `analyse`. It also
+times a small sketch of 32 lines, which must not get slower. Components of 60 variables or more take the sparse path
+(decisions/0049): 2000 lines take about 0.1 s, against 221 s with the dense one.

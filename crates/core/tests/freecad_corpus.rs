@@ -37,7 +37,7 @@ static CASES: &[Case] = &[
     ok("data/tests/Crank.fcstd", 6, 6, &[], "plain Part::Feature shapes made by Draft: nothing to rebuild; two flat solids of no volume are skipped"),
     ok("data/tests/PadTest.fcstd", 7, 1, &[], "Pad001 goes up to an inclined datum plane: the 'to' extent takes only faces of a body"),
     ok("data/tests/PocketTest.fcstd", 8, 2, &[], "both pockets go up to an inclined datum plane, as in PadTest"),
-    ok("src/Mod/CAM/CAMTests/Drilling_1.FCStd", 34, 2, &[("InternalAlignment", 8)], "InternalAlignment of ellipses waits for prompt 08; LinearPattern and PolarPattern of a pocket remove too little, cause not found yet"),
+    ok("src/Mod/CAM/CAMTests/Drilling_1.FCStd", 34, 2, &[], "ellipses come over with their axes and foci; LinearPattern and PolarPattern of a pocket remove too little, cause not found yet"),
     ok("src/Mod/CAM/CAMTests/Fixtures/OpHelix_v0-21.FCStd", 1, 1, &[], "CAM stock is a Python object: taken as stored geometry"),
     ok("src/Mod/CAM/CAMTests/Fixtures/test_17748_cam_profile.FCStd", 3, 1, &[], "CAM stock is a Python object"),
     ok("src/Mod/CAM/CAMTests/Fixtures/test_28534_truncated_pocket.FCStd", 3, 1, &[], "CAM stock is a Python object"),

@@ -54,7 +54,11 @@ const I: Record<string, [string?, string?, string?]> = {
   schamfer: [undefined, "M4 21v-9m8-8h9", "M4 12l8-8"],
   extend: [undefined, "M3 12h7m10-8v16", "M10 12h10m-4-4 4 4-4 4"],
   trim: [undefined, "M3 7h18m-9 0v14", "M9 11l6 6m0-6-6 6"],
+  ssplit: [undefined, "M3 15 10 9m4 0 7-6", "M12 5v14"],
+  srotate: [undefined, "M20 12a8 8 0 1 1-3-6.2", "M17 2v4h-4M12 12h.1"],
+  sscale: [undefined, "M4 20h7v-7H4Z", "M4 13V4h16v16h-9m3-10 6-6m-4 0h4v4"],
   project: ["M3 17l5-4h13l-5 4z", "M3 17l5-4h13l-5 4z", "M9 3h7v4H9zM10 9v3M15 9v3"],
+  sintersect: ["M3 17l5-4h13l-5 4z", "M3 17l5-4h13l-5 4z", "M10 3h5v12h-5zM8 15h9"],
   dimension: [undefined, "M3 6v12m18-12v12", "M3 12h18m-14-3-4 3 4 3m10-6 4 3-4 3"],
   construction: [undefined, "M6 17l2-2m2-2 2-2m2-2 2-2", "M2.5 17.5h3v3h-3Zm16-14h3v3h-3Z"],
   coincident: [, "M5 19l7-7 7 4", "M9.500 12a2.500 2.500 0 105 0 2.500 2.500 0 00-5 0z"],
@@ -68,6 +72,7 @@ const I: Record<string, [string?, string?, string?]> = {
   symmetric: [, "M4 6l5 6-5 6M20 6l-5 6 5 6", "M12 3v18"],
   collinear: [, "M3 19l6-6M15 9l6-6", "M11 14l3-3"],
   fix: ["M6 11h12v9H6z", "M6 11h12v9H6zM8 11V8a4 4 0 018 0v3"],
+  block: ["M11 13h9v7h-9z", "M4 4h11v6M4 4v12h5", "M11 13h9v7h-9zM13 13v-2a2.500 2.500 0 015 0v2"],
   finish: [, "M4 12l5 6L20 5"],
   eye: ["M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12z", "M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6S2 12 2 12zM9.500 12a2.500 2.500 0 105 0 2.500 2.500 0 00-5 0z"],
   eyeoff: [, "M2 12s3.500-6 10-6c2 0 3.700.5 5.200 1.300M22 12s-3.500 6-10 6c-2 0-3.700-.5-5.200-1.300M4 20L20 4"],
@@ -96,7 +101,7 @@ const I: Record<string, [string?, string?, string?]> = {
 const families: [string, string][] = [
   ["profile", "extent_one extent_two extent_sym extent_through extent_face sketch line rect crect rect3 circle circle2 circle3 arc arcc slot cslot polygon polygonf patl patc spline spoint text project dimension plane axis point"],
   ["form", "op_new extrude revolve sweep loft coil pipe box cylinder sphere torus thicken surface_extrude surface_revolve surface_loft patch sheet_metal flange flat"],
-  ["change", "op_join op_cut op_intersect hole fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular"],
+  ["change", "op_join op_cut op_intersect hole thread fillet chamfer shell draft offset_face delete_face split combine delete_body sfillet schamfer trim extend skoffset construction trim_surface extend_surface offset_surface stitch mirror pattern_linear pattern_circular pattern_points pattern_path"],
   ["study", "stress motion motion_anim interference continuity curvature zebra measure section"],
   ["assembly", "joint coupling component instance cam reference"],
 ];

@@ -29,7 +29,7 @@ pub struct Sheet {
     pub balloons: Vec<Value>,
     /// what could not be drawn as asked, in words for the agent
     pub notes: Vec<String>,
-    /// the document's length unit and millimetres in one of it: sizes on the sheet are written in it (decisions/0024)
+    /// the document's length unit and millimetres in one of it: sizes on the sheet are written in it (decisions/0051)
     pub unit: String,
     pub per: f64,
     /// what the title block names: the component, with its item number on a part sheet of a set
@@ -169,7 +169,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         let e = crate::explode::find(snap, n)?;
         crate::explode::apply(&mut l, &crate::explode::offsets(&crate::explode::steps(e), opts["step"].as_f64()));
     }
-    let shapes = placed_shapes(&l)?;
+    let shapes: Vec<Shape> = placed_shapes(&l)?.into_iter().map(without_thread).collect();
     let comps: Vec<String> = l.iter().map(|v| v.comp.clone()).collect();
     let mut rows = crate::export::bom_rows(snap, top);
     rows.retain(|r| comps.contains(&r.comp));
@@ -374,6 +374,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         if marks_on {
             marks(&mut sh, &views[i], x, y, scale);
         }
+        thread_roots(&mut sh, &views[i], x, y, scale, &threads);
         leaders(&mut sh, &views[i], x, y, scale, &notes[i]);
         if let Some(o) = &ords[i] {
             ordinate(&mut sh, &views[i], o, x, y, scale);
@@ -509,8 +510,11 @@ fn dim_v(sh: &mut Sheet, x: f64, a: f64, b: f64, off: f64, t: &str) {
 
 /// Threaded holes of these components: drill diameter and the designation to write instead of it (M8x1, 1/4-20 UNC, G1/2).
 /// A hole is threaded when it has a `thread` note or is drilled for tapping (`fit: tap`, or a pipe thread).
-fn thread_notes(snap: &Snap, comps: &[&str]) -> Vec<(f64, String)> {
-    let mut out: Vec<(f64, String)> = vec![];
+/// A threaded circle: its diameter, the designation to write, the diameter of the thin root line.
+type ThreadNote = (f64, String, Option<f64>);
+
+fn thread_notes(snap: &Snap, comps: &[&str]) -> Vec<ThreadNote> {
+    let mut out: Vec<ThreadNote> = vec![];
     let mut seen = std::collections::BTreeSet::new();
     for c in comps {
         if !seen.insert(*c) {
@@ -539,19 +543,60 @@ fn thread_notes(snap: &Snap, comps: &[&str]) -> Vec<(f64, String)> {
                 _ => continue,
             };
             let se = crate::threads::Series::from_id(&series);
-            let note = if !thread.trim().is_empty() {
-                crate::threads::find(&thread, se).map_or_else(|| thread.trim().to_string(), |t| t.name.to_string())
-            } else if tap {
-                th.map(|t| t.0.name.to_string()).unwrap_or_default()
-            } else {
-                String::new()
+            let named = crate::threads::find(&thread, se).and_then(|t| t.side(true).ok());
+            let cut = if !thread.trim().is_empty() { named } else if tap { th.map(|t| t.0) } else { None };
+            let note = match cut {
+                Some(t) => t.name.to_string(),
+                None => thread.trim().to_string(),
+            };
+            // a taper thread opens wider than its drill: the circle seen is the mouth of the cone
+            let drill = match th {
+                Some((t, _)) if d.is_none() && tap && t.taper > 0.0 => crate::feature::hole_mouth(t, drill),
+                _ => drill,
             };
             if !note.is_empty() && !out.iter().any(|o| (o.0 - drill).abs() < 0.005) {
-                out.push((drill, note));
+                out.push((drill, note, cut.map(|t| root_d(t, true))));
+            }
+        }
+        // threads on faces: the shaft is the thread's major diameter, the hole its tap drill
+        for f in k.features.iter().filter(|f| f.ty == "thread" && !f.suppressed) {
+            let Some(t) = f.p.get("thread").and_then(|v| v.as_str()).and_then(|s| crate::threads::find(s, None)) else { continue };
+            let internal = matches!(t.series, crate::threads::Series::Rc | crate::threads::Series::Rp);
+            for (internal, t) in [(internal, Ok(t)), (!internal, t.side(!internal))] {
+                let Ok(t) = t else { continue };
+                let d = if internal { t.tap_drill } else { t.d };
+                if !out.iter().any(|o| (o.0 - d).abs() < 0.005) {
+                    out.push((d, t.name.to_string(), Some(root_d(t, internal))));
+                }
             }
         }
     }
     out
+}
+
+/// The diameter of the thin line that shows a thread: the major diameter of an internal thread at its mouth, the minor
+/// diameter of an external one at its free end.
+fn root_d(t: &crate::threads::Thread, internal: bool) -> f64 {
+    let f = t.form();
+    if internal {
+        t.pitch_d_in(0.0) + 2.0 * (f.h_v / 2.0 - f.t_major)
+    } else {
+        t.pitch_d_out(0.0) - 2.0 * (f.h_v / 2.0 - f.t_minor)
+    }
+}
+
+/// The shape as drawn: a modelled thread is shown as a cosmetic one, so its helical faces (`.thread`, `.runout`,
+/// `.crest`) are taken out and the drilled hole or the plain shaft closes over them again. Unchanged when that fails.
+fn without_thread(s: Shape) -> Shape {
+    let t = s.topo();
+    let l: Vec<usize> = t.faces.iter().enumerate().filter(|(_, f)| { let n = f.name.split('#').next().unwrap_or(""); n.ends_with(".thread") || n.ends_with(".runout") || n.ends_with(".crest") }).map(|(i, _)| i).collect();
+    if l.is_empty() {
+        return s;
+    }
+    match s.delete_faces(&l) {
+        Ok(x) if x.check().is_none() => x,
+        _ => s,
+    }
 }
 
 /// How far the band of ordinate sizes lies from the edge of its view.
@@ -874,7 +919,7 @@ struct Note {
 
 /// The notes of a view: "4x ⌀5.5" or "4x M8" for groups of equal visible circles, and on a part radii of fillets ("4x R5")
 /// and 45° chamfers ("4x 1×45°").
-fn notes_of(v: &View, pats: &[Pat], per: f64, fit: &str, threads: &[(f64, String)], part: bool) -> Vec<Note> {
+fn notes_of(v: &View, pats: &[Pat], per: f64, fit: &str, threads: &[ThreadNote], part: bool) -> Vec<Note> {
     use std::collections::BTreeMap;
     let mut out = vec![];
     // groups by size: points to pick the leader from, and centres so a circle split in pieces counts once
@@ -1144,7 +1189,7 @@ struct HoleRow {
 
 /// The single holes of the views whose holes go in a table: labelled by size (A for the largest, then B…) and numbered in
 /// reading order, positions from the same datums as the ordinates. Holes of a pattern stay with their pitch.
-fn hole_rows(views: &[View], pats: &[Vec<Pat>], tabled: &[bool; 3], per: f64, fit: &str, threads: &[(f64, String)]) -> Vec<HoleRow> {
+fn hole_rows(views: &[View], pats: &[Vec<Pat>], tabled: &[bool; 3], per: f64, fit: &str, threads: &[ThreadNote]) -> Vec<HoleRow> {
     use std::collections::BTreeMap;
     let mut out = vec![];
     let mut letters: BTreeMap<std::cmp::Reverse<i64>, Vec<(usize, [f64; 3])>> = BTreeMap::new();
@@ -1239,6 +1284,23 @@ fn marks(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
         let m = c[2] + 1.5;
         sh.items.push(Item::Path("center", vec![[c[0] - m, c[1]], [c[0] + m, c[1]]], false));
         sh.items.push(Item::Path("center", vec![[c[0], c[1] - m], [c[0], c[1] + m]], false));
+    }
+}
+
+/// The thin three-quarter circle of a thread's root on each visible threaded circle of a view (ISO 6410-1), open at the
+/// top right.
+fn thread_roots(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, threads: &[ThreadNote]) {
+    let mut seen: Vec<[f64; 2]> = vec![];
+    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
+        let Some(rd) = threads.iter().find(|n| (n.0 - 2.0 * d.p[2]).abs() < 0.005).and_then(|n| n.2) else { continue };
+        let q = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s];
+        if seen.iter().any(|c| (c[0] - q[0]).hypot(c[1] - q[1]) < 0.05) {
+            continue;
+        }
+        seen.push(q);
+        let rr = rd / 2.0 * s;
+        let pts: Vec<[f64; 2]> = (0..=36).map(|i| (90.0 + 270.0 * i as f64 / 36.0f64).to_radians()).map(|a| [q[0] + rr * a.cos(), q[1] - rr * a.sin()]).collect();
+        sh.items.push(Item::Path("dim", pts, false));
     }
 }
 

@@ -399,6 +399,89 @@ fn sketch_gaps_named_and_fixed() {
     assert!(a.err("sketch_edit", json!({"sketch": "S", "fix": "all"})).contains("\"near\""));
 }
 
+/// A constraint switched off with `set` leaves the solve and comes back; a block holds an entity (decisions/0034).
+#[test]
+fn sketch_constraint_off_and_block() {
+    let a = A::new("active");
+    a.ok("doc_new", json!({"name": "Off"}));
+    let r = a.ok("sketch", json!({"name": "S", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let e: Vec<String> = r["entities"][0]["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().into()).collect();
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "force": true, "constrain": [{"type": "distance", "of": [e[0]], "value": 30}]}));
+    let c = r["constraints"][0].as_str().unwrap().to_string();
+    assert!(r["suggest"].as_array().is_some_and(|s| !s.is_empty()), "{r}");
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "set": {&c: {"active": false}}}));
+    assert!(r["constraint_problems"].is_null() && r["suggest"].is_null() && r["fully_defined"] == true, "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert_eq!(g["constraints"][&c]["active"], false, "{g}");
+    // on again: the field goes, the conflict comes back
+    let er = a.err("sketch_edit", json!({"sketch": "S", "set": {&c: {"active": true}}}));
+    assert!(er.contains("could not be solved"), "{er}");
+    a.ok("sketch_edit", json!({"sketch": "S", "force": true, "set": {&c: {"active": true}}}));
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert!(g["constraints"][&c].get("active").is_none(), "{g}");
+    assert!(a.err("sketch_edit", json!({"sketch": "S", "set": {&c: {"active": "no"}}})).contains("true or false"));
+    // a block: the line does not move when dragged, and the reply says why
+    a.ok("sketch", json!({"name": "B", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0]}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "B", "constrain": [{"type": "block", "of": ["e1"]}]}));
+    assert_eq!(r["dof"], 0, "{r}");
+    let r = a.ok("sketch_edit", json!({"sketch": "B", "drag": {"point": "e1.b", "to": [20, 5]}}));
+    assert!(r["held"].as_str().is_some_and(|h| h.contains("e1 is blocked")), "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "B"}));
+    assert_eq!(g["entities"]["e1"]["b"], json!([10.0, 0.0]), "{g}");
+}
+
+/// Split, rotate, scale and a fillet that keeps its corner (decisions/0046).
+#[test]
+fn sketch_split_rotate_scale() {
+    let a = A::new("sketchops");
+    a.ok("doc_new", json!({"name": "Ops"}));
+    a.ok("sketch", json!({"name": "S", "shapes": [{"type": "line", "a": [0, 0], "b": [10, 0]}]}));
+    a.ok("sketch_edit", json!({"sketch": "S", "constrain": [{"type": "horizontal", "of": ["e1"]}, {"type": "distance", "of": ["e1"], "value": 10}, {"type": "coincident", "of": ["e1.a", "o"]}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "split": {"entity": "e1", "at": [4, 0.5]}}));
+    assert_eq!(r["added"][0], json!(["e1", "e2"]), "{r}");
+    assert!(r["notes"][0].as_str().is_some_and(|n| n.contains("reference")), "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert_eq!(g["entities"]["e2"]["b"], json!([10.0, 0.0]), "{g}");
+    // a rectangle turned into a copy (below the original, not overlapping): two shapes, the copy free only to move
+    a.ok("sketch", json!({"name": "R", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "R", "rotate": {"entities": ["e1", "e2", "e3", "e4"], "center": [-1, -1], "angle": 200, "copy": true}}));
+    assert_eq!(r["added"][0].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(r["dof"], 2, "{r}");
+    // in place about another point: the pin at the origin holds it, and the error says which constraint
+    let er = a.err("sketch_edit", json!({"sketch": "R", "rotate": {"entities": ["e1", "e2", "e3", "e4"], "center": [20, 10], "angle": 30}}));
+    assert!(er.contains("copy:true") && er.contains("coincident"), "{er}");
+    let r = a.ok("sketch_edit", json!({"sketch": "R", "scale": {"entities": ["e1", "e2", "e3", "e4"], "center": "o", "factor": 2}}));
+    assert_eq!(r["dof"], 2, "{r}");
+    let areas: Vec<f64> = r["regions"].as_array().unwrap().iter().filter_map(|x| x["area"].as_f64()).collect();
+    assert!(areas.iter().any(|x| (x - 3200.0).abs() < 1e-3) && areas.iter().any(|x| (x - 800.0).abs() < 1e-3), "{areas:?}");
+    // the corner of a fillet stays a point that its dimension still measures to
+    a.ok("sketch", json!({"name": "F", "shapes": [{"type": "rect", "corner": [0, 0], "w": 40, "h": 20}]}));
+    let r = a.ok("sketch_edit", json!({"sketch": "F", "fillet": [{"lines": ["e1", "e2"], "r": 5, "keep_corner": true}]}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "F"}));
+    let pts: Vec<&Value> = g["entities"].as_object().unwrap().values().filter(|e| e["type"] == "point").collect();
+    assert!(pts.iter().any(|p| p["p"] == json!([40.0, 0.0]) && p["construction"] == true), "{g}");
+}
+
+#[test]
+fn sketch_ellipse_in_a_box_with_its_axes() {
+    let a = A::new("ellipse");
+    a.ok("doc_new", json!({"name": "Ell"}));
+    a.ok("sketch", json!({"name": "S", "shapes": [{"type": "rect", "corner": [0, 0], "w": 30, "h": 16}, {"type": "ellipse", "center": [14, 7], "rx": 12, "ry": 6, "dims": false}]}));
+    let tan: Vec<Value> = ["e1", "e2", "e3", "e4"].iter().map(|l| json!({"type": "tangent", "of": [l, "e5"]})).collect();
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "constrain": tan}));
+    assert_eq!(r["dof"], 1, "{r}");
+    let r = a.ok("sketch_edit", json!({"sketch": "S", "ellipse_axes": "e5", "constrain": [{"type": "horizontal", "of": ["e6"]}]}));
+    assert_eq!(r["fully_defined"], true, "{r}");
+    let g = a.ok("sketch_get", json!({"sketch": "S"}));
+    assert_eq!(g["entities"]["e5"]["c"], json!([15.0, 8.0]), "{g}");
+    let f = (15f64 * 15.0 - 64.0).sqrt();
+    let foci: Vec<f64> = ["e8", "e9"].iter().map(|p| g["entities"][p]["p"][0].as_f64().unwrap()).collect();
+    assert!((foci[0] - 15.0 - f).abs() < 1e-6 && (foci[1] - 15.0 + f).abs() < 1e-6, "{foci:?}");
+    let er = a.err("sketch_edit", json!({"sketch": "S", "ellipse_axes": "e1"}));
+    assert!(er.contains("takes an ellipse"), "{er}");
+}
+
 /// What tripped up agents that used the program for the first time.
 #[test]
 fn first_time_mistakes() {
@@ -1400,6 +1483,20 @@ fn drawings_name_threaded_holes() {
 }
 
 #[test]
+fn drawings_name_taper_and_modelled_threads() {
+    let a = A::new("drawtaper");
+    a.ok("doc_new", json!({"name": "Manifold"}));
+    let id = a.ok("feature_add", json!({"type": "box", "params": {"size": [100, 60, 30]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[-25, 0]], "thread": "1/2 NPT", "depth": 25}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[25, 0]], "thread": "Rc1/2", "depth": 25}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{id}.top"), "at": [[0, 15]], "thread": "M8", "modeled": true, "depth": 15}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    for t in ["1/2 NPT", "Rc 1/2", "M8"] {
+        assert!(svg.contains(t), "{t} missing");
+    }
+}
+
+#[test]
 fn drawings_carry_tolerances_datums_and_a_detail() {
     let a = A::new("drawgdt");
     a.ok("doc_new", json!({"name": "Plate"}));
@@ -1989,4 +2086,47 @@ fn a_change_that_loses_a_reference_says_so() {
     assert!(m.ends_with("Set edges to the right one."), "{m}");
     let t = a.ok("describe", json!({}))["text"].as_str().unwrap_or_default().to_string();
     assert!(t.contains("is lost (last at"), "{t}");
+}
+
+#[test]
+fn kept_measurements_follow_the_model() {
+    let a = A::new("measures");
+    a.ok("doc_new", json!({"name": "Measured"}));
+    a.ok("params_set", json!({"set": {"thick": 5}}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Base", "shapes": [{"type": "rect", "center": [0, 0], "w": 60, "h": 40}]}));
+    let plate = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Base", "distance": "thick"}}))["id"].as_str().unwrap().to_string();
+    let r = a.ok("measure", json!({"a": format!("{plate}.end"), "b": format!("{plate}.start"), "keep": "t"}));
+    near(&r["value"], 5.0);
+    assert_eq!(r["kind"], "distance", "{r}");
+    assert_eq!(r["use"], "m.t", "{r}");
+    // a change of size changes the value
+    a.ok("params_set", json!({"set": {"thick": 8}}));
+    let l = a.ok("params_set", json!({}));
+    assert_eq!(l["measurements"][0]["state"], "ok", "{l}");
+    near(&l["measurements"][0]["value"], 8.0);
+    // a parameter and a feature after the plate use it
+    a.ok("params_set", json!({"set": {"boss": "m.t * 2"}}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Boss", "shapes": [{"type": "circle", "center": [0, 0], "d": 10}]}));
+    let boss = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "Boss", "distance": "boss"}}))["id"].as_str().unwrap().to_string();
+    near(&a.ok("measure", json!({}))["size"][2], 16.0);
+    let r = a.ok("require", json!({"expr": "m.t == 8 && boss == 16"}));
+    assert_eq!(r["requirements"][0]["state"], "pass", "{r}");
+    a.ok("params_set", json!({"set": {"thick": 6}}));
+    near(&a.ok("measure", json!({}))["size"][2], 12.0);
+    // the plate measured by its own thickness is a circle, and says so
+    let e = a.err("feature_edit", json!({"feature": plate, "params": {"distance": "m.t + 1"}}));
+    assert!(e.contains("circular reference") && e.contains("m.t"), "{e}");
+    // a measurement of the boss is lost when the boss goes, and the document still builds
+    a.ok("measure", json!({"a": format!("{boss}.end"), "kind": "area", "keep": "top"}));
+    a.ok("params_set", json!({"set": {"boss": 4}}));
+    a.ok("feature_delete", json!({"features": [boss]}));
+    let l = a.ok("params_set", json!({}));
+    let top = l["measurements"].as_array().unwrap().iter().find(|m| m["name"] == "top").unwrap().clone();
+    assert_eq!(top["state"], "lost", "{l}");
+    near(&a.ok("measure", json!({}))["size"][2], 6.0);
+    // bad names and removal
+    assert!(a.err("measure", json!({"a": format!("{plate}.end"), "keep": "a.b"})).contains("cannot be a measurement name"));
+    a.ok("params_set", json!({"set": {"m.top": null}}));
+    assert!(a.err("params_set", json!({"set": {"m.t": 3}})).contains("kept measurement"));
+    assert_eq!(a.ok("params_set", json!({}))["measurements"].as_array().unwrap().len(), 1);
 }

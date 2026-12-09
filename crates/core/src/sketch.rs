@@ -42,6 +42,8 @@ pub struct SolvedCon {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<Value>,
     pub driven: bool,
+    /// false when switched off with `active: false`: kept in the document, left out of the solve (decisions/0034)
+    pub active: bool,
     /// held by the program, not shown (the offsets of a pattern)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
@@ -60,6 +62,9 @@ pub struct Solved {
     /// constraint ids to remove, one per group; `redundant:` ones can go with `sketch_edit {remove_redundant: true}`
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub suggest: Vec<String>,
+    /// why a dragged entity did not move: it is blocked (decisions/0034)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
     /// entity values with solved coordinates, for storing back
     #[serde(skip)]
     pub store: Items,
@@ -82,7 +87,12 @@ impl Solved {
         if r == "o" {
             return Some([0.0; 2]);
         }
-        let (e, p) = r.split_once('.').unwrap_or((r, "p"));
+        // `e5.3.c` is a point of the curve `e5.3` of a section (decisions/0050)
+        let (e, p) = match r.rsplit_once('.') {
+            Some((e, p)) if self.ent(e).is_some() => (e, p),
+            _ if self.ent(r).is_some() => (r, "p"),
+            _ => r.split_once('.').unwrap_or((r, "p")),
+        };
         let e = self.ent(e)?;
         e.points.get(p).or_else(|| e.points.get("c")).copied()
     }
@@ -96,6 +106,8 @@ struct Ent {
     rv: Option<usize>,
     rb: Option<usize>,
     extra: Option<Curve>,
+    /// a B-spline with its poles in the solver: its index in `System::splines`
+    spl: Option<usize>,
     val: Map<String, Value>,
     external: bool,
 }
@@ -110,6 +122,8 @@ struct B<'a> {
     ay: Pt,
     /// per check of the solver: what to tell when a solution would break it, or the constraint it guards
     checks: Vec<Result<String, usize>>,
+    /// `ref` entities with `mode: intersection`: what they cut and how many curves came out (decisions/0050)
+    sections: HashMap<String, (String, usize)>,
 }
 
 impl B<'_> {
@@ -147,13 +161,35 @@ impl B<'_> {
     }
 
     fn ent<'b>(&'b self, r: &str) -> Result<&'b Ent, String> {
-        self.ents.get(r).map(|i| &self.list[*i]).ok_or_else(|| format!("no sketch entity '{r}'"))
+        self.ents.get(r).map(|i| &self.list[*i]).ok_or_else(|| match r.split_once('.').and_then(|(s, _)| self.sections.get(s).map(|x| (s, x))) {
+            // a curve of a section that is gone after the body changed: the constraints on it tell so
+            Some((s, (body, n))) => {
+                let has = match n {
+                    0 => "nothing now".to_string(),
+                    1 => format!("only {s}.0"),
+                    _ => format!("{s}.0 to {s}.{}", n - 1),
+                };
+                format!("the section of {body} no longer has {r}; it has {has}: tie the constraint to one of them or remove it")
+            }
+            None => format!("no sketch entity '{r}'"),
+        })
+    }
+    /// Splits a reference into an entity and a point: `e1.a`, `e1`, and for the curves of a section `e5.3` and `e5.3.c`.
+    fn split_ref<'r>(&self, r: &'r str) -> (&'r str, &'r str) {
+        if self.ents.contains_key(r) {
+            return (r, "");
+        }
+        match r.split_once('.') {
+            Some((s, k)) if self.sections.contains_key(s) => if k.contains('.') { r.rsplit_once('.').unwrap() } else { (r, "") },
+            Some(x) => x,
+            None => (r, ""),
+        }
     }
     fn pt(&self, r: &str) -> Result<Pt, String> {
         if r == "o" || r == "origin" {
             return Ok(self.o);
         }
-        let (e, p) = r.split_once('.').unwrap_or((r, ""));
+        let (e, p) = self.split_ref(r);
         let en = self.ent(e)?;
         if p.is_empty() {
             return match en.ty.as_str() {
@@ -165,7 +201,7 @@ impl B<'_> {
         en.pts.get(p).copied().ok_or_else(|| format!("'{e}' ({}) has no point '{p}'; it has {}", en.ty, en.pts.keys().cloned().collect::<Vec<_>>().join(", ")))
     }
     fn is_pt(&self, r: &str) -> bool {
-        r == "o" || r == "origin" || r.contains('.') || self.ent(r).is_ok_and(|e| e.ty == "point")
+        r == "o" || r == "origin" || !self.split_ref(r).1.is_empty() || self.ent(r).is_ok_and(|e| e.ty == "point")
     }
     fn line(&self, r: &str) -> Result<(Pt, Pt), String> {
         match r {
@@ -188,22 +224,108 @@ impl B<'_> {
         let e = self.ent(r)?;
         e.rad.map(|q| (e.pts["c"], q)).ok_or_else(|| format!("'{r}' is a {}, a circle or an arc is needed", e.ty))
     }
+    /// centre, end of the major semi-axis, minor semi-axis
+    fn ellipse(&self, r: &str) -> Result<(Pt, Pt, usize), String> {
+        let e = self.ent(r)?;
+        match (e.ty.as_str(), e.rb) {
+            ("ellipse", Some(rb)) => Ok((e.pts["c"], e.pts["m"], rb)),
+            _ => Err(format!("'{r}' is a {}, an ellipse is needed", e.ty)),
+        }
+    }
+    fn is_ellipse(&self, r: &str) -> bool {
+        self.ellipse(r).is_ok()
+    }
+    /// the radius of a circle or an arc, the minor semi-axis of an ellipse
+    fn radius_of(&self, r: &str) -> Result<Rad, String> {
+        match self.ellipse(r) {
+            Ok((_, _, rb)) => Ok(Rad::Var(rb)),
+            Err(_) => self.circle(r).map(|c| c.1).map_err(|_| format!("'{r}' is a {}, a circle, an arc or an ellipse is needed", self.ent(r).map_or("line", |e| e.ty.as_str()))),
+        }
+    }
+    /// a B-spline whose poles are in the solver (decisions/0048)
+    fn spline(&self, r: &str) -> Option<usize> {
+        self.ent(r).ok().and_then(|e| e.spl)
+    }
+    /// The parameter of the point of a spline nearest a place.
+    fn nearest_u(&self, s: usize, at: [f64; 2]) -> f64 {
+        let sp = &self.s.splines[s];
+        let ((t0, t1), n) = (sp.range(), (sp.poles.len() * 16).clamp(64, 4000));
+        let far = |t: f64| {
+            let q = self.s.curve_point(Curve2::BSpline { s, u: 0 }, t);
+            (q[0] - at[0]).hypot(q[1] - at[1])
+        };
+        let mut t = (0..=n).map(|k| t0 + (t1 - t0) * k as f64 / n as f64).min_by(|x, y| far(*x).total_cmp(&far(*y))).unwrap();
+        // closer between the neighbouring samples
+        let mut h = (t1 - t0) / n as f64;
+        for _ in 0..30 {
+            h *= 0.5;
+            t = [t - h, t, t + h].into_iter().map(|x| x.clamp(t0, t1)).min_by(|x, y| far(*x).total_cmp(&far(*y))).unwrap();
+        }
+        t
+    }
+    /// How many free values one equation of a curve takes in the solver, and whether its normal needs the point
+    /// (`solver::W` bounds them; decisions/0048).
+    fn width(&self, k: Curve2) -> (usize, bool) {
+        match k {
+            Curve2::Line(..) => (4, false),
+            Curve2::Circle(..) | Curve2::Arc(..) => (2, true),
+            Curve2::Ellipse { .. } => (5, true),
+            Curve2::BSpline { s, u } => (2 * (self.s.splines[s].degree + 1) + !self.s.fixed[self.s.root(u)] as usize, false),
+        }
+    }
+    /// any curve, for the residuals that take every kind (decisions/0047)
+    fn curve2(&self, r: &str) -> Result<Curve2, String> {
+        if let Ok((a, q)) = self.line(r) {
+            return Ok(Curve2::Line(a, q));
+        }
+        if let Ok((c, m, rb)) = self.ellipse(r) {
+            return Ok(Curve2::Ellipse { c, m, rb });
+        }
+        let e = self.ent(r)?;
+        match e.ty.as_str() {
+            "circle" => Ok(Curve2::Circle(e.pts["c"], e.rad.unwrap())),
+            "arc" => Ok(Curve2::Arc(e.pts["c"], e.pts["a"], e.pts["b"])),
+            t => Err(format!("'{r}' is a {t}: a line, circle, arc or ellipse is needed")),
+        }
+    }
 }
 
-pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Curve, String>;
+/// The geometry a `ref` entity brings in, given the whole entity: one curve for a projection, every curve of the section
+/// for `mode: intersection` (decisions/0050).
+pub type Ext<'a> = &'a dyn Fn(&Value) -> Result<Vec<Curve>, String>;
 
 pub const DIMS: [&str; 6] = ["distance", "distance_x", "distance_y", "angle", "radius", "diameter"];
 
 /// Solves a sketch. `pull` drags a point towards a position.
 pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(&str, [f64; 2])>) -> Solved {
     let mut out = Solved::default();
-    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0, checks: vec![] };
+    let mut b = B { s: System::default(), ents: HashMap::new(), list: vec![], scope, o: 0, ax: 0, ay: 0, checks: vec![], sections: HashMap::new() };
     b.s.quick = pull.is_some();
     b.o = b.fixed_point([0., 0.]);
     b.ax = b.fixed_point([1., 0.]);
     b.ay = b.fixed_point([0., 1.]);
 
     for (id, v) in ents {
+        if v["type"] == "ref" && v["mode"] == "intersection" {
+            // every curve of the section is an entity of its own, `e5.0`, `e5.1`, ... in the order of their centres
+            let what = v["ref"].as_str().or(v["ref"]["ref"].as_str()).unwrap_or("the body").to_string();
+            let cs = match ext(v) {
+                Ok(c) => c,
+                Err(e) => {
+                    out.errors.push(format!("{id}: {e}"));
+                    vec![]
+                }
+            };
+            let cs = section_order(cs);
+            b.sections.insert(id.clone(), (what, cs.len()));
+            for (k, c) in cs.iter().enumerate() {
+                let mut e = Ent { id: format!("{id}.{k}"), ty: "ref".into(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, spl: None, val: v.as_object().cloned().unwrap_or_default(), external: true };
+                ref_ent(&mut b, &mut e, c);
+                b.ents.insert(e.id.clone(), b.list.len());
+                b.list.push(e);
+            }
+            continue;
+        }
         match build(&mut b, id, v, ext) {
             Ok(e) => {
                 b.ents.insert(id.clone(), b.list.len());
@@ -225,9 +347,9 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     let mut vals: Vec<Option<f64>> = vec![None; cons.len()];
     let none = usize::MAX;
 
-    // fixing first, then merging of points, then equations
+    // fixing first, then merging of points, then equations; switched-off constraints take no part at all
     for (i, (_, v)) in cons.iter().enumerate() {
-        if v["type"] == "fix" {
+        if v["type"] == "fix" && active(v) {
             for r in of(v) {
                 let ids: Result<Vec<usize>, String> = if b.is_pt(&r) {
                     b.pt(&r).map(|p| vec![p, p + 1])
@@ -241,8 +363,50 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             }
         }
     }
+    // a block holds every free parameter of whole entities where they are (decisions/0034); after `fix`, so that
+    // what a block alone holds is known: those are the values that move when the block's shape is dragged
+    let group_of = |e: &Ent| e.val.get("group").and_then(|g| g["id"].as_str()).map(String::from);
+    let dragged_group = pull.and_then(|(r, _)| r.strip_prefix("g:"));
+    let mut by_block: Vec<(usize, usize)> = vec![]; // coordinates (variable, axis) a block holds in the dragged shape
+    let mut blocked: HashMap<String, String> = HashMap::new(); // entity -> the block holding it
+    for (i, (cid, v)) in cons.iter().enumerate() {
+        if v["type"] != "block" || !active(v) {
+            continue;
+        }
+        let o = of(v);
+        if o.is_empty() {
+            problems.insert(i, "'block' has no elements in 'of'; give whole entities such as [\"e3\"]".into());
+        }
+        for r in o {
+            let e = match b.ents.get(&r) {
+                Some(k) => &b.list[*k],
+                None if r.contains('.') || r == "o" || r == "origin" => {
+                    problems.insert(i, format!("'block' holds whole entities, '{r}' is a point; use {} or hold one point with type 'fix'", r.split('.').next().unwrap_or(&r)));
+                    continue;
+                }
+                None => {
+                    problems.insert(i, format!("no sketch entity '{r}'"));
+                    continue;
+                }
+            };
+            let moves = dragged_group.is_some() && group_of(e).as_deref() == dragged_group;
+            let coords: Vec<(usize, usize)> = e.pts.values().flat_map(|p| [(*p, 0), (*p + 1, 1)]).collect();
+            let sizes: Vec<usize> = e.rv.into_iter().chain(e.rb).collect();
+            for (x, k) in coords {
+                if moves && !b.s.fixed[b.s.root(x)] {
+                    by_block.push((x, k));
+                }
+                b.s.fix(x);
+            }
+            sizes.into_iter().for_each(|x| b.s.fix(x));
+            blocked.entry(e.id.clone()).or_insert_with(|| cid.clone());
+        }
+    }
     let mut on_circle: Vec<(Pt, Pt, String)> = vec![]; // point, circle centre, the circle
     for (i, (_, v)) in cons.iter().enumerate() {
+        if !active(v) {
+            continue;
+        }
         let o = of(v);
         let ty = v["type"].as_str().unwrap_or("");
         let pair: Option<Result<(Pt, Pt), String>> = match ty {
@@ -264,6 +428,8 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 if b.is_pt(p) && !b.is_pt(c) {
                     if let (Ok(p), Ok((q, _))) = (b.pt(p), b.circle(c)) {
                         on_circle.push((p, q, c.clone()));
+                    } else if let (Ok(p), Ok((q, _, _))) = (b.pt(p), b.ellipse(c)) {
+                        on_circle.push((p, q, c.clone()));
                     }
                 }
             }
@@ -273,6 +439,17 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
         let all = [c, c + 1, p, p + 1, q, q + 1].iter().all(|v| b.s.fixed[b.s.root(*v)]);
         if !all {
             b.s.add(Res::EqLen(c, p, c, q), none);
+        }
+    }
+    // the ends of an arc of an ellipse stay on it
+    let ends: Vec<(Curve2, Pt)> = b.list.iter().filter(|e| e.ty == "ellipse" && e.pts.contains_key("a")).flat_map(|e| {
+        let k = Curve2::Ellipse { c: e.pts["c"], m: e.pts["m"], rb: e.rb.unwrap() };
+        [(k, e.pts["a"]), (k, e.pts["b"])]
+    }).collect();
+    for (k, p) in ends {
+        let Curve2::Ellipse { c, m, rb } = k else { continue };
+        if ![c, c + 1, m, m + 1, rb, p, p + 1].iter().all(|v| b.s.fixed[b.s.root(*v)]) {
+            b.s.add(Res::OnCurve(p, k, None), none);
         }
     }
     // what a solution must not do to the geometry (decisions/0005): checked after the solver converges
@@ -289,13 +466,16 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 checks.push((Check::MinRad(Rad::To(c, a)), format!("arc {id} would shrink to a point; change r")));
                 checks.push((Check::ArcSense(c, a, q, sweep(b.s.pt(c), b.s.pt(a), b.s.pt(q))), format!("arc {id} would flip; change r or the angle")));
             }
-            "ellipse" => checks.push((Check::MinRad(Rad::Var(e.rb.unwrap())), format!("ellipse {id} would lose its minor radius; change rb"))),
+            "ellipse" => {
+                checks.push((Check::MinRad(Rad::Var(e.rb.unwrap())), format!("ellipse {id} would lose its minor radius; change rb")));
+                checks.push((Check::MinRad(Rad::To(e.pts["c"], e.pts["m"])), format!("ellipse {id} would lose its major radius; change the distance of {id}.c and {id}.m")));
+            }
             _ => {}
         }
     }
     checks.into_iter().for_each(|(c, why)| b.check(c, Ok(why)));
     for (i, (id, v)) in cons.iter().enumerate() {
-        if problems.contains_key(&i) {
+        if problems.contains_key(&i) || !active(v) {
             continue;
         }
         match equations(&mut b, v, &of(v), i, &on_circle, &mut vals[i]) {
@@ -345,6 +525,24 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             let n = soft.len();
             soft.into_iter().for_each(|x| b.s.add(x, none - 1));
             let keep = b.s.x.clone();
+            // blocked entities of the dragged shape move with it: their held values are shifted, still held; the free
+            // points of the shape start shifted too, so that the solver begins at the moved shape and nothing flips
+            let mut roots: Vec<(usize, usize)> = by_block.iter().map(|(x, k)| (b.s.root(*x), *k)).collect();
+            if !roots.is_empty() {
+                for e in b.list.iter().filter(|e| dragged_group.is_some() && group_of(e).as_deref() == dragged_group) {
+                    for p in e.pts.values() {
+                        for k in 0..2 {
+                            let x = b.s.root(*p + k);
+                            if !b.s.fixed[x] {
+                                roots.push((x, k));
+                            }
+                        }
+                    }
+                }
+            }
+            roots.sort();
+            roots.dedup();
+            roots.into_iter().for_each(|(x, k)| b.s.x[x] += t[k]);
             b.s.solve();
             for _ in 0..n {
                 b.s.res.pop();
@@ -401,6 +599,13 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     }
     out.groups = groups.iter().map(|g| g.iter().map(|o| cons[*o].0.clone()).collect()).collect();
     out.suggest = suggest.iter().map(|o| cons[*o].0.clone()).collect();
+    if let Some((r, _)) = pull.filter(|(r, _)| !r.starts_with("g:")) {
+        let e = r.split('.').next().unwrap_or(r);
+        if let (Some(c), Some(en)) = (blocked.get(e), b.ent(e).ok()) {
+            let shape = group_of(en).map_or(String::new(), |g| format!("drag its shape with point \"g:{g}\", or "));
+            out.held = Some(format!("{e} is blocked by {c} and did not move; {shape}switch the block off with set:{{{c}:{{active:false}}}}"));
+        }
+    }
     for c in &rep.redundant {
         if *c < cons.len() {
             problems.entry(*c).or_insert_with(|| "redundant: it follows from the other constraints".into());
@@ -454,9 +659,10 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
                 }
             }
         };
+        let list = if e.ty == "bspline" { "poles" } else { "pts" };
         for (k, p) in &e.pts {
             if let Some(i) = k.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) {
-                put("pts", *p, Some(i));
+                put(list, *p, Some(i));
             } else {
                 put(k, *p, None);
             }
@@ -487,11 +693,13 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
             id: id.clone(),
             ty: v["type"].as_str().unwrap_or("").into(),
             of: of(v),
-            value: vals[i].or_else(|| v.get("driven").and_then(|d| d.as_bool()).filter(|d| *d).and_then(|_| measure(&b, v, &of(v)))),
+            // a reference or a switched-off dimension shows what it measures now
+            value: vals[i].or_else(|| (v["driven"].as_bool() == Some(true) || !active(v)).then(|| measure(&b, v, &of(v))).flatten()),
             expr: v.get("value").cloned(),
             problem: problems.get(&i).cloned(),
             at: v.get("at").cloned(),
             driven: v["driven"].as_bool().unwrap_or(false),
+            active: active(v),
             hidden: v["hidden"].as_bool().unwrap_or(false),
         });
     }
@@ -504,11 +712,38 @@ pub fn solve(ents: &Items, cons: &Items, scope: &Scope, ext: Ext, pull: Option<(
     out
 }
 
+/// Splines written before their poles moved (decisions/0048): every pole gets a `fix` (`fix_e5_p0`, ...) and the spline
+/// `free_poles: true`, so the geometry stays where it was until a `fix` is removed. The new fields take the stamp of the
+/// entity, so two copies of one old file come out the same.
+pub fn hold_old_spline_poles(st: &mut crate::doc::Store) {
+    for f in st.objs.values_mut() {
+        if f.get("kind").map(|x| &x.0) != Some(&json!("feature")) {
+            continue;
+        }
+        let old: Vec<(String, Value, crate::doc::Stamp)> = f.iter().filter(|(k, (v, _))| k.starts_with("e.") && v["type"] == "bspline" && v.get("free_poles").is_none()).map(|(k, (v, t))| (k.clone(), v.clone(), t.clone())).collect();
+        for (k, mut v, t) in old {
+            let id = &k[2..];
+            if v["fixed"] != true {
+                for i in 0..v["poles"].as_array().map_or(0, |a| a.len()) {
+                    f.entry(format!("c.fix_{id}_p{i}")).or_insert((json!({"type": "fix", "of": [format!("{id}.p{i}")]}), t.clone()));
+                }
+            }
+            v["free_poles"] = json!(true);
+            f.insert(k, (v, t));
+        }
+    }
+}
+
+/// A constraint takes part in the solve unless it says `active: false` (decisions/0034).
+pub fn active(v: &Value) -> bool {
+    v.get("active").and_then(|a| a.as_bool()).unwrap_or(true)
+}
+
 fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
     let m = v.as_object().ok_or("an entity must be an object")?;
     let ty = v["type"].as_str().ok_or("the entity has no type")?.to_string();
     let fx = v["fixed"].as_bool().unwrap_or(false);
-    let mut e = Ent { id: id.into(), ty: ty.clone(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, val: m.clone(), external: false };
+    let mut e = Ent { id: id.into(), ty: ty.clone(), pts: BTreeMap::new(), rad: None, rv: None, rb: None, extra: None, spl: None, val: m.clone(), external: false };
     let pt = |b: &mut B, e: &mut Ent, k: &str| -> Result<(), String> {
         let p = b.point(&v[k], fx, k)?;
         e.pts.insert(k.into(), p);
@@ -541,6 +776,11 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
             pt(b, &mut e, "c")?;
             pt(b, &mut e, "m")?;
             e.rb = Some(b.coord(&v["rb"], fx)?);
+            // an arc of the ellipse: counter-clockwise from a to b, both held on the ellipse (decisions/0047)
+            if !v["a"].is_null() || !v["b"].is_null() {
+                pt(b, &mut e, "a")?;
+                pt(b, &mut e, "b")?;
+            }
         }
         "spline" => {
             let pts = v["pts"].as_array().filter(|a| a.len() >= 2).ok_or("a spline needs at least two points in 'pts'")?;
@@ -552,18 +792,50 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
             e.pts.insert("b".into(), e.pts[&format!("p{}", pts.len() - 1)]);
         }
         "bspline" => {
+            // the poles are points of the solver, `e5.p0` ... (decisions/0048); weights and knots are numbers
             let nums = |k: &str| -> Vec<f64> { v[k].as_array().map_or(vec![], |a| a.iter().filter_map(|x| x.as_f64()).collect()) };
-            let poles: Vec<[f64; 2]> = v["poles"].as_array().ok_or("a bspline needs 'poles'")?.iter().map(|p| [p[0].as_f64().unwrap_or(0.), p[1].as_f64().unwrap_or(0.)]).collect();
+            let poles = v["poles"].as_array().ok_or("a bspline needs 'poles': [[x, y], ...]")?;
             let degree = v["degree"].as_u64().unwrap_or(3) as usize;
-            let knots = nums("knots");
+            let (knots, weights) = (nums("knots"), nums("weights"));
+            if degree < 1 || poles.len() < degree + 1 {
+                return Err(format!("a bspline of degree {degree} needs degree 1 or more and at least degree + 1 poles, got {}", poles.len()));
+            }
             if knots.len() != poles.len() + degree + 1 {
                 return Err(format!("a bspline of degree {degree} with {} poles needs {} knots, got {}", poles.len(), poles.len() + degree + 1, knots.len()));
             }
-            let c = Curve::Bspline { degree, poles, weights: nums("weights"), knots };
-            let s = c.sample();
-            e.pts.insert("a".into(), b.fixed_point(s[0]));
-            e.pts.insert("b".into(), b.fixed_point(*s.last().unwrap()));
-            e.extra = Some(c);
+            if knots.windows(2).any(|w| w[1] < w[0]) || knots[degree] >= knots[poles.len()] {
+                return Err("the knots of a bspline must not decrease and must leave a range between knots[degree] and knots[poles]".into());
+            }
+            if !weights.is_empty() && (weights.len() != poles.len() || weights.iter().any(|w| *w <= 0.0)) {
+                return Err(format!("a bspline needs one positive weight per pole in 'weights' ({}), or none", poles.len()));
+            }
+            let mut ps = vec![];
+            for (i, p) in poles.iter().enumerate() {
+                let q = b.point(p, fx, "poles")?;
+                e.pts.insert(format!("p{i}"), q);
+                ps.push(q);
+            }
+            let n = knots.len();
+            let clamped = knots[..=degree].iter().all(|k| *k == knots[0]) && knots[n - degree - 1..].iter().all(|k| *k == knots[n - 1]);
+            let sp = Spline { poles: ps.clone(), weights, knots, degree };
+            let (t0, t1) = sp.range();
+            let s = b.s.spline(sp);
+            if clamped {
+                // a clamped spline starts at its first pole and ends at its last
+                e.pts.insert("a".into(), ps[0]);
+                e.pts.insert("b".into(), ps[ps.len() - 1]);
+            } else {
+                // otherwise its ends are points held on it at the ends of its range
+                for (k, t) in [("a", t0), ("b", t1)] {
+                    let u = b.s.var(t);
+                    b.s.fix(u);
+                    let c = Curve2::BSpline { s, u };
+                    let p = b.s.point(b.s.curve_point(c, t));
+                    b.s.add(Res::OnCurve(p, c, None), usize::MAX);
+                    e.pts.insert(k.into(), p);
+                }
+            }
+            e.spl = Some(s);
         }
         "text" => {
             let p = b.point(v.get("at").unwrap_or(&json!([0, 0])), true, "at")?;
@@ -571,47 +843,71 @@ fn build(b: &mut B, id: &str, v: &Value, ext: Ext) -> Result<Ent, String> {
         }
         "ref" => {
             e.external = true;
-            let c = ext(v.get("ref").unwrap_or(&Value::Null))?;
-            match &c {
-                Curve::Line { a, b: q } => {
-                    e.ty = if a == q { "point" } else { "line" }.into();
-                    let (pa, pb) = (b.fixed_point(*a), b.fixed_point(*q));
-                    e.pts.insert("a".into(), pa);
-                    e.pts.insert("b".into(), pb);
-                    if a == q {
-                        e.pts = [("p".to_string(), pa)].into();
-                    }
-                }
-                Curve::Circle { c, r } => {
-                    e.ty = "circle".into();
-                    let pc = b.fixed_point(*c);
-                    e.pts.insert("c".into(), pc);
-                    let r = b.s.var(*r);
-                    b.s.fix(r);
-                    e.rv = Some(r);
-                    e.rad = Some(Rad::Var(r));
-                }
-                Curve::Arc { c, r, a0, a1 } => {
-                    e.ty = "arc".into();
-                    for (k, p) in [("c", *c), ("a", [c[0] + r * a0.cos(), c[1] + r * a0.sin()]), ("b", [c[0] + r * a1.cos(), c[1] + r * a1.sin()])] {
-                        let q = b.fixed_point(p);
-                        e.pts.insert(k.into(), q);
-                    }
-                    e.rad = Some(Rad::To(e.pts["c"], e.pts["a"]));
-                }
-                _ => {
-                    e.ty = "bspline".into();
-                    let s = c.sample();
-                    let (pa, pb) = (b.fixed_point(s[0]), b.fixed_point(*s.last().unwrap()));
-                    e.pts.insert("a".into(), pa);
-                    e.pts.insert("b".into(), pb);
-                    e.extra = Some(c);
-                }
-            }
+            let c = ext(v)?.into_iter().next().ok_or("the reference brings no geometry")?;
+            ref_ent(b, &mut e, &c);
         }
         _ => return Err(format!("unknown entity type '{ty}' (point, line, circle, arc, arc3, ellipse, spline, bspline, text, ref)")),
     }
     Ok(e)
+}
+
+/// The curves of a section in a stable order: by the centre of their bounds, x then y, to 1e-4 (decisions/0050).
+fn section_order(mut cs: Vec<Curve>) -> Vec<Curve> {
+    let key = |c: &Curve| {
+        let s = c.sample();
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in &s {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let r = |x: f64| (x * 1e4).round() as i64;
+        let m = s.get(s.len() / 2).copied().unwrap_or([0.0; 2]);
+        (r((lo[0] + hi[0]) / 2.0), r((lo[1] + hi[1]) / 2.0), r(m[0]), r(m[1]))
+    };
+    cs.sort_by_cached_key(key);
+    cs
+}
+
+/// A fixed entity for a curve of the model: a line, circle or arc the constraints can take, anything else shown as it is.
+fn ref_ent(b: &mut B, e: &mut Ent, c: &Curve) {
+    match c {
+        Curve::Line { a, b: q } => {
+            e.ty = if a == q { "point" } else { "line" }.into();
+            let (pa, pb) = (b.fixed_point(*a), b.fixed_point(*q));
+            e.pts.insert("a".into(), pa);
+            e.pts.insert("b".into(), pb);
+            if a == q {
+                e.pts = [("p".to_string(), pa)].into();
+            }
+        }
+        Curve::Circle { c, r } => {
+            e.ty = "circle".into();
+            let pc = b.fixed_point(*c);
+            e.pts.insert("c".into(), pc);
+            let r = b.s.var(*r);
+            b.s.fix(r);
+            e.rv = Some(r);
+            e.rad = Some(Rad::Var(r));
+        }
+        Curve::Arc { c, r, a0, a1 } => {
+            e.ty = "arc".into();
+            for (k, p) in [("c", *c), ("a", [c[0] + r * a0.cos(), c[1] + r * a0.sin()]), ("b", [c[0] + r * a1.cos(), c[1] + r * a1.sin()])] {
+                let q = b.fixed_point(p);
+                e.pts.insert(k.into(), q);
+            }
+            e.rad = Some(Rad::To(e.pts["c"], e.pts["a"]));
+        }
+        _ => {
+            e.ty = "bspline".into();
+            let s = c.sample();
+            let (pa, pb) = (b.fixed_point(s[0]), b.fixed_point(*s.last().unwrap()));
+            e.pts.insert("a".into(), pa);
+            e.pts.insert("b".into(), pb);
+            e.extra = Some(c.clone());
+        }
+    }
 }
 
 pub fn arc_from(c: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Curve {
@@ -660,7 +956,25 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
         "arc3" => vec![arc_through(p("a"), p("m"), p("b"))?],
         "ellipse" => {
             let (c, m) = (p("c"), p("m"));
-            vec![Curve::Ellipse { c, rx: (m[0] - c[0]).hypot(m[1] - c[1]), ry: b.s.val(e.rb.unwrap()), rot: (m[1] - c[1]).atan2(m[0] - c[0]) }]
+            let (rx, ry, rot) = ((m[0] - c[0]).hypot(m[1] - c[1]), b.s.val(e.rb.unwrap()), (m[1] - c[1]).atan2(m[0] - c[0]));
+            if rx <= 1e-7 || ry <= 1e-7 {
+                return Err("the ellipse has no size".into());
+            }
+            if e.pts.contains_key("a") {
+                // eccentric angles of the ends, counter-clockwise from a to b
+                let t = |q: [f64; 2]| {
+                    let (x, y) = (q[0] - c[0], q[1] - c[1]);
+                    let (u, w) = (x * rot.cos() + y * rot.sin(), y * rot.cos() - x * rot.sin());
+                    (w / ry).atan2(u / rx)
+                };
+                let (a0, mut a1) = (t(p("a")), t(p("b")));
+                while a1 <= a0 + 1e-9 {
+                    a1 += std::f64::consts::TAU;
+                }
+                vec![Curve::EllipseArc { c, rx, ry, rot, a0, a1 }]
+            } else {
+                vec![Curve::Ellipse { c, rx, ry, rot }]
+            }
         }
         "spline" => {
             let mut pts = vec![];
@@ -677,7 +991,13 @@ fn curves_of(b: &B, e: &Ent) -> Result<Vec<Curve>, String> {
                 vec![tenon_kernel::interpolate(&pts, closed).ok_or("the spline points coincide")?]
             }
         }
-        "bspline" => e.extra.iter().cloned().collect(),
+        "bspline" => match e.spl {
+            Some(s) => {
+                let sp = &b.s.splines[s];
+                vec![Curve::Bspline { degree: sp.degree, poles: sp.poles.iter().map(|p| b.s.pt(*p)).collect(), weights: sp.weights.clone(), knots: sp.knots.clone() }]
+            }
+            None => e.extra.iter().cloned().collect(),
+        },
         "text" => {
             let g = |k: &str| e.val.get(k).and_then(|v| v.as_str()).unwrap_or("");
             let size = e.val.get("size").map_or(Ok(10.0), |v| b.scope.num(v))?;
@@ -743,8 +1063,8 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
         }
         "distance_x" => ends().map(|(p, q)| d(p, q)[0]),
         "distance_y" => ends().map(|(p, q)| d(p, q)[1]),
-        "radius" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1)),
-        "diameter" => b.circle(o.first()?).ok().map(|c| b.s.rad(c.1) * 2.0),
+        "radius" => b.radius_of(o.first()?).ok().map(|q| b.s.rad(q)),
+        "diameter" => b.radius_of(o.first()?).ok().map(|q| b.s.rad(q) * 2.0),
         "angle" => {
             let m = if o.len() > 1 { b.line(&o[1]).ok()? } else { (b.o, b.ax) };
             Some(line_angle(b, m, b.line(&o[0]).ok()?).abs())
@@ -811,7 +1131,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 }
                 let mut sh = None;
                 for r in o {
-                    let (_, q) = b.circle(r)?;
+                    let q = b.radius_of(r)?;
                     match sh {
                         None => b.s.add(if ty == "radius" { Res::Radius(q, d) } else { Res::Diameter(q, d) }, i),
                         Some(f) => b.s.add(Res::EqRad(f, q), i),
@@ -836,7 +1156,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
         return Ok(None);
     }
     match ty {
-        "fix" | "concentric" => {}
+        "fix" | "block" | "concentric" => {}
         "coincident" => {
             need(2)?;
             let (p0, p1) = (b.is_pt(&o[0]), b.is_pt(&o[1]));
@@ -853,6 +1173,18 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             if b.is_line(c) {
                 let l = b.line(c)?;
                 b.s.add(Res::OnLine(p, l.0, l.1), i);
+            } else if b.is_ellipse(c) {
+                let k = b.curve2(c)?;
+                b.s.add(Res::OnCurve(p, k, None), i);
+            } else if let Some(s) = b.spline(c) {
+                // a point on a spline: through a parameter of its own, which the solver keeps to itself
+                let u = b.s.var(b.nearest_u(s, b.s.pt(p)));
+                let k = Curve2::BSpline { s, u };
+                let n = 2 + b.width(k).0;
+                if n > W {
+                    return Err(too_wide(c, &b.s.splines[s], n));
+                }
+                b.s.add(Res::OnCurve(p, k, None), i);
             } else {
                 let (c, r) = b.circle(c)?;
                 b.s.add(Res::OnCircle(p, c, r), i);
@@ -863,6 +1195,9 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             for (p, q) in pairs {
                 b.s.add(if ty == "horizontal" { Res::EqY(p, q) } else { Res::EqX(p, q) }, i);
             }
+        }
+        "perpendicular" | "tangent" if o.len() >= 2 && [&o[0], &o[1]].iter().any(|r| b.is_ellipse(r) || b.spline(r).is_some()) => {
+            via_point(b, &o[0], &o[1], if ty == "tangent" { 0.0 } else { 90.0 }, i, on_circle)?;
         }
         "parallel" | "perpendicular" | "collinear" => {
             need(2)?;
@@ -914,6 +1249,12 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             for r in &o[1..] {
                 match (b.line(&o[0]), b.line(r)) {
                     (Ok(l), Ok(m)) => b.s.add(Res::EqLen(l.0, l.1, m.0, m.1), i),
+                    _ if b.is_ellipse(&o[0]) || b.is_ellipse(r) => {
+                        // both semi-axes
+                        let (x, y) = (b.ellipse(&o[0])?, b.ellipse(r).map_err(|e| format!("{e}; 'equal' pairs an ellipse with an ellipse"))?);
+                        b.s.add(Res::EqLen(x.0, x.1, y.0, y.1), i);
+                        b.s.add(Res::EqRad(Rad::Var(x.2), Rad::Var(y.2)), i);
+                    }
                     (Err(_), Err(_)) => {
                         let (x, y) = (b.circle(&o[0])?.1, b.circle(r)?.1);
                         b.s.add(Res::EqRad(x, y), i)
@@ -958,10 +1299,146 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 b.s.add(Res::EqRad(r1, r2), i);
             }
         }
-        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, {})", DIMS.join(", "))),
+        "major_axis" | "minor_axis" | "focus" => {
+            // the inner ties of an ellipse, FreeCAD's InternalAlignment (decisions/0047)
+            need(2)?;
+            let (c, m, rb) = b.ellipse(&o[1])?;
+            let near = |b: &B, p: Pt, q: Pt| {
+                let (p, q) = (b.s.pt(p), b.s.pt(q));
+                (p[0] - q[0]).hypot(p[1] - q[1])
+            };
+            if ty == "focus" {
+                let p = b.pt(&o[0])?;
+                let (pp, cc, mm) = (b.s.pt(p), b.s.pt(c), b.s.pt(m));
+                let s = sg((pp[0] - cc[0]) * (mm[0] - cc[0]) + (pp[1] - cc[1]) * (mm[1] - cc[1]));
+                b.s.add(Res::Focus(p, c, m, rb, s), i);
+                return Ok(None);
+            }
+            let l = b.line(&o[0]).map_err(|e| format!("{e}: '{ty}' takes [line, ellipse]"))?;
+            b.s.add(Res::Mid(c, l.0, l.1), i);
+            if ty == "major_axis" {
+                let end = if near(b, l.1, m) <= near(b, l.0, m) { l.1 } else { l.0 };
+                b.s.add(Res::EqX(end, m), i);
+                b.s.add(Res::EqY(end, m), i);
+            } else {
+                b.s.add(Res::Perp(l.0, l.1, c, m), i);
+                b.s.add(Res::OnCurve(l.1, Curve2::Ellipse { c, m, rb }, None), i);
+            }
+        }
+        _ => return Err(format!("unknown constraint type '{ty}' (coincident, horizontal, vertical, parallel, perpendicular, collinear, tangent, equal, concentric, midpoint, symmetric, fix, block, major_axis, minor_axis, focus, {})", DIMS.join(", "))),
     }
     Ok(None)
 }
+
+/// Tangency (0°) or perpendicularity (90°) of two curves, one of them an ellipse or a B-spline, as the angle between
+/// their normals at a common point (decisions/0047, 0048): a shared end, an end held on the other curve, or else a point
+/// the solver keeps to itself, on both curves. A spline is taken at its end there, or at a parameter of its own.
+fn via_point(b: &mut B, r1: &str, r2: &str, deg: f64, i: usize, on_curve: &[(Pt, Pt, String)]) -> Result<(), String> {
+    let ends = |b: &B, r: &str| -> Vec<Pt> { b.ent(r).map_or(vec![], |e| ["a", "b"].iter().filter_map(|k| e.pts.get(*k).copied()).collect()) };
+    let centre = |b: &B, r: &str| b.pt(r).ok();
+    let (e1, e2) = (ends(b, r1), ends(b, r2));
+    let shared = e1.iter().copied().find(|p| e2.iter().any(|q| b.s.same_point(*p, *q))).or_else(|| {
+        // an end of one held on the other with `coincident`
+        on_curve.iter().find(|(p, c, k)| (k == r2 && centre(b, r2) == Some(*c) && e1.iter().any(|q| b.s.same_point(*p, *q))) || (k == r1 && centre(b, r1) == Some(*c) && e2.iter().any(|q| b.s.same_point(*p, *q)))).map(|x| x.0)
+    });
+    let (s1, s2) = (b.spline(r1), b.spline(r2));
+    if s1.is_some() && s2.is_some() && shared.is_none() {
+        return Err(format!("two splines touch at a shared end only: join an end of {r1} to an end of {r2} with 'coincident' first"));
+    }
+    // a spline at the shared end: its parameter is the end of its range, held
+    let at_end = |b: &mut B, r: &str, s: usize, p: Pt| -> Curve2 {
+        let (t0, t1) = b.s.splines[s].range();
+        let first = b.ent(r).is_ok_and(|e| b.s.same_point(e.pts["a"], p));
+        let u = b.s.var(if first { t0 } else { t1 });
+        b.s.fix(u);
+        Curve2::BSpline { s, u }
+    };
+    let (k1, k2, p) = match shared {
+        Some(p) => {
+            let k1 = match s1 {
+                Some(s) => at_end(b, r1, s, p),
+                None => b.curve2(r1)?,
+            };
+            let k2 = match s2 {
+                Some(s) => at_end(b, r2, s, p),
+                None => b.curve2(r2)?,
+            };
+            (k1, k2, Some(p))
+        }
+        None => {
+            // a spline is the one sampled, else the ellipse
+            let first = s1.is_some() || (s2.is_none() && b.is_ellipse(r1));
+            let (r, other) = if first { (r1, r2) } else { (r2, r1) };
+            let ko = b.curve2(other)?;
+            let k = match b.spline(r) {
+                Some(s) => Curve2::BSpline { s, u: b.s.var(0.0) },
+                None => b.curve2(r)?,
+            };
+            if first {
+                (k, ko, None)
+            } else {
+                (ko, k, None)
+            }
+        }
+    };
+    let (w1, w2) = (b.width(k1), b.width(k2));
+    let n = w1.0 + w2.0 + if w1.1 || w2.1 { 2 } else { 0 };
+    if n > W {
+        let (r, s) = match (s1, s2) {
+            (Some(s), _) => (r1, s),
+            (_, s) => (r2, s.unwrap_or(0)),
+        };
+        return Err(too_wide(r, &b.s.splines[s], n));
+    }
+    let p = match p {
+        Some(p) => p,
+        None => {
+            // start at the point of the ellipse or spline nearest the other curve; for a line, the point that sticks
+            // out furthest towards it, where the normals already agree
+            let (k, other) = if matches!(k1, Curve2::Ellipse { .. } | Curve2::BSpline { .. }) { (k1, k2) } else { (k2, k1) };
+            let toward = match (other, k) {
+                (Curve2::Line(..), Curve2::Ellipse { c, .. }) if deg == 0.0 => Some(sg(b.s.off(other, b.s.pt(c)))),
+                (Curve2::Line(..), Curve2::BSpline { s, .. }) if deg == 0.0 => {
+                    // the side of the line most of the spline is on
+                    let sum: f64 = b.s.splines[s].poles.iter().map(|q| b.s.off(other, b.s.pt(*q))).sum();
+                    Some(sg(sum))
+                }
+                _ => None,
+            };
+            let score = |q: [f64; 2]| match toward {
+                Some(s) => s * b.s.off(other, q),
+                None => b.s.off(other, q).abs(),
+            };
+            let (params, u): (Vec<f64>, Option<usize>) = match k {
+                Curve2::BSpline { s, u } => {
+                    let ((t0, t1), n) = (b.s.splines[s].range(), (b.s.splines[s].poles.len() * 16).clamp(64, 4000));
+                    ((0..=n).map(|j| t0 + (t1 - t0) * j as f64 / n as f64).collect(), Some(u))
+                }
+                _ => ((0..360).map(|j| (j as f64).to_radians()).collect(), None),
+            };
+            let t = params.into_iter().min_by(|x, y| score(b.s.curve_point(k, *x)).total_cmp(&score(b.s.curve_point(k, *y)))).unwrap();
+            let p = b.s.point(b.s.curve_point(k, t));
+            if let Some(u) = u {
+                b.s.x[u] = t;
+            }
+            b.s.add(Res::OnCurve(p, k1, None), i);
+            b.s.add(Res::OnCurve(p, k2, None), i);
+            p
+        }
+    };
+    // the branch nearest to how the curves sit now
+    let now = b.s.normals_angle(k1, k2, p);
+    let t = [deg, deg - 180.0].into_iter().min_by(|x, y| norm180(x - now).abs().total_cmp(&norm180(y - now).abs())).unwrap();
+    b.s.add(Res::AngleViaPoint(k1, k2, p, t), i);
+    Ok(())
+}
+
+/// Why a constraint on a spline of a high degree cannot be solved (decisions/0048).
+fn too_wide(r: &str, s: &Spline, n: usize) -> String {
+    format!("{r} has degree {}: this constraint would tie {n} values in one equation, the solver takes at most {W}; join the curves at an end of {r}, or use a spline of a lower degree", s.degree)
+}
+
+mod ops;
 
 // --- ready-made shapes ------------------------------------------------------------------------
 
@@ -977,6 +1454,12 @@ pub struct Maker<'a> {
     pub made: Vec<Vec<String>>,
     /// the shape the entities made now belong to
     group: Option<Value>,
+    /// what an operation changed that the caller should be told (a length that became a reference, an expression not scaled)
+    pub notes: Vec<String>,
+    /// after an in-place rotate or scale: where its points must end up, what may hold them back, and which operation it was
+    targets: Vec<(String, [f64; 2])>,
+    holders: Vec<String>,
+    held_by: String,
 }
 
 fn ex(v: &Value) -> String {
@@ -995,7 +1478,7 @@ fn half(v: &Value) -> Value {
 impl<'a> Maker<'a> {
     pub fn new(ents: Items, cons: Items, scope: &'a Scope, tag: &str) -> Maker<'a> {
         let max = |l: &Items| l.iter().filter_map(|(k, _)| k[1..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<usize>().ok()).max().unwrap_or(0) + 1;
-        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![], group: None }
+        Maker { next_e: max(&ents), next_c: max(&cons), ents, cons, scope, tag: tag.into(), made: vec![], group: None, notes: vec![], targets: vec![], holders: vec![], held_by: String::new() }
     }
     pub fn ent(&mut self, v: Value) -> String {
         let id = format!("e{}{}", self.next_e, self.tag);
@@ -1391,7 +1874,14 @@ impl<'a> Maker<'a> {
                 let t = if s["angle"].is_null() { 0.0 } else { self.num(&s["angle"], "angle")?.to_radians() };
                 let e = self.ent(base(json!({"type": "ellipse", "c": o, "m": [o[0] + rx * t.cos(), o[1] + rx * t.sin()], "rb": ry})));
                 if dims {
+                    // fully defined like the other shapes: centre, both semi-axes, and level when it is not turned
                     self.pin(&format!("{e}.c"), &c)?;
+                    let (pc, pm) = (format!("{e}.c"), format!("{e}.m"));
+                    self.con("distance", &[&pc, &pm], Some(&s["rx"]));
+                    self.con("radius", &[&e], Some(&s["ry"]));
+                    if t == 0.0 {
+                        self.con("horizontal", &[&pc, &pm], None);
+                    }
                 }
             }
             "point" => {
@@ -1407,6 +1897,10 @@ impl<'a> Maker<'a> {
                     m.remove("dims");
                     if let Some(p) = m.remove("points") {
                         m.insert("pts".into(), p);
+                    }
+                    // a new spline's poles move (decisions/0048)
+                    if ty == "bspline" {
+                        m.entry("free_poles").or_insert(json!(true));
                     }
                 }
                 self.ent(v);
@@ -1554,6 +2048,46 @@ impl<'a> Maker<'a> {
 
     /// Mirror images of entities about a line; each copy is tied to its original by symmetry,
     /// so it follows every change. Returns the new ids.
+    /// The axes of an ellipse as construction lines and its foci as construction points, tied to it with `major_axis`,
+    /// `minor_axis` and `focus` (FreeCAD's internal alignment; decisions/0047). Only what it does not have yet.
+    pub fn ellipse_axes(&mut self, id: &str) -> Result<Vec<String>, String> {
+        let v = self.ent_of(id)?;
+        if v["type"] != "ellipse" {
+            return Err(format!("'{id}' is a {}: ellipse_axes takes an ellipse", v["type"].as_str().unwrap_or("?")));
+        }
+        let (c, m, rb) = (self.xy(&v["c"], "c")?, self.xy(&v["m"], "m")?, self.num(&v["rb"], "rb")?);
+        let a = (m[0] - c[0]).hypot(m[1] - c[1]);
+        if a < 1e-9 {
+            return Err(format!("'{id}' has no major radius: move {id}.m away from {id}.c"));
+        }
+        let (e1, e2) = ([(m[0] - c[0]) / a, (m[1] - c[1]) / a], [-(m[1] - c[1]) / a, (m[0] - c[0]) / a]);
+        let at = |u: [f64; 2], k: f64| json!([c[0] + u[0] * k, c[1] + u[1] * k]);
+        let has = |s: &Self, ty: &str| s.cons.iter().filter(|x| x.1["type"] == ty && x.1["of"].get(1).and_then(|o| o.as_str()) == Some(id)).count();
+        let had = [has(self, "major_axis"), has(self, "minor_axis"), has(self, "focus")];
+        let f = (a * a - rb * rb).abs().sqrt();
+        let fa = if a >= rb { e1 } else { e2 };
+        // what to add, which count of existing ties makes it unneeded
+        let parts = [
+            ("major_axis", json!({"type": "line", "a": at(e1, -a), "b": at(e1, a), "construction": true}), had[0] >= 1),
+            ("minor_axis", json!({"type": "line", "a": at(e2, -rb), "b": at(e2, rb), "construction": true}), had[1] >= 1),
+            ("focus", json!({"type": "point", "p": at(fa, f), "construction": true}), had[2] >= 2),
+            ("focus", json!({"type": "point", "p": at(fa, -f), "construction": true}), had[2] >= 1),
+        ];
+        let mut made = vec![];
+        for (ty, ent, skip) in parts {
+            if skip {
+                continue;
+            }
+            let e = self.ent(ent);
+            self.con(ty, &[&e, id], None);
+            made.push(e);
+        }
+        if made.is_empty() {
+            return Err(format!("'{id}' has its axes and foci already"));
+        }
+        Ok(made)
+    }
+
     pub fn mirror(&mut self, ids: &[String], axis: &str) -> Result<Vec<String>, String> {
         let (a, b) = self.axis_pts(axis)?;
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -1820,15 +2354,16 @@ impl<'a> Maker<'a> {
                     n[*k] = json!(f(p));
                 }
             }
-            "spline" => {
-                let l = v["pts"].as_array().ok_or("a spline needs 'pts'")?.clone();
+            "spline" | "bspline" => {
+                let key = if ty == "spline" { "pts" } else { "poles" };
+                let l = v[key].as_array().ok_or_else(|| format!("a {ty} needs '{key}'"))?.clone();
                 let mut moved = vec![];
                 for (i, q) in l.iter().enumerate() {
-                    let p = self.xy(q, "pts")?;
+                    let p = self.xy(q, key)?;
                     pts.push((format!("p{i}"), p));
                     moved.push(json!(f(p)));
                 }
-                n["pts"] = Value::Array(moved);
+                n[key] = Value::Array(moved);
             }
             t => return Err(format!("'{id}' is a {t}: patterns take lines, arcs, circles, points and splines")),
         }
@@ -2014,6 +2549,12 @@ impl<'a> Maker<'a> {
 
     /// Rounds the corner between two lines that share an end. Returns the arc.
     pub fn fillet(&mut self, l1: &str, l2: &str, r: &Value, dim: bool) -> Result<String, String> {
+        self.fillet_at(l1, l2, r, dim, false)
+    }
+
+    /// A fillet that, with `keep_corner`, always leaves the sharp corner as a construction point on both lines
+    /// (decisions/0046); without it the point is left only when constraints measure to the corner.
+    pub fn fillet_at(&mut self, l1: &str, l2: &str, r: &Value, dim: bool, keep_corner: bool) -> Result<String, String> {
         let rad = self.num(r, "radius")?;
         let ends = |m: &Self, id: &str| -> Result<[[f64; 2]; 2], String> {
             let v = &m.ents.iter().find(|e| e.0 == id).ok_or_else(|| format!("no sketch entity '{id}'"))?.1;
@@ -2064,8 +2605,12 @@ impl<'a> Maker<'a> {
         // dimensions keep measuring to the sharp corner, which lives on as a point
         let (o1, o2) = (format!("{l1}.{}", end[1 - i]), format!("{l2}.{}", end[1 - k]));
         let touches = |c: &Value| c["of"].as_array().is_some_and(|f| f.iter().any(|x| *x == r1.as_str() || *x == r2.as_str()) || (c["type"] == "distance" && f.len() == 1 && (f[0] == l1 || f[0] == l2)));
-        if self.cons.iter().any(|(_, c)| touches(c)) {
-            let p = self.ent(json!({"type": "point", "p": c}));
+        if keep_corner || self.cons.iter().any(|(_, c)| touches(c)) {
+            let mut pv = json!({"type": "point", "p": c});
+            if keep_corner {
+                pv["construction"] = json!(true);
+            }
+            let p = self.ent(pv);
             for (_, c) in self.cons.iter_mut().filter(|(_, c)| touches(c)) {
                 let f = c["of"].as_array().cloned().unwrap_or_default();
                 c["of"] = if c["type"] == "distance" && f.len() == 1 {
@@ -2455,5 +3000,308 @@ mod shapes {
         assert!((ax.points["b"][0] - 25.0).abs() < 1e-3 && (ax.points["b"][1] - 7.0).abs() < 1e-3, "{:?}", ax.points);
         let a1 = r.ent(&ids[3]).unwrap();
         assert!(((a1.points["a"][0] - a1.points["c"][0]).hypot(a1.points["a"][1] - a1.points["c"][1]) - 3.0).abs() < 1e-3);
+    }
+
+    fn off(m: &mut Maker, id: &str, on: bool) {
+        let c = m.cons.iter_mut().find(|c| c.0 == id).unwrap();
+        if on {
+            c.1.as_object_mut().unwrap().shift_remove("active");
+        } else {
+            c.1["active"] = json!(false);
+        }
+    }
+
+    #[test]
+    fn a_switched_off_constraint_leaves_the_solve() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "rect", "corner": [0, 0], "w": 40, "h": 20})).unwrap();
+        assert!(solved(&m).solved && solved(&m).dof == 0);
+        let c = m.con("distance_x", &[&format!("{}.a", ids[0]), &format!("{}.b", ids[0])], Some(&json!(30)));
+        let r = solved(&m);
+        assert!(!r.solved && r.groups.iter().any(|g| g.contains(&c)), "{:?} {:?}", r.errors, r.groups);
+        // off: the sketch solves, the dimension stays and shows what it measures, it is in no group
+        off(&mut m, &c, false);
+        let r = solved(&m);
+        assert!(r.solved && r.errors.is_empty() && r.dof == 0, "{:?}", r.errors);
+        assert!(r.groups.iter().all(|g| !g.contains(&c)) && !r.suggest.contains(&c));
+        let x = r.cons.iter().find(|x| x.id == c).unwrap();
+        assert!(!x.active && x.problem.is_none());
+        let w = x.value.unwrap();
+        assert!((w - 40.0).abs() < 1e-6 || w.abs() < 1e-6, "{w}");
+        // on again: the conflict is back
+        off(&mut m, &c, true);
+        let r = solved(&m);
+        assert!(!r.solved && r.cons.iter().find(|x| x.id == c).unwrap().active);
+        // a switched-off value that could never hold says nothing either (no check of decisions/0022 for it)
+        let z = m.con("radius", &[&ids[0]], Some(&json!(0)));
+        off(&mut m, &c, false);
+        off(&mut m, &z, false);
+        let r = solved(&m);
+        assert!(r.solved && r.errors.is_empty(), "{:?}", r.errors);
+        // an old document has no 'active' at all: everything is on
+        assert!(r.cons.iter().filter(|x| x.id != c && x.id != z).all(|x| x.active));
+    }
+
+    #[test]
+    fn a_block_holds_an_entity_where_it_is() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let l = m.add(&json!({"type": "line", "a": [1, 2], "b": [11, 5]})).unwrap()[0].clone();
+        let c = m.add(&json!({"type": "circle", "center": [30, 0], "r": 4, "dims": false})).unwrap()[0].clone();
+        let r = solved(&m);
+        assert_eq!(r.dof, 7);
+        m.con("block", &[&l, &c], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 0 && r.ent(&l).unwrap().fixed && r.ent(&c).unwrap().fixed, "dof {} {:?}", r.dof, r.errors);
+        // dragging one of its points moves nothing and says why
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("{l}.b"), [50.0, 50.0])));
+        assert!(r.solved);
+        assert_eq!(r.ent(&l).unwrap().points["b"], [11.0, 5.0]);
+        assert!(r.held.as_deref().is_some_and(|h| h.starts_with(&format!("{l} is blocked by c"))), "{:?}", r.held);
+        // a point is not an entity
+        m.con("block", &[&format!("{l}.a")], None);
+        let r = solved(&m);
+        assert!(!r.solved && r.errors.iter().any(|e| e.contains("holds whole entities")), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn a_blocked_entity_moves_with_its_shape() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let ids = m.add(&json!({"type": "slot", "a": [0, 0], "b": [20, 0], "w": 6, "dims": false})).unwrap();
+        let g = solved(&m).ent(&ids[0]).unwrap().group.as_ref().unwrap()["id"].as_str().unwrap().to_string();
+        m.con("block", &[&ids[4]], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 1, "only the width is free: dof {} {:?}", r.dof, r.errors);
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), Some((&format!("g:{g}"), [5.0, 7.0])));
+        assert!(r.solved && r.held.is_none(), "{:?}", r.errors);
+        let ax = r.ent(&ids[4]).unwrap();
+        assert!((ax.points["a"][0] - 5.0).abs() < 1e-9 && (ax.points["a"][1] - 7.0).abs() < 1e-9, "{:?}", ax.points);
+        assert!((ax.points["b"][0] - 25.0).abs() < 1e-9 && (ax.points["b"][1] - 7.0).abs() < 1e-9, "{:?}", ax.points);
+        // the rest of the slot follows
+        let a1 = r.ent(&ids[3]).unwrap();
+        assert!(((a1.points["a"][0] - a1.points["c"][0]).hypot(a1.points["a"][1] - a1.points["c"][1]) - 3.0).abs() < 1e-3);
+        // a switched-off block holds nothing
+        let b = m.cons.last().unwrap().0.clone();
+        off(&mut m, &b, false);
+        assert_eq!(solved(&m).dof, 5);
+    }
+
+    fn ellipse_of(r: &Solved, id: &str) -> (Curve, BTreeMap<String, [f64; 2]>) {
+        let e = r.ent(id).unwrap();
+        (e.curves[0].clone(), e.points.clone())
+    }
+
+    #[test]
+    fn an_ellipse_tangent_to_a_rectangle_is_fully_defined() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let sides = m.add(&json!({"type": "rect", "corner": [0, 0], "w": 20, "h": 10})).unwrap();
+        let e = m.add(&json!({"type": "ellipse", "center": [9, 4], "rx": 8, "ry": 4, "dims": false})).unwrap()[0].clone();
+        for l in &sides {
+            m.con("tangent", &[l, &e], None);
+        }
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 1, "dof {} {:?}", r.dof, r.errors);
+        // the last freedom is the turn of the ellipse in the box
+        m.con("horizontal", &[&format!("{e}.c"), &format!("{e}.m")], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 0 && r.ent(&e).unwrap().fixed, "dof {} {:?}", r.dof, r.errors);
+        let (Curve::Ellipse { c, rx, ry, .. }, _) = ellipse_of(&r, &e) else { panic!() };
+        assert!((c[0] - 10.).abs() < 1e-6 && (c[1] - 5.).abs() < 1e-6 && (rx - 10.).abs() < 1e-6 && (ry - 5.).abs() < 1e-6, "{c:?} {rx} {ry}");
+    }
+
+    #[test]
+    fn points_sizes_and_equal_on_ellipses() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [0, 0], "rx": 10, "ry": 5})).unwrap()[0].clone();
+        let f = m.add(&json!({"type": "ellipse", "center": [40, 0], "rx": 7, "ry": 2, "dims": false})).unwrap()[0].clone();
+        let p = m.add(&json!({"type": "point", "p": [3, 7], "dims": false})).unwrap()[0].clone();
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 5 + 2, "the ellipse shape is fully defined: dof {} {:?}", r.dof, r.errors);
+        m.con("coincident", &[&p, &e], None);
+        m.con("equal", &[&e, &f], None);
+        let k = m.cons.iter().position(|c| c.1["type"] == "radius").unwrap();
+        m.cons[k].1["value"] = json!(4);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 3 + 1, "dof {} {:?}", r.dof, r.errors);
+        let (Curve::Ellipse { rx, ry, .. }, _) = ellipse_of(&r, &f) else { panic!() };
+        assert!((rx - 10.).abs() < 1e-6 && (ry - 4.).abs() < 1e-6, "{rx} {ry}");
+        let q = r.point(&p).unwrap();
+        assert!(((q[0] / 10.).powi(2) + (q[1] / 4.).powi(2) - 1.0).abs() < 1e-6, "{q:?}");
+        assert_eq!(r.cons[k].value, Some(4.0));
+    }
+
+    #[test]
+    fn a_line_square_to_an_ellipse_and_an_arc_of_one() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [0, 0], "rx": 10, "ry": 5})).unwrap()[0].clone();
+        let l = m.add(&json!({"type": "line", "a": [12, 1], "b": [20, 3]})).unwrap()[0].clone();
+        m.con("perpendicular", &[&l, &e], None);
+        let r = solved(&m);
+        assert!(r.solved && r.dof == 3, "dof {} {:?}", r.dof, r.errors);
+        // the line runs along a normal of the ellipse: through the point of it where that normal starts
+        let (a, b) = (r.point(&format!("{l}.a")).unwrap(), r.point(&format!("{l}.b")).unwrap());
+        let side = |t: f64| (b[0] - a[0]) * (5. * t.sin() - a[1]) - (b[1] - a[1]) * (10. * t.cos() - a[0]);
+        let ts: Vec<f64> = (0..20000).map(|k| k as f64 * std::f64::consts::TAU / 20000.0).collect();
+        let square = ts.windows(2).filter(|w| side(w[0]) * side(w[1]) <= 0.0).any(|w| {
+            let n = [w[0].cos() / 10., w[0].sin() / 5.];
+            let d = [b[0] - a[0], b[1] - a[1]];
+            (d[0] * n[1] - d[1] * n[0]).abs() / (d[0].hypot(d[1]) * n[0].hypot(n[1])) < 1e-3
+        });
+        assert!(square, "{a:?} {b:?}");
+        // an arc of an ellipse: the ends stay on it, and the curve is an arc of the kernel
+        let ents = vec![("e1".to_string(), json!({"type": "ellipse", "c": [0, 0], "m": [10, 0], "rb": 5, "a": [10, 0.5], "b": [-0.5, 5]}))];
+        let r = solve(&ents, &vec![], &sc, &|_| Err("".into()), None);
+        assert!(r.solved && r.dof == 7, "dof {} {:?}", r.dof, r.errors);
+        let Curve::EllipseArc { c, rx, ry, rot, a0, a1 } = r.ents[0].curves[0] else { panic!("{:?}", r.ents[0].curves) };
+        assert!(a0.abs() < 0.2 && (a1 - std::f64::consts::FRAC_PI_2).abs() < 0.2, "{a0} {a1}");
+        for k in ["a", "b"] {
+            let q = r.ents[0].points[k];
+            let (x, y) = (q[0] - c[0], q[1] - c[1]);
+            let (u, w) = (x * rot.cos() + y * rot.sin(), y * rot.cos() - x * rot.sin());
+            assert!(((u / rx).powi(2) + (w / ry).powi(2) - 1.0).abs() < 1e-6, "{q:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod ellipse_axes {
+    use super::*;
+
+    #[test]
+    fn axes_and_foci_follow_the_ellipse() {
+        let sc = Scope::default();
+        let mut m = Maker::new(vec![], vec![], &sc, "");
+        let e = m.add(&json!({"type": "ellipse", "center": [1, 2], "rx": 10, "ry": 6, "angle": 30})).unwrap()[0].clone();
+        let made = m.ellipse_axes(&e).unwrap();
+        assert_eq!(made.len(), 4);
+        assert!(m.ellipse_axes(&e).unwrap_err().contains("already"));
+        // stretch it: everything tied to it follows; the turn is the one freedom the shape leaves
+        let k = m.cons.iter().position(|c| c.1["type"] == "distance").unwrap();
+        m.cons[k].1["value"] = json!(13);
+        let r = solve(&m.ents, &m.cons, &sc, &|_| Err("".into()), None);
+        assert!(r.solved && r.dof == 1, "dof {} {:?}", r.dof, r.errors);
+        assert!(r.cons.iter().all(|c| c.problem.is_none()), "{:?}", r.cons);
+        let Curve::Ellipse { c, rx, ry, rot } = r.ent(&e).unwrap().curves[0] else { panic!() };
+        assert!((rx - 13.).abs() < 1e-6 && (ry - 6.).abs() < 1e-6);
+        let (u, w) = ([rot.cos(), rot.sin()], [-rot.sin(), rot.cos()]);
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6;
+        let at = |d: [f64; 2], k: f64| [c[0] + d[0] * k, c[1] + d[1] * k];
+        let ends = |id: &str| [r.point(&format!("{id}.a")).unwrap(), r.point(&format!("{id}.b")).unwrap()];
+        let (maj, min) = (ends(&made[0]), ends(&made[1]));
+        assert!(near(maj[1], at(u, 13.)) && near(maj[0], at(u, -13.)), "{maj:?}");
+        assert!((near(min[1], at(w, 6.)) && near(min[0], at(w, -6.))) || (near(min[0], at(w, 6.)) && near(min[1], at(w, -6.))), "{min:?}");
+        let f = (13f64 * 13. - 36.).sqrt();
+        assert!(near(r.point(&made[2]).unwrap(), at(u, f)) && near(r.point(&made[3]).unwrap(), at(u, -f)));
+    }
+}
+
+#[cfg(test)]
+mod splines {
+    use super::*;
+
+    fn items(v: Value) -> Items {
+        v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+    fn run(ents: &Items, cons: &Items, pull: Option<(&str, [f64; 2])>) -> Solved {
+        solve(ents, cons, &Scope::default(), &|_| Err("".into()), pull)
+    }
+    fn cubic() -> Value {
+        json!({"type": "bspline", "degree": 3, "poles": [[0, 0], [3, 4], [7, 5], [10, 1], [14, 2]], "knots": [0, 0, 0, 0, 0.5, 1, 1, 1, 1], "free_poles": true})
+    }
+
+    #[test]
+    fn a_spline_end_turns_tangent_to_an_arc() {
+        let ents = items(json!({"e1": {"type": "arc", "c": [-5, 0], "a": [-5, -5], "b": [0, 0.3]}, "e2": cubic()}));
+        let cons = items(json!({
+            "c1": {"type": "fix", "of": ["e1.c", "e1.a", "e2.p4"]},
+            "c2": {"type": "coincident", "of": ["e1.b", "e2.a"]},
+            "c3": {"type": "tangent", "of": ["e1", "e2"]},
+        }));
+        let r = run(&ents, &cons, None);
+        assert!(r.solved, "{:?}", r.errors);
+        let Curve::Arc { c, a1, .. } = r.ent("e1").unwrap().curves[0] else { panic!() };
+        let Curve::Bspline { poles, .. } = &r.ent("e2").unwrap().curves[0] else { panic!() };
+        // the arc's tangent at its end runs along the first leg of the poles
+        let t = [-a1.sin(), a1.cos()];
+        let l = [poles[1][0] - poles[0][0], poles[1][1] - poles[0][1]];
+        assert!((t[0] * l[1] - t[1] * l[0]).abs() / l[0].hypot(l[1]) < 1e-6, "{t:?} {l:?}");
+        assert!(((poles[0][0] - c[0]).hypot(poles[0][1] - c[1]) - 5.).abs() < 1e-9);
+        // solved poles are stored back
+        let st = &r.store.iter().find(|x| x.0 == "e2").unwrap().1;
+        assert!((st["poles"][0][0].as_f64().unwrap() - poles[0][0]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_spline_touches_a_line_and_a_point_slides_along_it() {
+        let ents = items(json!({"e1": {"type": "line", "a": [0, 6], "b": [14, 6]}, "e2": cubic(), "e3": {"type": "point", "p": [6, 3]}}));
+        let mut cons = items(json!({
+            "c1": {"type": "fix", "of": ["e1", "e2.p0", "e2.p4"]},
+            "c2": {"type": "tangent", "of": ["e1", "e2"]},
+            "c3": {"type": "coincident", "of": ["e3", "e2"]},
+        }));
+        let r = run(&ents, &cons, None);
+        assert!(r.solved, "{:?}", r.errors);
+        // the highest point of the curve is on the line
+        let top = r.ent("e2").unwrap().curves[0].sample().iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        assert!(top <= 6. + 1e-9 && top > 5.99, "{top}");
+        // a point on it follows the pointer along the curve; free poles bend the curve to it, held ones do not
+        let bent = run(&r.store, &cons, Some(("e3", [12., 0.])));
+        assert!(bent.solved && bent.point("e3").unwrap()[1] < 0.5, "{:?} {:?}", bent.errors, bent.point("e3"));
+        cons.push(("c5".into(), json!({"type": "fix", "of": ["e2"]})));
+        let r = run(&r.store, &cons, Some(("e3", [12., 0.])));
+        assert!(r.solved, "{:?}", r.errors);
+        let p = r.point("e3").unwrap();
+        let seg = |a: [f64; 2], b: [f64; 2]| {
+            let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+            let t = ((d[0] * q[0] + d[1] * q[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0., 1.);
+            (q[0] - t * d[0]).hypot(q[1] - t * d[1])
+        };
+        let off = r.ent("e2").unwrap().curves[0].sample().windows(2).map(|w| seg(w[0], w[1])).fold(f64::MAX, f64::min);
+        assert!(p[0] > 9. && p[1] > 0.5 && off < 0.01, "{p:?} {off}");
+        cons.pop();
+        // two splines meet only at an end
+        cons.push(("c4".into(), json!({"type": "tangent", "of": ["e2", "e4"]})));
+        let mut ents = r.store.clone();
+        ents.push(("e4".into(), json!({"type": "bspline", "degree": 2, "poles": [[0, 10], [5, 12], [9, 10]], "knots": [0, 0, 0, 1, 1, 1]})));
+        let r = run(&ents, &cons, None);
+        assert!(r.errors.iter().any(|e| e.contains("shared end")), "{:?}", r.errors);
+    }
+
+    #[test]
+    fn an_old_spline_keeps_its_place() {
+        let mut st = crate::doc::Store::new("t", "me");
+        let mut old = cubic();
+        old.as_object_mut().unwrap().remove("free_poles");
+        st.commit("t", "me", vec![("f1".into(), "kind".into(), json!("feature")), ("f1".into(), "e.e5".into(), old), ("f1".into(), "e.e6".into(), cubic())]).unwrap();
+        hold_old_spline_poles(&mut st);
+        let part = |p: &str| -> Items { st.objs["f1"].iter().filter_map(|(k, v)| k.strip_prefix(p).map(|k| (k.to_string(), v.0.clone()))).collect() };
+        let (ents, cons) = (part("e."), part("c."));
+        // five poles of the old one are held, the new one is left alone
+        let held: Vec<&String> = cons.iter().filter(|c| c.1["type"] == "fix").map(|c| &c.0).collect();
+        assert_eq!(held.len(), 5, "{held:?}");
+        assert!(ents.iter().all(|e| e.1["free_poles"] == true));
+        let r = run(&ents, &cons, None);
+        assert!(r.solved && r.ent("e5").unwrap().fixed && !r.ent("e6").unwrap().fixed, "{:?}", r.errors);
+        // dragging moves only the free one; the same file read again comes out the same
+        let r = run(&ents, &cons, Some(("e5.p2", [7., 9.])));
+        assert!((r.point("e5.p2").unwrap()[1] - 5.).abs() < 1e-9);
+        let r = run(&ents, &cons, Some(("e6.p2", [7., 9.])));
+        assert!(r.point("e6.p2").unwrap()[1] > 6.);
+        let mut again = st.clone();
+        hold_old_spline_poles(&mut again);
+        assert_eq!(again.to_json(), st.to_json());
+    }
+
+    #[test]
+    fn a_high_degree_is_refused_with_a_reason() {
+        let ents = items(json!({"e1": {"type": "bspline", "degree": 7, "poles": [[0, 0], [1, 2], [2, 3], [3, 3], [4, 2], [5, 0], [6, 1], [7, 2]], "knots": [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]}, "e2": {"type": "point", "p": [3, 2]}}));
+        let cons = items(json!({"c1": {"type": "coincident", "of": ["e2", "e1"]}}));
+        let r = run(&ents, &cons, None);
+        assert!(r.errors.iter().any(|e| e.contains("degree 7") && e.contains("at most")), "{:?}", r.errors);
     }
 }

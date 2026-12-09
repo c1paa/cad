@@ -27,7 +27,7 @@ pub fn solved(k: &tenon_core::sketch::Solved) -> Value {
             v
         })
         .collect();
-    json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors, "groups": k.groups, "suggest": k.suggest})
+    json!({"entities": ents, "constraints": k.cons, "dof": k.dof, "solved": k.solved, "errors": k.errors, "groups": k.groups, "suggest": k.suggest, "held": k.held})
 }
 
 pub fn sketch(k: &SketchOut) -> Value {
@@ -143,7 +143,7 @@ pub fn doc(e: &Engine, d: &Arc<Doc>, me: &str) -> Value {
     let (u, r) = d.can_undo(me);
     json!({
         "id": d.id, "name": v.name, "units": v.units, "angle_units": v.angle_units, "decimals": v.decimals, "branch": d.store.lock().get(tenon_core::doc::META, "branch"), "file": *d.path.lock(), "rev": s.rev, "busy": s.busy, "params": params, "components": comps,
-        "comments": v.comments, "versions": v.versions, "studies": v.studies, "motions": v.motions, "explodes": v.explodes, "animations": v.anims, "cams": v.cams, "configs": v.configs, "config": v.config, "param_links": v.param_links, "requirements": tenon_core::req::all(&s, true), "log": log, "can_undo": u, "can_redo": r, "saved": d.is_saved(),
+        "comments": v.comments, "versions": v.versions, "studies": v.studies, "motions": v.motions, "explodes": v.explodes, "animations": v.anims, "cams": v.cams, "configs": v.configs, "config": v.config, "param_links": v.param_links, "requirements": tenon_core::req::all(&s, true), "measurements": tenon_core::measure::list(&s, None), "log": log, "can_undo": u, "can_redo": r, "saved": d.is_saved(),
         "may": match d.may.load(std::sync::atomic::Ordering::Relaxed) { 0 => "view", 1 => "comment", _ => "edit" },
         "plugins": e.plugins(Some(v)).into_iter().map(|(k, p)| (k, p.meta)).collect::<Map<_, _>>(),
     })

@@ -1,4 +1,4 @@
-// Units of the window (decisions/0024): the document keeps millimetres and degrees, the window shows and reads the units
+// Units of the window (decisions/0051): the document keeps millimetres and degrees, the window shows and reads the units
 // the document chose. A bare number typed in a field means the chosen unit; one with a unit means that unit.
 import * as S from "./store";
 

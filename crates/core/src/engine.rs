@@ -19,11 +19,42 @@ use tenon_kernel::Shape;
 pub type R<T> = Result<T, String>;
 pub type Sets = Vec<(String, String, Value)>;
 
+/// Parameters that hold plain text or a choice, never an expression: renames leave them alone.
+pub fn text_param(ty: &str, p: &str) -> bool {
+    use crate::spec::Ty;
+    matches!(p, "plugin" | "text" | "font") || crate::spec::spec(ty).and_then(|s| s.params.iter().find(|q| q.name == p)).is_some_and(|q| matches!(q.ty, Ty::Text | Ty::Enum))
+}
+
+thread_local! {
+    /// What edits made on this thread did besides what was asked, for the reply of the tool that made them:
+    /// expressions rewritten after a rename, expressions left with a name that is gone.
+    static NOTES: std::cell::RefCell<serde_json::Map<String, Value>> = Default::default();
+}
+
+/// Adds items to a list of the notes of this thread.
+pub fn note(key: &str, items: Vec<Value>) {
+    if items.is_empty() {
+        return;
+    }
+    NOTES.with(|n| {
+        let mut n = n.borrow_mut();
+        let e = n.entry(key.to_string()).or_insert_with(|| json!([]));
+        if let Some(a) = e.as_array_mut() {
+            a.extend(items);
+        }
+    });
+}
+
+/// Takes the notes of this thread: a tool call starts and ends with this.
+pub fn take_notes() -> serde_json::Map<String, Value> {
+    NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
 /// New values of `edges` and `faces` parameters that carry the history key and signature of what each named
 /// reference found in the last computation (decisions/0019). Only features that computed without errors.
 fn pin_sets(snap: &Snap) -> Sets {
     use crate::spec::Ty;
-    let mut sets = vec![];
+    let mut sets = crate::measure::pin_sets(snap);
     for c in snap.view.comps.values() {
         let Some(r) = snap.results.get(&c.id) else { continue };
         for f in &c.features {
@@ -494,10 +525,18 @@ impl Engine {
     /// The only way to change a document. `f` turns the current state into field assignments.
     /// Returns the document state after recomputation of what the edit touched.
     pub fn edit<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>, Option<Tx>)> {
+        let mut renamed: Vec<crate::refs::Rename> = vec![];
         let (tx, t) = {
             let mut s = d.store.lock();
             let v = s.view();
-            let (sets, t) = f(&mut s, &v)?;
+            let (mut sets, t) = f(&mut s, &v)?;
+            // a rename reaches every expression that uses the name, in this same change (decisions/0024)
+            let rules = crate::refs::renames(&s, &sets);
+            let rewritten = crate::refs::follow(&s, &mut sets, &rules, &text_param);
+            let gone = crate::refs::removed(&s, &sets);
+            note("dangling_expressions", crate::refs::dangling(&s, &sets, &gone, &text_param));
+            note("rewritten_expressions", rewritten);
+            renamed = rules.into_iter().filter(|r| matches!(r, crate::refs::Rename::Name { old, .. } if v.params.iter().any(|p| p.name == *old && !p.id.starts_with("link:")))).collect();
             let may = d.may.load(Ordering::Relaxed);
             let note = |o: &str| s.kind(o) == "comment" || sets.iter().any(|x| x.0 == o && x.1 == "kind" && x.2 == "comment");
             if may == MAY_LOOK || (may == MAY_COMMENT && !sets.iter().all(|x| note(&x.0))) {
@@ -547,7 +586,32 @@ impl Engine {
         }
         let snap = self.recompute(d, None);
         let (snap, tx) = self.pin_refs(d, by, snap, tx);
+        if !renamed.is_empty() {
+            self.rename_in_linked(d, by, &renamed);
+        }
         Ok((t, snap, Some(tx)))
+    }
+
+    /// Open documents that use the parameters of this one (`variables`) follow the rename of a parameter, each in
+    /// a change of its own. Their own parameters of the old name win, so those are left alone.
+    fn rename_in_linked(&self, d: &Arc<Doc>, by: &str, renamed: &[crate::refs::Rename]) {
+        let others: Vec<Arc<Doc>> = self.docs.read().values().filter(|x| x.id != d.id && x.snap().view.param_links.iter().any(|l| l["doc"] == d.id.as_str())).cloned().collect();
+        for o in others {
+            let own: Vec<String> = o.store.lock().view().params.iter().map(|p| p.name.clone()).collect();
+            let rules: Vec<_> = renamed.iter().filter(|r| matches!(r, crate::refs::Rename::Name { old, .. } if !own.contains(old))).cloned().collect();
+            if rules.is_empty() {
+                continue;
+            }
+            let name = o.snap().view.name.clone();
+            let r = self.edit(&o, "rename variables", by, |s, _| {
+                let mut sets = vec![];
+                let rep = crate::refs::follow(s, &mut sets, &rules, &text_param);
+                Ok((sets, rep))
+            });
+            if let Ok((rep, ..)) = r {
+                note("rewritten_expressions", rep.into_iter().map(|mut x| { x["doc"] = json!(name); x }).collect());
+            }
+        }
     }
 
     /// Writes the history key and signature of what named edge and face references found into the document, so that
@@ -808,6 +872,8 @@ impl Engine {
             placed = old.placed.clone();
         }
         let busy = d.busy.lock().keys().cloned().collect();
+        // measurements on the final geometry, so that parameters and requirements can use them (decisions/0026)
+        let scope = crate::measure::final_scope(&view, &results, scope);
         let s = Arc::new(Snap { rev, view, scope, results, placed, busy });
         *d.snap.write() = s.clone();
         self.emit(Event::Doc(d.id.clone()));
@@ -907,6 +973,9 @@ fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, Str
             }
         }
     }
+    if !c.measures.is_empty() {
+        h = fnv(crate::measure::def_text(c).as_bytes(), h);
+    }
     if !c.features.is_empty() {
         let text = serde_json::to_string(&c.features).unwrap_or_default();
         for (n, v) in &scope.vals {
@@ -921,7 +990,9 @@ fn def_key(c: &Component, scope: &Scope, plugins: &BTreeMap<String, (String, Str
 pub fn read_store(p: &Path, actor: &str) -> R<Store> {
     let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let v: Value = serde_json::from_str(&t).map_err(|e| format!("{} is not a Tenon document: {e}", p.display()))?;
-    Store::from_json(&v, actor)
+    let mut s = Store::from_json(&v, actor)?;
+    crate::sketch::hold_old_spline_poles(&mut s);
+    Ok(s)
 }
 
 pub fn write_atomic(p: &Path, data: &[u8]) -> R<()> {

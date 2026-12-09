@@ -62,12 +62,23 @@
 | [0021](0021-drawing-balloons-centerlines.md) | Позиции на чертеже нумеруются как в `bom`; осевые и выноски на слоях `CENTER`, `BALLOON` | proposed |
 | [0022](0022-solver-fallback-details.md) | Запасная цепочка решателя: алгоритмы, проверки геометрии (`ArcSense` по размаху), тексты ошибок | proposed |
 | [0023](0023-sketch-analysis-and-fix.md) | Проверка эскиза: `analysis` (открытые концы, `near`, почти H/V, вырожденные), `sketch_edit {fix}`, текст «no closed region» | proposed |
-| [0024](0024-document-units.md) | Единицы документа (`units`, `angle_units`, `decimals`, `doc_units`) меняют только окно; модель и инструменты в мм и градусах | proposed |
+| [0024](0024-expression-renames-and-sketch-dims.md) | Переименование переписывает выражения документа; размеры эскиза в выражениях как `s1.width` | proposed |
 | [0025](0025-orbit-pivot-and-pick-filter.md) | Вращение вокруг точки под курсором, центрирование средней кнопкой, фильтр выделения в диалогах по типу параметра | proposed |
-| [0026](0026-drawing-units-and-framed-fit.md) | Чертёж пишет размеры в единицах документа; «показать всё» вписывает модель в место, свободное от панелей; `hole_sizes` в `/api/app` | proposed |
+| [0026](0026-live-measurements.md) | Измерения — объекты документа: `type`, `of`, `m.<имя>` в выражениях, мерить до операции, состояние `lost` | proposed |
 | [0027](0027-drawing-sets-and-hole-positions.md) | Комплект чертежей (`drawing {set}`: сборка + лист на деталь, PDF многостраничный), ординатные координаты отверстий, формат A0 | proposed |
 | [0028](0028-drawing-sizes-once-from-datums.md) | Чертёж: каждое положение ребра детали один раз ординатой от базы на ось, надписи R и фасок; на сборке — где стоит каждая деталь; `ordinates` вместо `hole_positions` (заменяет п. 2 0027) | proposed |
 | [0029](0029-hole-patterns-on-drawings.md) | Отверстия паттерном на чертеже: первое отверстие и «4×25 (=100)», по окружности «EQS» и диаметр центров | proposed |
-| [0030](0030-hole-table-on-drawings.md) | Чертёж: россыпь больше 20 отверстий без паттерна идёт в таблицу отверстий (A1, B12…) над штампом | proposed |
+| [0030](0030-extrude-up-to-and-point-path-patterns.md) | Выдавливание `next`/`to_body` с `offset`; массивы `pattern_points` и `pattern_path`; импорт `UpToFirst` | proposed |
 | [0031](0031-automatic-detail-views.md) | Чертёж: мелкие элементы крупной детали — выносные виды B, C… в свободном углу (`details`), дуги из ломаных HLR | proposed |
-| [0032](0032-rounds-noted-once.md) | Чертёж: R и фаска 45° подписываются один раз на лист, число из граней модели; выноска сборки — в видимой части детали | proposed |
+| [0034](0034-constraint-active-and-block.md) | Ограничения: `active: false` (выключить, не удаляя) и `block` (элемент на месте, двигается с фигурой) | proposed |
+| [0038](0038-modeled-threads-and-taper-pipe.md) | Конические трубные резьбы NPT и R/Rc/Rp; моделируемая резьба `hole {modeled}` и операция `thread`; имена `.thread`, `.runout`, `.crest`, `.taper` | proposed |
+| [0042](0042-datum-attach-modes.md) | Плоскости, оси, точки: касательная, нормальная к кривой, через прямую и точку, нормаль к грани, точка на кривой, пересечение, центр масс | proposed |
+| [0046](0046-sketch-split-rotate-scale.md) | Эскиз: `split` с переносом ограничений, `rotate`/`scale` с копиями, `keep_corner` у скругления | proposed |
+| [0047](0047-ellipse-constraints.md) | Эллипс в ограничениях: `Curve2`, `OnCurve`, `AngleViaPoint`, дуга эллипса, `major_axis`/`minor_axis`/`focus`, `sketch_edit {ellipse_axes}` | proposed |
+| [0048](0048-bspline-free-poles.md) | B-сплайн с подвижными полюсами: `Curve2::BSpline`, `W = 16`, касание на конце, `free_poles` и `fix` у старых документов | proposed |
+| [0049](0049-sparse-solver-path.md) | Разреженный путь решателя от 60 переменных: шаг Холецким `faer`, ранг и группы своим разреженным исключением | proposed |
+| [0050](0050-sketch-intersection-refs.md) | Сечение тела плоскостью эскиза: `ref` с `mode: "intersection"`, кривые `e5.0`, `e5.1`… по центрам, `problem` у пропавшей кривой | proposed |
+| [0051](0051-document-units.md) | Единицы документа (`units`, `angle_units`, `decimals`, `doc_units`) меняют только окно; модель и инструменты в мм и градусах | proposed |
+| [0052](0052-drawing-units-and-framed-fit.md) | Чертёж пишет размеры в единицах документа; «показать всё» вписывает модель в место, свободное от панелей; `hole_sizes` в `/api/app` | proposed |
+| [0053](0053-hole-table-on-drawings.md) | Чертёж: россыпь больше 20 отверстий без паттерна идёт в таблицу отверстий (A1, B12…) над штампом | proposed |
+| [0054](0054-rounds-noted-once.md) | Чертёж: R и фаска 45° подписываются один раз на лист, число из граней модели; выноска сборки — в видимой части детали | proposed |

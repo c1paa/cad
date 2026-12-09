@@ -34,6 +34,8 @@ struct Fc<'a> {
     sheets: Vec<String>,
     /// per sketch label: constraint kinds that were not carried over, and how many
     lost: RefCell<BTreeMap<String, BTreeMap<String, usize>>>,
+    /// per sketch label: how many `Weight` constraints became the fixed weights of B-splines (decisions/0048)
+    weights: RefCell<BTreeMap<String, usize>>,
 }
 
 impl<'a> Obj<'a> {
@@ -98,6 +100,9 @@ impl Fc<'_> {
                 *all.entry(t.clone()).or_insert(0) += n;
             }
         }
+        for (k, n) in self.weights.borrow().iter() {
+            notes.push(format!("{k}: {n} weight constraints are kept as fixed weights of the B-splines"));
+        }
         all
     }
     fn get(&self, n: &str) -> Option<&Obj<'_>> {
@@ -157,7 +162,7 @@ pub fn import(e: &Arc<Engine>, d: &Arc<Doc>, path: &Path, by: &str, into: Option
             Some(Obj { name: n.into(), ty: o.attribute("type").unwrap_or("").into(), props: p })
         })
         .collect();
-    let mut fc = Fc { by: objs.iter().enumerate().map(|(i, o)| (o.name.clone(), i)).collect(), objs, files, params: vec![], sheets: vec![], lost: RefCell::default() };
+    let mut fc = Fc { by: objs.iter().enumerate().map(|(i, o)| (o.name.clone(), i)).collect(), objs, files, params: vec![], sheets: vec![], lost: RefCell::default(), weights: RefCell::default() };
     for o in fc.objs.iter().filter(|o| o.ty == "Spreadsheet::Sheet") {
         fc.sheets.push(o.name.clone());
         fc.sheets.push(o.label().to_string());
@@ -342,10 +347,18 @@ fn sketch(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build) -> R<String> {
             json!({"type": "arc", "c": p(cx, cy), "a": at(s), "b": at(e)})
         } else if let Some(c) = n("GeomPoint") {
             json!({"type": "point", "p": p(f(&c, "X"), f(&c, "Y"))})
-        } else if let Some(c) = n("Ellipse") {
+        } else if let Some(c) = n("Ellipse").or_else(|| n("ArcOfEllipse")) {
             let (cx, cy, a) = (f(&c, "CenterX"), f(&c, "CenterY"), f(&c, "AngleXU"));
-            let rx = f(&c, "MajorRadius");
-            json!({"type": "ellipse", "c": p(cx, cy), "m": p(cx + rx * a.cos(), cy + rx * a.sin()), "rb": round(f(&c, "MinorRadius"))})
+            let (rx, ry) = (f(&c, "MajorRadius"), f(&c, "MinorRadius"));
+            let mut v = json!({"type": "ellipse", "c": p(cx, cy), "m": p(cx + rx * a.cos(), cy + rx * a.sin()), "rb": round(ry)});
+            if c.has_tag_name("ArcOfEllipse") {
+                // eccentric angles from the major axis; seen from below the arc runs the other way, as for ArcOfCircle
+                let (s, e) = if f(&c, "NormalZ") < 0.0 { (-f(&c, "EndAngle"), -f(&c, "StartAngle")) } else { (f(&c, "StartAngle"), f(&c, "EndAngle")) };
+                let at = |t: f64| p(cx + rx * t.cos() * a.cos() - ry * t.sin() * a.sin(), cy + rx * t.cos() * a.sin() + ry * t.sin() * a.cos());
+                v["a"] = at(s);
+                v["b"] = at(e);
+            }
+            v
         } else if let Some(c) = n("BSplineCurve") {
             let poles: Vec<Value> = c.children().filter(|x| x.has_tag_name("Pole")).map(|x| p(f(&x, "X"), f(&x, "Y"))).collect();
             let w: Vec<f64> = c.children().filter(|x| x.has_tag_name("Pole")).map(|x| f(&x, "Weight")).collect();
@@ -408,6 +421,7 @@ fn external(fc: &Fc, obj: &str, sub: &str, r: &Replay, fr: &Frame) -> Option<(Va
 fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Option<(String, String)>], scope: &crate::expr::Scope) -> Items {
     let mut out: Items = vec![];
     let mut lost: BTreeMap<String, usize> = BTreeMap::new();
+    let mut weights = 0;
     let geo = |g: i64| -> Option<&(String, String)> {
         if g <= -3 {
             ext.get(usize::try_from(-g - 3).ok()?)?.as_ref()
@@ -441,9 +455,8 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
     for (i, c) in list.descendants().filter(|c| c.has_tag_name("Constrain")).enumerate() {
         let g = |k: &str| c.attribute(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
         let (f, fp, s, sp, t, tp) = (g("First") as i64, g("FirstPos") as i64, g("Second") as i64, g("SecondPos") as i64, g("Third") as i64, g("ThirdPos") as i64);
-        if c.attribute("IsActive") == Some("0") {
-            continue;
-        }
+        // switched off in FreeCAD: kept, but left out of the solve (decisions/0034)
+        let off = c.attribute("IsActive") == Some("0");
         let nm = c.attribute("Name").unwrap_or("");
         let val = |v: f64| -> Value {
             let idx = format!("Constraints[{i}]");
@@ -460,6 +473,9 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
                 return;
             };
             let mut x = json!({"type": ty, "of": of});
+            if off {
+                x["active"] = json!(false);
+            }
             if let Some(v) = v {
                 x["value"] = v;
                 if c.attribute("IsDriving") == Some("0") {
@@ -510,13 +526,33 @@ fn constraints(fc: &Fc, o: &Obj, list: Node, ids: &[(String, String)], ext: &[Op
             14 => {
                 if tp == 0 { push("symmetric", vec![pt(f, fp), pt(s, sp), cv(t)], None) } else { push("midpoint", vec![pt(t, tp), pt(f, fp), pt(s, sp)], None) }
             }
-            17 => push("fix", vec![cv(f)], None),
+            // Block: the whole entity stays where it is (Constraint.h, ConstraintType::Block = 17)
+            17 => push("block", vec![cv(f)], None),
+            // the inner ties of an ellipse or an arc of one: its axes and foci (Constraint.h, InternalAlignmentType;
+            // decisions/0047); a pole of a B-spline is the centre of a construction circle (BSplineControlPoint,
+            // decisions/0048); those of hyperbolas, parabolas and the knots of B-splines are not carried over
+            15 => match c.attribute("InternalAlignmentType").and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) {
+                1 => push("major_axis", vec![cv(f), cv(s)], None),
+                2 => push("minor_axis", vec![cv(f), cv(s)], None),
+                3 | 4 => push("focus", vec![pt(f, fp), cv(s)], None),
+                9 => {
+                    let k = c.attribute("InternalAlignmentIndex").and_then(|t| t.parse::<usize>().ok());
+                    let pole = cv(s).filter(|_| geo(s).is_some_and(|x| x.1 == "bspline")).zip(k).map(|(e, k)| format!("{e}.p{k}"));
+                    push("coincident", vec![pt(f, 3), pole], None)
+                }
+                _ => *lost.entry(kind_name(kind).to_string()).or_insert(0) += 1,
+            },
+            // the weight of a pole is the radius of its circle in FreeCAD; here weights are numbers of the spline
+            19 => weights += 1,
             18 => push("diameter", vec![cv(f)], Some(val(v))),
             0 => {}
             k => *lost.entry(kind_name(k).to_string()).or_insert(0) += 1,
         }
     }
     fc.lost.borrow_mut().insert(o.label().to_string(), lost);
+    if weights > 0 {
+        fc.weights.borrow_mut().insert(o.label().to_string(), weights);
+    }
     out
 }
 
@@ -600,6 +636,13 @@ fn subs(fc: &Fc, o: &Obj, p: &str, r: &Replay) -> R<Vec<Value>> {
         return Err("no edges or faces are given".into());
     }
     Ok(out)
+}
+
+/// FreeCAD's `Offset` of an extrusion up to a face stops short of it when positive; Tenon's `offset` goes past it.
+fn up_to_offset(o: &Obj, p: &mut Value) {
+    if let Some(x) = o.num("Offset").filter(|x| x.abs() > 1e-12) {
+        p["offset"] = json!(round(-x));
+    }
 }
 
 /// Axis or plane reference of a pattern.
@@ -707,6 +750,16 @@ fn design(fc: &Fc, o: &Obj, r: &mut Replay, b: &mut Build, made: &HashMap<String
                 (3, ..) => {
                     p["extent"] = json!("to");
                     p["to"] = json!(subs(fc, o, "UpToFace", r)?);
+                    up_to_offset(o, &mut p);
+                }
+                // UpToFirst: the same number in Pad and Pocket (decisions/0030)
+                (2, false, false) => {
+                    p["extent"] = json!("next");
+                    // a cut finds the material by itself; a pad going against the normal says so
+                    if rev && pad {
+                        p["reverse"] = json!(true);
+                    }
+                    up_to_offset(o, &mut p);
                 }
                 _ => return Err(format!("{ty} type {t} is not supported")),
             }

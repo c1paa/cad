@@ -19,7 +19,7 @@ const cur = signal<{ p: P; snap: any } | null>(null);
 const editing = signal<{ id: string | null; x: number; y: number; make?: any; value: string; dim?: "length" | "angle" } | null>(null);
 /** Numbers typed while a shape is drawn: field -> text, and which field the next digit goes to. */
 const typed = signal<{ v: Record<string, string>; i: number }>({ v: {}, i: 0 });
-const polySides = signal(6), patCount = signal(3), ringCount = signal(6);
+const polySides = signal(6), patCount = signal(3), ringCount = signal(6), keepCorner = signal(false);
 /** the constraint with a problem under the pointer: its whole group lights up, the one to remove stands out */
 const conHover = signal<string | null>(null);
 /** constraints that depend on the given one (the solver's groups) and which of them it suggests removing */
@@ -82,6 +82,7 @@ const CONS: Record<string, { n: number; curves?: boolean; hint: string }> = {
   midpoint: { n: 2, hint: "Pick a point and a line" },
   symmetric: { n: 3, hint: "Pick two points or curves, then the line of symmetry" },
   fix: { n: 1, hint: "Pick what to fix" },
+  block: { n: 1, curves: true, hint: "Pick what to block: it keeps its place and size, and moves only with its shape" },
 };
 export const isConstraintTool = (tool: string) => tool in CONS;
 const HINTS: Record<string, string[]> = {
@@ -91,7 +92,7 @@ const HINTS: Record<string, string[]> = {
   polygon: ["Pick the centre", "Pick a corner: the mouse turns the polygon"], polygonf: ["Pick the centre", "Pick the middle of a side: the mouse turns the polygon"],
   slot: ["Pick the first centre", "Pick the second centre", "Pick the width"], cslot: ["Pick the centre", "Pick an end", "Pick the width"], spline: ["Pick the first point", "Click on, Enter or double-click to finish"],
   spoint: ["Pick where it goes"], text: ["Pick where it goes"], sfillet: ["Pick two lines that share a corner"], schamfer: ["Pick two lines that share a corner"], extend: ["Click a line near the end to lengthen"],
-  trim: ["Click the piece to remove"], project: ["Pick an edge of the model"], dimension: ["Select geometry to dimension"],
+  trim: ["Click the piece to remove"], ssplit: ["Click a line, arc or circle where to split it"], srotate: ["Click the centre to rotate about"], sscale: ["Click the centre to scale from"], project: ["Pick an edge of the model"], sintersect: ["Pick the body to cut with the sketch plane"], dimension: ["Select geometry to dimension"],
   patl: ["Pick where the row starts", "Pick the distance between copies, Enter to repeat"], patc: ["Pick the centre: a point or the origin", "Click or press Enter to repeat"],
 };
 function stageHint(tool: string, n: number) {
@@ -105,7 +106,7 @@ export function setTool(tool: string) {
   pts.value = []; snaps.value = []; boxSel.value = null; noTyping();
   if (CONS[tool]) { hint.value = t(CONS[tool].hint); return; } // what is selected stays: it is the first pick
   hint.value = stageHint(tool, 0);
-  if (tool !== "select" && !tool.startsWith("pat")) skSel.value = [];
+  if (tool !== "select" && !tool.startsWith("pat") && tool !== "srotate" && tool !== "sscale") skSel.value = [];
 }
 
 /** Applies a constraint to what is selected. */
@@ -134,6 +135,7 @@ function constraintsFor(v: any, type: string, s: string[]): any[] {
   if (type === "hv") {
     c = s.length === 2 && s.every(isPt) ? [{ ...hv(v, s), of: s }] : s.filter(x => e(x)?.type === "line").map(x => { const p = e(x).points; return { type: Math.abs(p.a[0] - p.b[0]) > Math.abs(p.a[1] - p.b[1]) ? "horizontal" : "vertical", of: [x] }; });
   } else if (type === "fix") c = [{ type, of: s }];
+  else if (type === "block") c = [{ type, of: [...new Set(s.filter(x => x !== "o" && x !== "x" && x !== "y").map(x => x.split(".")[0]))] }];
   else if (type === "symmetric") c = [{ type, of: s.slice(0, 3) }];
   else if (type === "midpoint") { const p = s.find(isPt)!, l = s.find(x => x !== p)!; c = [{ type, of: [p, l] }]; }
   else c = type === "equal" || type === "parallel" || type === "perpendicular" || type === "collinear" ? [{ type, of: s }] : s.length > 2 ? s.slice(1).map(x => ({ type, of: [s[0], x] })) : [{ type, of: s }];
@@ -189,6 +191,12 @@ function segDist(p: P, a: P, b: P): [number, P] {
   return [dist(p, q), q];
 }
 
+/** A pole of a B-spline (`e5.p0`, ...): shown and picked only while the spline or one of its poles is selected (decisions/0048). */
+const isPole = (e: any, k: string) => e.type === "bspline" && /^p\d+$/.test(k);
+const polesShown = (e: any) => e.type === "bspline" && skSel.value.some(r => r === e.id || r.startsWith(`${e.id}.p`));
+/** The poles of a B-spline in their order. */
+const polesOf = (e: any): P[] => Object.keys(e.points).filter(k => isPole(e, k)).sort((a, b) => +a.slice(1) - +b.slice(1)).map(k => e.points[k]);
+
 /** Nearest thing to the pointer: a point first (with `mids`, also the middle of a line or an arc), then a curve. */
 function near(p: P, tol: number, skip?: string, curves = false, mids = false): any {
   const v = view();
@@ -197,7 +205,7 @@ function near(p: P, tol: number, skip?: string, curves = false, mids = false): a
   if (!curves) take(dist(p, [0, 0]), { ref: "o", p: [0, 0], pt: true });
   if (!curves) for (const e of v.entities) for (const [k, q] of Object.entries(e.points) as [string, P][]) {
     const ref = e.type === "point" ? e.id : `${e.id}.${k}`;
-    if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
+    if (ref !== skip && !(e.type === "spline" && (k === "a" || k === "b")) && !(isPole(e, k) && !polesShown(e)) && k !== "at" && k !== "m") take(dist(p, q), { ref, p: q, pt: true });
   }
   if (mids && !curves) for (const e of v.entities) { const m = midOf(e); if (m && e.id !== skip?.split(".")[0]) take(dist(p, m), { ref: e.id, p: m, mid: e.type }); }
   if (best) return best;
@@ -386,8 +394,9 @@ export function SketchLayer() {
     }
     cur.value = draw ? snapTo(e) : { p: xy(e), snap: pickAt(e) };
     if (tool === "project") S.hover.value = modelEdge(e);
+    if (tool === "sintersect") S.hover.value = modelEdge(e, x => x === "face" || x === "body");
   }
-  const modelEdge = (e: MouseEvent) => { const r = svg.current!.getBoundingClientRect(); return w.pick(e.clientX - r.left, e.clientY - r.top, x => x === "edge" || x === "vertex"); };
+  const modelEdge = (e: MouseEvent, ok: (x: string) => boolean = x => x === "edge" || x === "vertex") => { const r = svg.current!.getBoundingClientRect(); return w.pick(e.clientX - r.left, e.clientY - r.top, ok); };
   async function onUp(e: PointerEvent) {
     const d = down.current;
     down.current = null;
@@ -424,7 +433,7 @@ export function SketchLayer() {
       if (l.length < 2) { skSel.value = l; return; }
       skSel.value = [];
       // a dialog of our own: the native window has no prompt()
-      S.dialog.value = { kind: "ask", title: t("Fillet"), label: t("Radius"), value: "3", ok: (r: string) => r && edit({ fillet: [{ lines: l, r: isNaN(+r) ? r : +r }] }, t("Fillet")) };
+      S.dialog.value = { kind: "ask", title: t("Fillet"), label: t("Radius"), value: "3", check: t("Keep corner"), checked: keepCorner.value, ok: (r: string, k: boolean) => { keepCorner.value = k; return r && edit({ fillet: [{ lines: l, r: isNaN(+r) ? r : +r, ...(k ? { keep_corner: true } : {}) }] }, t("Fillet")); } };
       return;
     }
     if (tool === "schamfer") {
@@ -437,7 +446,19 @@ export function SketchLayer() {
     }
     if (tool === "extend" && s?.ent) { await edit({ extend: { entity: s.ref, at: R(p) } }, t("Extend")); return; }
     if (tool === "project") { const m = modelEdge(e); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: S.asRef(m), construction: false }] }, t("Project")); return; }
+    if (tool === "sintersect") { const m = modelEdge(e, x => x === "face" || x === "body"); S.hover.value = null; if (m) await edit({ add: [{ type: "ref", ref: m.body ?? S.asRef(m), mode: "intersection" }] }, t("Intersection with body")); return; }
     if (tool === "trim" && s?.ent) await edit({ trim: { entity: s.ref, at: R(p) } }, t("Trim"));
+    if (tool === "ssplit" && s?.ent) { if (["line", "arc", "circle"].includes(s.ent.type)) await edit({ split: { entity: s.ent.id, at: R(p) } }, t("Split")); return; }
+    if (tool === "srotate" || tool === "sscale") {
+      // the centre: a point under the pointer, or the place clicked; then the angle or factor from the keyboard
+      const l = entsOf(skSel.value), center = s && (s.ref.includes(".") || s.ref === "o" || s.ent?.type === "point") ? s.ref : R(p), rot = tool === "srotate";
+      if (!l.length) { setTool("select"); return; }
+      S.dialog.value = { kind: "ask", title: t(rot ? "Rotate" : "Scale"), label: t(rot ? "Angle" : "Factor"), value: rot ? "90" : "2", check: t("Copy"), checked: false, ok: async (x: string, copy: boolean) => {
+        if (!x) return;
+        const n = isNaN(+x) ? x : +x;
+        if (await edit({ [rot ? "rotate" : "scale"]: { entities: l, center, [rot ? "angle" : "factor"]: n, ...(copy ? { copy: true } : {}) } }, t(rot ? "Rotate" : "Scale"))) { skSel.value = []; setTool("select"); }
+      } };
+    }
   }
   /** What is selected by a box: dragged to the right, what lies wholly inside; to the left, whatever it touches. */
   function selectInBox(b: { a: [number, number]; b: [number, number] }, add: boolean) {
@@ -487,7 +508,7 @@ export function SketchLayer() {
         const n = b.next; b.next = null;
         // a whole shape is moved by how far the pointer went since the positions that are sent
         const g = n.ref.startsWith("g:"), to = g ? R([n.to[0] - b.gAt[0], n.to[1] - b.gAt[1]]) : n.to;
-        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; if (g) b.gAt = n.to; } if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
+        try { const r = await api.post("/api/solve", { doc: S.docId.value, sketch: k!.id, entities: ents, constraints: cns, drag: { point: n.ref, to } }); if (r.solved) { ents = { ...ents, ...r.store }; b.store = ents; if (g) b.gAt = n.to; } if (r.held) hint.value = t("Blocked: drag its whole shape, or disable the block"); if (down.current) live.value = { ...r, frame: f }; } catch { /* the next move tries again */ }
       }
       b.on = false;
     })();
@@ -581,7 +602,8 @@ export function SketchLayer() {
           const on = skSel.value.includes(e.id), hv = isHov(e), c = on ? C.sel : hv ? C.hov : e.external ? C.ext : e.construction ? C.cst : e.fixed ? C.def : C.free;
           return e.lines.map((l: P[]) => <path d={path(l)} fill="none" stroke={c} stroke-width={on ? 3 : hv ? 2.6 : 1.7} stroke-dasharray={e.construction ? "6 4" : undefined} stroke-linecap="round" />);
         })}
-        {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b"))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
+        {v.entities.filter(polesShown).map((e: any) => <path d={path(polesOf(e))} fill="none" stroke={C.cst} stroke-width="1.2" stroke-dasharray="4 3" />)}
+        {v.entities.flatMap((e: any) => (e.lines.length > 8 ? [] : Object.entries(e.points)).filter(([n]) => n !== "at" && !(e.type === "spline" && (n === "a" || n === "b")) && !(isPole(e, n) && !polesShown(e))).map(([n, p]: any) => { const ref = e.type === "point" ? e.id : `${e.id}.${n}`, q = at(p), on = skSel.value.includes(ref) || (e.type === "point" && skSel.value.includes(e.id)), hv = hovRef === ref; return <g>{(on || hv) && <circle cx={q[0]} cy={q[1]} r={on ? 9 : 8} fill={on ? C.sel : C.hov} fill-opacity=".3" />}<circle cx={q[0]} cy={q[1]} r={on || hv ? 5 : n === "c" ? 2 : 2.8} fill={on ? C.sel : hv ? C.hov : e.fixed ? C.def : C.free} stroke={on ? "var(--pane-solid)" : undefined} stroke-width="1.2" /></g>; }))}
         {(v.analysis?.open ?? []).map((e: any) => { const q = at(e.at); return <g class="skopen"><circle cx={q[0]} cy={q[1]} r="8" fill="none" stroke="var(--warn)" stroke-width="2" /><path d={`M${q[0] - 4} ${q[1] - 4}L${q[0] + 4} ${q[1] + 4}M${q[0] + 4} ${q[1] - 4}L${q[0] - 4} ${q[1] + 4}`} stroke="var(--warn)" stroke-width="1.6" /><title>{t("Open end") + " " + e.point}</title></g>; })}
         <circle cx={o[0]} cy={o[1]} r={hovRef === "o" || skSel.value.includes("o") ? 5 : 3.5} fill={skSel.value.includes("o") ? C.sel : "var(--pane-solid)"} stroke="var(--text)" stroke-width="1.4" />
         {v.constraints.map((c: any) => <Dim c={c} v={v} at={at} scale={w.scale} places={places} />)}
@@ -609,7 +631,29 @@ function snapCue(s: any): { glyph: string; text: string } | null {
   return null;
 }
 
-const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓" };
+const GLYPH: Record<string, string> = { horizontal: "—", vertical: "|", parallel: "∥", perpendicular: "⊥", tangent: "⌒", equal: "=", concentric: "◎", midpoint: "△", symmetric: "⋈", collinear: "⟍", fix: "⚓", block: "" };
+/** A switched-off constraint (`active: false`) is drawn grey and dashed: kept, but left out of the solve. */
+const OFF = "#8f98a8";
+/** Switches a constraint off without removing it, or back on (null removes the field: on is the default). */
+export async function toggleActive(id: string) {
+  const c = view()?.constraints.find((x: any) => x.id === id);
+  if (!c) return;
+  await edit({ set: { [id]: { active: c.active === false ? null : false } } }, t(c.active === false ? "Enable constraint" : "Disable constraint"));
+}
+/** The menu of a constraint: switch it off or on, or delete it. */
+function conMenu(ev: MouseEvent, c: any) {
+  ev.preventDefault(); ev.stopPropagation();
+  skSel.value = [c.id];
+  S.menu.value = { x: ev.clientX, y: ev.clientY, items: [
+    { label: t(c.active === false ? "Enable" : "Disable"), icon: c.active === false ? "eye" : "eyeoff", run: () => toggleActive(c.id) },
+    { label: t("Delete"), icon: "close", run: () => { skSel.value = []; edit({ remove: [c.id] }, t("Delete")); } },
+  ] };
+}
+/** A padlock drawn on a blocked entity. */
+function Lock({ q, col, sel }: { q: P; col: string; sel: boolean }) {
+  const [x, y] = [q[0] + 8, q[1] + 6];
+  return <g><path d={`M${x} ${y + 4}h9v7h-${9}z`} fill={sel ? "#ff8a1f" : col} fill-opacity=".85" /><path d={`M${x + 1.8} ${y + 4}v-2.2a2.7 2.7 0 015.4 0v2.2`} fill="none" stroke={sel ? "#ff8a1f" : col} stroke-width="1.5" /></g>;
+}
 
 // ---- dimensions: drawn as on a drawing, with extension lines and arrows, and dragged to where they read best
 let dimGrab: { id: string; x: number; y: number; moved: boolean } | null = null;
@@ -641,7 +685,9 @@ async function dimUp(ev: PointerEvent) {
 function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) => P; scale: number; ghost?: boolean; places?: Map<string, P> }) {
   const e = (id: string) => v.entities.find((x: any) => x.id === id), bad = c.problem && !c.problem.startsWith("redundant");
   const hg = conHover.value ? linked(v, conHover.value) : null, inG = !ghost && !!hg?.ids.has(c.id), pick = inG && hg!.pick.has(c.id);
-  const col = pick ? "var(--err)" : inG ? "#5aa9ff" : bad ? "var(--err)" : c.problem ? "var(--warn)" : "var(--dim)";
+  const off = c.active === false && !ghost;
+  const col = pick ? "var(--err)" : inG ? "#5aa9ff" : bad ? "var(--err)" : c.problem ? "var(--warn)" : off ? OFF : "var(--dim)";
+  const dash = off ? "4 3" : undefined, menuOf = ghost ? {} : { onContextMenu: (ev: MouseEvent) => conMenu(ev, c) };
   const hover = c.problem && !ghost ? { onPointerEnter: () => (conHover.value = c.id), onPointerLeave: () => { if (conHover.value === c.id) conHover.value = null; } } : {};
   const of: string[] = c.of, en = of.map(x => e(x.split(".")[0]));
   if (c.hidden || of.some((x, i) => x !== "o" && x !== "x" && x !== "y" && !en[i])) return null;
@@ -649,15 +695,17 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
   const isDim = ["distance", "distance_x", "distance_y", "radius", "diameter", "angle"].includes(c.type);
   if (!isDim) {
     const g = GLYPH[c.type];
-    if (!g) return null;
-    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : 0.75} font-weight={inG ? 700 : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{c.problem && <title>{c.problem}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
+    if (g == null) return null;
+    const tip = (c.problem ?? "") + (off ? (c.problem ? " · " : "") + t("switched off: right-click to enable") : "");
+    if (c.type === "block") return <g style={{ cursor: "pointer", pointerEvents: "auto", opacity: off ? 0.55 : 1 }} {...hover} {...menuOf} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{tip && <title>{tip}</title>}{of.slice(0, 4).map(r => <Lock q={at(mid(r))} col={col} sel={skSel.value.includes(c.id)} />)}</g>;
+    return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : off ? 0.55 : 0.75} font-weight={inG ? 700 : undefined} text-decoration={off ? "line-through" : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} {...menuOf} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{tip && <title>{tip}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
   const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
   const val = c.value == null ? "?" : c.type === "angle" ? angTxt(c.value).replace("°", "") : lenTxt(c.value), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
-  const off = 26 * scale;
+  const gap = 26 * scale;
   let segs: P[][] = [], ext: P[][] = [], arrows: [P, P][] = [], lab: P, shown = val;
   if (c.type === "radius" || c.type === "diameter") {
-    const x = en[0], ctr: P = x.points.c, r = dist(x.lines[0][0], ctr), m: P = here ?? [ctr[0] + (r + off) * 0.72, ctr[1] + (r + off) * 0.72];
+    const x = en[0], ctr: P = x.points.c, r = dist(x.lines[0][0], ctr), m: P = here ?? [ctr[0] + (r + gap) * 0.72, ctr[1] + (r + gap) * 0.72];
     const u = unit(sub(m, ctr)), out = dist(ctr, m) > r, edge = addp(ctr, mulp(u, r));
     if (c.type === "diameter") { const far = sub(ctr, mulp(u, r)); segs = [[far, out ? m : edge]]; arrows = [[edge, far], [far, edge]]; }
     else { segs = [[ctr, out ? m : edge]]; arrows = [[edge, ctr]]; }
@@ -666,14 +714,14 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     const ray = (r: string): Ray | null => (r === "x" ? AXIS_X : en[of.indexOf(r)]?.type === "line" ? rayOf(en[of.indexOf(r)]) : null);
     const a = ray(of[0]), b = of[1] ? ray(of[1]) : AXIS_X, V = a && b ? meetRays(a, b) : null;
     if (a && b && V) {
-      const bis = unit(addp(a.d, mulp(b.d, a.d[0] * b.d[0] + a.d[1] * b.d[1] >= 0 ? 1 : -1))), rho0 = Math.max(off * 1.6, 12 * scale);
+      const bis = unit(addp(a.d, mulp(b.d, a.d[0] * b.d[0] + a.d[1] * b.d[1] >= 0 ? 1 : -1))), rho0 = Math.max(gap * 1.6, 12 * scale);
       const place: P = here ?? addp(V, mulp(bis, rho0)), sec = angleSector(a, b, place)!, rho = Math.max(dist(V, place), 10 * scale);
       const arc = arcPts(V, rho, sec.t0, sec.t1, 28);
       segs = [arc]; arrows = [[arc[0], arc[3]], [arc[28], arc[25]]]; lab = here ?? polar(V, rho, (sec.t0 + sec.t1) / 2);
       // the lines are carried to the arc where they stop short of it
       ext = [sec.t0, sec.t1].map(t0 => [V, polar(V, rho, t0)] as P[]).filter(l => !of.every(r => { const x = e(r); return x && x.lines[0] && x.lines[0].some((q: P) => dist(q, l[1]) < rho * 0.05 || dist(V, q) > rho * 0.9); }));
       if (ghost) shown = angTxt(sec.deg).replace("°", "");
-    } else { lab = here ?? [mid(of[0])[0] + off * 0.6, mid(of[0])[1] + off * 0.6]; segs = [[mid(of[0]), lab]]; }
+    } else { lab = here ?? [mid(of[0])[0] + gap * 0.6, mid(of[0])[1] + gap * 0.6]; segs = [[mid(of[0]), lab]]; }
   } else {
     const L = of.map((r, i) => (r === "x" || r === "y" ? null : !r.includes(".") && en[i]?.type === "line" ? en[i] : null));
     let p: P, q: P;
@@ -696,7 +744,7 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     const sg = (m[0] - cx) * n[0] + (m[1] - cy) * n[1] >= 0 ? 1 : -1;
     // and clear of that shape, so a dimension from the origin does not run through it
     const side = mine.map((z: P) => (z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]), clear = sg > 0 ? Math.max(0, ...side) : -Math.min(0, ...side);
-    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * (clear + off * (of.some(r => r === "o" || r === "x" || r === "y") ? 2 : 1));
+    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * (clear + gap * (of.some(r => r === "o" || r === "x" || r === "y") ? 2 : 1));
     const pr = (z: P): P => { const k = h - ((z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]); return [z[0] + n[0] * k, z[1] + n[1] * k]; };
     const a = pr(p), b = pr(q), A = at(a), B = at(b), tight = Math.hypot(A[0] - B[0], A[1] - B[1]) < 34, u = unit(sub(b, a)), k = 13 * scale;
     // room for the arrows: inside the extension lines, or outside pointing in when it is tight
@@ -705,18 +753,18 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     ext = [[p, a], [q, b]].map(([s, z]) => [s, addp(z, mulp(unit(sub(z, s)), 3 * scale))] as P[]);
     lab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   }
-  const txt = expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" && U.angUnit() === "deg" ? "°" : "");
+  const txt = (off ? "(" : "") + expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" && U.angUnit() === "deg" ? "°" : "") + (off ? ")" : "");
   const Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, kc = ghost ? "var(--accent)" : on ? "#ff8a1f" : col;
   const arrow = ([tip, from]: [P, P]) => {
     const T = at(tip), F = at(from), d = Math.hypot(T[0] - F[0], T[1] - F[1]) || 1, ux = (T[0] - F[0]) / d, uy = (T[1] - F[1]) / d, L = 9.5, Wd = 3.2;
     return <path d={`M${T[0]} ${T[1]}L${T[0] - ux * L - uy * Wd} ${T[1] - uy * L + ux * Wd}L${T[0] - ux * L + uy * Wd} ${T[1] - uy * L - ux * Wd}Z`} fill={kc} fill-opacity=".9" />;
   };
   return (
-    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], dim: c.type === "angle" ? "angle" : "length", value: typeof c.expr === "number" ? String(+U.toUnit(c.expr, c.type === "angle" ? "angle" : "length").toFixed(Math.max(U.decimals(), 3))) : String(c.expr ?? "") }; }}>
-      {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" />)}
-      {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" fill="none" /></>)}
+    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} {...menuOf} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], dim: c.type === "angle" ? "angle" : "length", value: typeof c.expr === "number" ? String(+U.toUnit(c.expr, c.type === "angle" ? "angle" : "length").toFixed(Math.max(U.decimals(), 3))) : String(c.expr ?? "") }; }}>
+      {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" stroke-dasharray={dash} />)}
+      {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" stroke-dasharray={dash} fill="none" /></>)}
       {arrows.map(arrow)}
-      {c.problem && !ghost && <title>{c.problem}</title>}
+      {(c.problem || off) && !ghost && <title>{(c.problem ?? "") + (off ? (c.problem ? " · " : "") + t("switched off: right-click to enable") : "")}</title>}
       <rect x={Q[0] - w / 2} y={Q[1] - 9} width={w} height="18" rx="4" fill="var(--pane-solid)" fill-opacity=".92" stroke={kc} stroke-opacity={on || ghost || inG ? 1 : 0.25} stroke-width={pick ? 2.5 : inG ? 1.6 : 1} />
       <text x={Q[0]} y={Q[1] + 4.2} text-anchor="middle" fill={kc}>{txt}</text>
     </g>
@@ -767,6 +815,12 @@ export async function mirrorSel() {
   if (await edit({ mirror: { entities: l, about: last } }, t("Mirror"))) skSel.value = [];
 }
 /** Copies of the selected curves at a distance that becomes a dimension. */
+/** Rotate or scale what is selected: the next click picks the centre. */
+export function moveSel(tool: "srotate" | "sscale") {
+  if (!entsOf(skSel.value).length) { S.toast(t("Select what to rotate or scale first")); return; }
+  setTool(tool);
+}
+
 export function offsetSel() {
   const l = entsOf(skSel.value);
   if (!l.length) { S.toast(t("Select lines, arcs or circles")); return; }

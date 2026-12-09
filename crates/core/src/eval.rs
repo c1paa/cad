@@ -158,7 +158,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
     let mut status = vec![];
     let mut bodies_key = 7u64;
     let mut ref_keys: Vec<(String, String, u64)> = vec![]; // id, name, key of sketches and datums
-    for f in &comp.features {
+    for (at, f) in comp.features.iter().enumerate() {
         st.names.insert(f.id.clone(), f.name.clone());
         if f.suppressed {
             status.push(FeatStatus { id: f.id.clone(), state: "suppressed", messages: vec![], ms: 0.0, cached: true, affected: None, pins: vec![] });
@@ -170,6 +170,34 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        // measurements in its expressions, measured on the state just before it (decisions/0026)
+        let local = {
+            let mut s = vec![];
+            f.p.values().for_each(|v| strings(v, &mut s));
+            f.ents.iter().for_each(|v| strings(&v.1, &mut s));
+            f.cons.iter().for_each(|v| strings(&v.1, &mut s));
+            crate::measure::scope_for(comp, at, &s, &st, scope)
+        };
+        let local = match local {
+            None => None,
+            Some(Ok(s)) => Some(s),
+            Some(Err(e)) => {
+                status.push(FeatStatus { id: f.id.clone(), state: "error", messages: vec![e], ms: 0.0, cached: false, affected: None, pins: vec![] });
+                if upto == Some(f.id.as_str()) {
+                    break;
+                }
+                continue;
+            }
+        };
+        let scope = local.as_ref().unwrap_or(scope);
+        let lcx;
+        let cx = match &local {
+            Some(s) => {
+                lcx = Ctx { scope: s, blobs, plugins, depth: 0 };
+                &lcx
+            }
+            None => &cx,
+        };
         let mut key = own_key(f, scope, plugins);
         let text = {
             let mut s = vec![];
@@ -212,7 +240,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
             None => {
                 let t = std::time::Instant::now();
                 let mut work = st.clone();
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| feature::run(&mut work, f, &cx))).unwrap_or_else(|_| Err("internal error while computing this feature".into()));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| feature::run(&mut work, f, cx))).unwrap_or_else(|_| Err("internal error while computing this feature".into()));
                 let pins = work.refs.take_pins();
                 let (out, warn) = match r {
                     Ok(w) => {
