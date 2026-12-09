@@ -21,7 +21,7 @@ pub const PROFILES: &[(&str, &[&str])] = &[
     ("cam", &["cam"]),
     ("strength", &["analyze", "jobs"]),
     ("drawing", &["drawing", "compare"]),
-    ("team", &["share", "branch", "version", "history", "comment", "doc_save", "doc_close", "doc_copy", "doc_merge"]),
+    ("team", &["share", "branch", "version", "history", "comment", "doc_save", "doc_units", "doc_close", "doc_copy", "doc_merge"]),
     ("import", &["import_file", "recognize_features", "catalog", "plugin_list", "plugin_save"]),
 ];
 pub const DEFAULT_PROFILE: &str = "model";

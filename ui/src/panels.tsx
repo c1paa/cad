@@ -12,6 +12,7 @@ import * as Lesson from "./lesson";
 import { filterOf } from "./pickfilter";
 import * as S from "./store";
 import * as Studio from "./studio";
+import * as U from "./units";
 import type { Comp, Feature, Sel } from "./store";
 import { camTick, THREE, Viewport } from "./viewport";
 
@@ -66,18 +67,21 @@ function bar(): Record<string, [string, Act[], number][]> {
       ["Modify", [F("offset_face", "q"), F("fillet", "f"), F("chamfer"), F("hole", "h"), F("shell"), F("draft"), F("combine"), F("split"), F("move"), F("scale"), F("delete_face"), F("delete_body")], 5],
       ["Pattern", [F("mirror"), F("pattern_linear"), F("pattern_circular")], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
-      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize), A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p")], 2],
+      ["Insert", [A("library", "Library", "library", () => (S.dialog.value = { kind: "library" })), A("import", "Import", "import", S.importInto), A("recognize", "Recognize Features", "recognize", recognize)], 2],
+      DOCUMENT(),
     ],
     Surfaces: [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("surface_extrude"), F("surface_revolve"), F("surface_loft"), F("patch")], 5],
       ["Modify", [F("trim_surface"), F("extend_surface"), F("offset_surface"), F("stitch"), F("thicken")], 5],
       ["Analysis", [A("zebra", "Zebra", "zebra", () => look("zebra")), A("curvature", "Curvature", "curvature", () => look("curvature")), A("continuity", "Continuity", "continuity", continuity)], 3],
       ["Construct", [F("plane"), F("axis"), F("point")], 3],
+      DOCUMENT(),
     ],
     "Sheet Metal": [
       ["Create", [A("newsketch", "Sketch", "sketch", C.startSketch, "k"), F("sheet_metal"), F("flange")], 3],
       ["Modify", [F("hole", "h"), F("chamfer"), F("split"), F("mirror")], 4],
       ["Flat Pattern", [A("flat", "Flat Pattern", "flat", flatPattern)], 1],
+      DOCUMENT(),
     ],
     Assemble: [
       ["Create", [A("component", "New Component", "component", newComponent), A("instance", "Insert Instance", "instance", () => (S.dialog.value = { kind: "instance" })), A("library", "Library", "library", () => (S.dialog.value = { kind: "library" }))], 3],
@@ -115,6 +119,11 @@ function bar(): Record<string, [string, Act[], number][]> {
   };
 }
 
+/** The last group of the modelling tabs: the document's parameters and its units. */
+const DOCUMENT = (): [string, Act[], number] => ["Document", [
+  A("params", "Parameters", "params", () => (S.dialog.value = { kind: "params" }), "p"),
+  A("units", "Units", "dimension", () => (S.dialog.value = { kind: "units" })),
+], 2];
 async function newComponent() {
   const r = await S.run("component_add", { name: t("Part"), parent: S.active.value.comp });
   if (r) { await S.refresh(); C.activate(r.component, S.active.value.path ? S.active.value.path + "/" + r.instance : r.instance); }
@@ -313,13 +322,14 @@ export function TopBar() {
         ))}
       </Tabs>
       <div class="drag" />
-      {d && <button class="chip command-search" title={t("Search commands")} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={16} /><span>{t("Search commands")}</span></button>}
       {d && d.may !== "edit" && <button class="chip" style={{ color: "var(--accent)" }} title={lang.value === "ru" ? "Сделать свою копию, чтобы править" : "Make a copy of your own to change it"} onClick={async () => { const r = await S.run("doc_copy"); if (r) { await S.loadState(); S.show(r.doc); } }}><Icon n="eye" size={16} />{lang.value === "ru" ? (d.may === "view" ? "Только просмотр · сделать копию" : "Можно комментировать · сделать копию") : d.may === "view" ? "View only · make a copy" : "Comments only · make a copy"}</button>}
       {!S.online.value && <span class="chip" style={{ color: "var(--err)" }}>{t("offline")}</span>}
       {(S.busy.value > 0 || (d?.busy.length ?? 0) > 0) && <span class="spin" title={t("computing")} />}
       {ppl.map(p => <Ava n={p.name} color={p.color} />)}
       <button class={"chip" + (ai.length ? " live" : "")} onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={16} />{ai.length ? ai.join(", ") : t("Agents")}</button>
       <button class="chip" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={16} />{t("Share")}</button>
+      {/* a small button by History and Settings: the field took a quarter of the bar; ⌘K and S open it too */}
+      {d && <button class="ib command-search" title={t("Search commands") + "  (⌘K)"} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={17} /></button>}
       <button class="ib" title={t("History")} aria-label={t("History")} onClick={() => (S.dialog.value = { kind: "history" })}><Icon n="history" size={17} /></button>
       <button class="ib" title={t("Settings")} aria-label={t("Settings")} onClick={() => (S.dialog.value = { kind: "settings" })}><Icon n="gear" size={17} /></button>
     </div>
@@ -336,6 +346,8 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
       <div class="tree-indent" style={{ "--tree-depth": pad ?? d }}>
         <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} data-row={icon} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
           {sub ? <button type="button" class={"tw" + (isOpen ? " open" : "")} aria-expanded={isOpen} aria-label={name} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}><Icon n="chev" size={11} /></button> : <span class="tw" aria-hidden="true" />}
+          {/* the eye keeps its column on every row, so names line up */}
+          {!onEye && <span class="ey" aria-hidden="true" />}
           {onEye && <button class={"ey" + (eye ? "" : " off")} title={t(eye ? "Hide" : "Show")} aria-label={eye ? t("Hide") : t("Show")} onDblClick={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onEye(); }}><Icon n={eye ? "eye" : "eyeoff"} size={14} /></button>}
           <span class="ic"><Icon n={icon} size={16} /></span>
           {color && <span class="sw" style={{ background: color }} />}
@@ -474,10 +486,6 @@ const showNamedView = (direction: S.V3, up: S.V3) => C.vp.value?.look(direction,
 function DocumentRows() {
   const id = S.doc.value!.id;
   return <>
-    <Row d={1} k={id + ":doc-settings"} icon="gear" name={t("Document Settings")} sub={() => <>
-      <Row d={2} k={id + ":units"} icon="dimension" name={t("Units: mm")} />
-      <Row d={2} k={id + ":params"} icon="params" name={t("Parameters")} onClick={() => (S.dialog.value = { kind: "params" })} />
-    </>} />
     <Row d={1} k={id + ":named-views"} icon="folder" name={t("Named Views")} shut sub={() => namedViews.map(([name, direction, up]) =>
       <div class="tree-indent" style={{ "--tree-depth": 2 }} key={name}><button type="button" class="ti tree-view" onClick={() => showNamedView(direction, up)}><Icon n="box" size={15} />{t(name)}</button></div>
     )} />
@@ -721,10 +729,11 @@ export function Nav() {
 }
 
 // ---------------------------------------------------------------- command dialogs
-export function Expr({ v, set, bad }: { v: any; set: (v: any) => void; bad?: boolean }) {
-  const r = useRef<HTMLInputElement>(null), txt = v == null ? "" : String(v);
+/** A field for a number or an expression. With dim, bare numbers are read and shown in the units of the document. */
+export function Expr({ v, set, bad, dim }: { v: any; set: (v: any) => void; bad?: boolean; dim?: U.Dim }) {
+  const r = useRef<HTMLInputElement>(null), txt = U.shown(v, dim);
   useEffect(() => { if (r.current && document.activeElement !== r.current) r.current.value = txt; }, [txt]);
-  const val = () => { const s = r.current!.value.trim(); return s === "" ? null : isNaN(+s) ? s : +s; };
+  const val = () => U.typed(r.current!.value, dim);
   return <input ref={r} class={bad ? "bad" : ""} defaultValue={txt} list="params" onInput={() => set(val())} onKeyDown={e => {
     if (e.key === "Enter") { e.preventDefault(); C.accept(); }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") { const m = /^(-?[\d.]+)(.*)$/.exec(r.current!.value); if (m) { e.preventDefault(); const n = +(+m[1] + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1)).toFixed(4); r.current!.value = n + m[2]; set(val()); } }
@@ -752,12 +761,12 @@ function Field({ p, c }: { p: any; c: any }) {
   if (c.type === "hole" && p.name === "at") {
     const l: any[] = Array.isArray(v) ? v : [];
     el = typeof v === "string" ? <div class="pickf"><span class="tok"><span>{names(v)}</span><button onClick={() => set(null)}><Icon n="close" size={11} /></button></span></div> : (
-      <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}><Expr v={q[0]} set={x => set(l.map((z, k) => (k === i ? [x ?? 0, z[1]] : z)))} /><Expr v={q[1]} set={x => set(l.map((z, k) => (k === i ? [z[0], x ?? 0] : z)))} /><button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} onClick={() => set(l.length > 1 ? l.filter((_, k) => k !== i) : null)}><Icon n="close" size={11} /></button></div>)}{!l.length && <span style={{ color: "var(--dim)" }}>{t("Select")}…</span>}</div>
+      <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}><Expr dim="length" v={q[0]} set={x => set(l.map((z, k) => (k === i ? [x ?? 0, z[1]] : z)))} /><Expr dim="length" v={q[1]} set={x => set(l.map((z, k) => (k === i ? [z[0], x ?? 0] : z)))} /><button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} onClick={() => set(l.length > 1 ? l.filter((_, k) => k !== i) : null)}><Icon n="close" size={11} /></button></div>)}{!l.length && <span style={{ color: "var(--dim)" }}>{t("Select")}…</span>}</div>
     );
   } else if (c.type === "pipe" && p.name === "points") {
     const l: any[] = Array.isArray(v) ? v : [];
     const put = (i: number, j: number, x: any) => set(l.map((z, k) => (k === i ? z.map((w: any, m: number) => (m === j ? x ?? 0 : w)) : z)));
-    el = <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}>{[0, 1, 2].map(j => <Expr v={q[j]} set={x => put(i, j, x)} />)}<button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} disabled={l.length <= 2} onClick={() => set(l.filter((_, k) => k !== i))}><Icon n="close" size={11} /></button></div>)}
+    el = <div style={{ display: "grid", gap: "4px" }}>{l.map((q, i) => <div class="row" style={{ gap: "4px" }}>{[0, 1, 2].map(j => <Expr dim="length" v={q[j]} set={x => put(i, j, x)} />)}<button class="ib" style={{ width: "20px", height: "20px" }} aria-label={t("Delete")} disabled={l.length <= 2} onClick={() => set(l.filter((_, k) => k !== i))}><Icon n="close" size={11} /></button></div>)}
       <button class="btn" onClick={() => { const a = l[l.length - 1] ?? [0, 0, 0], b = l[l.length - 2] ?? [0, 0, 0], n = (x: any) => (typeof x === "number" ? x : 0); set([...l, [0, 1, 2].map(k => n(a[k]) + (n(a[k]) - n(b[k]) || (k === 2 ? 50 : 0)))]); }}>{t("Add point")}</button></div>;
   } else if (C.isPick(p)) {
     const l = v == null ? [] : Array.isArray(v) ? v : [v], many = l.length > 3, on = c.field === p.name;
@@ -795,14 +804,14 @@ function Field({ p, c }: { p: any; c: any }) {
     el = icon ? <div class="extent-indicator"><Icon n={icon} size={20} />{options}</div> : options;
   }
   else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
-  else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
+  else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr dim="length" v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
   else if (p.name === "screw") {
     const series = c.values.series ?? seriesOf(v), sizes: string[] = p.sizes?.[series] ?? [];
     el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{v && !sizes.includes(v) && <option>{v}</option>}{sizes.map(o => <option>{o}</option>)}</select>;
   }
   else if (p.name === "plugin") el = <select value={v ?? ""} onChange={e => C.change({ plugin: e.currentTarget.value, args: {} })}><option value="" />{Object.values(S.doc.value!.plugins).map((x: any) => <option value={x.name}>{x.label}</option>)}</select>;
   else if (p.name === "args") return <Args c={c} />;
-  else el = <Expr v={v ?? (p.default !== undefined && p.type !== "any" ? p.default : null)} set={set} />;
+  else el = <Expr dim={p.type === "length" || p.type === "angle" ? p.type : undefined} v={v ?? (p.default !== undefined && p.type !== "any" ? p.default : null)} set={set} />;
   return <div class={"fld" + (p.name === "op" ? " wide-choice" : "")} title={p.doc}><label>{t(p.label)}{p.required ? "" : ""}</label>{el}</div>;
 }
 export function ArgFields({ meta, v, set }: { meta: any; v: any; set: (v: any) => void }) {
@@ -858,9 +867,11 @@ export function CommandPanel() {
     );
   }
   if (c.kind === "measure") {
-    const m = S.measured.value, row = (l: string, v: any) => v != null && <tr><td>{l}</td><td class="n"><b>{Array.isArray(v) ? v.map((x: number) => num(x)).join(", ") : typeof v === "number" ? num(v) : v}</b></td></tr>;
-    const one = (x: any) => x && <>{row(t("Length"), x.length)}{row(t("Diameter"), x.diameter)}{row(t("Area"), x.area)}{row(t("Centre"), x.center ?? x.at)}</>;
-    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Select")}…</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle)}</> : one(m)}</tbody></table>}</div></div>;
+    // lengths and angles in the document's units; the measure tool answers in mm and degrees
+    const L = (x: number) => num(U.toUnit(x), U.decimals());
+    const row = (l: string, v: any, f: (x: number) => string = x => U.fmt(x)) => v != null && <tr><td>{l}</td><td class="n"><b>{Array.isArray(v) ? v.map(L).join(", ") + " " + U.lenUnit() : typeof v === "number" ? f(v) : v}</b></td></tr>;
+    const m = S.measured.value, one = (x: any) => x && <>{row(t("Length"), x.length)}{row(t("Diameter"), x.diameter)}{row(t("Area"), x.area, a => U.fmtPow(a, 2))}{row(t("Centre"), x.center ?? x.at)}</>;
+    return <div class="pane dlg">{head(t("Measure"), "measure")}<div class="body">{!m ? <span style={{ color: "var(--dim)" }}>{t("Select")}…</span> : <table><tbody>{m.distance != null ? <>{row(t("Distance"), m.distance)}{row("X Y Z", m.between_centers?.delta)}{row(t("Centre"), m.between_centers?.distance)}{row(t("Angle"), m.angle, a => U.fmt(a, "angle"))}</> : one(m)}</tbody></table>}</div></div>;
   }
   return null;
 }
@@ -1268,7 +1279,23 @@ function Props() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("measure", { component: S.active.value.comp }).then(r => (m.value = r)); }, []);
   const r = m.value, f = (l: string, v: any) => v != null && <tr><td>{l}</td><td class="n"><b>{v}</b></td></tr>;
-  return <Win title={t("Properties")}>{r && <table><tbody>{f(t("Size"), r.size.map((x: number) => num(x, 2)).join(" × ") + " mm")}{f(t("Volume"), num(r.volume_mm3 / 1000) + " cm³")}{f(t("Area"), num(r.area_mm2 / 100) + " cm²")}{f(t("Mass"), r.mass_g != null ? num(r.mass_g, 1) + " g" : "—")}{f(t("Centre of mass"), r.center_of_mass.map((x: number) => num(x, 2)).join(", "))}</tbody></table>}{r?.mass_hint && <p>{r.mass_hint}</p>}</Win>;
+  return <Win title={t("Properties")}>{r && <table><tbody>{f(t("Size"), r.size.map((x: number) => num(U.toUnit(x), U.decimals())).join(" × ") + " " + U.lenUnit())}{f(t("Volume"), U.lenUnit() === "mm" ? num(r.volume_mm3 / 1000) + " cm³" : U.fmtPow(r.volume_mm3, 3, 3))}{f(t("Area"), U.lenUnit() === "mm" ? num(r.area_mm2 / 100) + " cm²" : U.fmtPow(r.area_mm2, 2, 3))}{f(t("Mass"), r.mass_g != null ? num(r.mass_g, 1) + " g" : "—")}{f(t("Centre of mass"), r.center_of_mass.map((x: number) => num(U.toUnit(x), U.decimals())).join(", "))}</tbody></table>}{r?.mass_hint && <p>{r.mass_hint}</p>}</Win>;
+}
+/** Units of the document, as in other CAD: what the window shows and what a bare number means. Geometry stays in mm. */
+function Units() {
+  const d = S.doc.value!, ru = lang.value === "ru";
+  const put = (x: any) => S.run("doc_units", x);
+  const names: Record<string, string> = ru ? { mm: "Миллиметр", cm: "Сантиметр", m: "Метр", in: "Дюйм", ft: "Фут", deg: "Градус", rad: "Радиан" } : { mm: "Millimetre", cm: "Centimetre", m: "Metre", in: "Inch", ft: "Foot", deg: "Degree", rad: "Radian" };
+  const row = (label: string, el: any) => <div class="fld"><label>{label}</label>{el}</div>;
+  return <Win title={t("Units")} foot={<button class="btn pri" onClick={() => (S.dialog.value = null)}>{t("Done")}</button>}>
+    {row(t("Length"), <select aria-label={t("Length")} value={U.lenUnit()} onChange={e => put({ length: e.currentTarget.value })}>{U.LENGTHS.map(([u]) => <option value={u}>{names[u]} ({u})</option>)}</select>)}
+    {row(t("Angle"), <select aria-label={t("Angle")} value={U.angUnit()} onChange={e => put({ angle: e.currentTarget.value })}>{U.ANGLES.map(([u]) => <option value={u}>{names[u]} ({u})</option>)}</select>)}
+    {row(t("Decimals"), <select aria-label={t("Decimals")} value={String(U.decimals())} onChange={e => put({ decimals: +e.currentTarget.value })}>{[0, 1, 2, 3, 4, 5, 6].map(n => <option value={String(n)}>{n ? (0).toFixed(n).replace(/0$/, "1") : "1"}</option>)}</select>)}
+    <p>{ru ? "Пример" : "Example"}: <b>{U.fmt(25.4)}</b>, <b>{U.fmt(45, "angle")}</b></p>
+    <p style={{ color: "var(--dim)" }}>{ru
+      ? `Число без единиц в полях значит ${U.lenUnit()} и ${U.angUnit()}. Другие единицы можно писать прямо в поле: 1 in, 2.5 cm, 0.5 rad. Модель не меняется: смена единиц только меняет, как размеры показаны.`
+      : `A bare number in a field means ${U.lenUnit()} and ${U.angUnit()}. Other units can be typed right in: 1 in, 2.5 cm, 0.5 rad. The model does not change: switching units only changes how sizes are shown.`}</p>
+  </Win>;
 }
 /** Requirements: conditions that the model must meet, re-checked after every change. Agents see the same ones. */
 function Reqs() {
@@ -1431,7 +1458,7 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.kind) {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
-    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "bom": return <Bom />; case "cam": return <Cam />; case "drawing": return <DrawingDlg />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
+    case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "units": return <Units />; case "bom": return <Bom />; case "cam": return <Cam />; case "drawing": return <DrawingDlg />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
     case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }

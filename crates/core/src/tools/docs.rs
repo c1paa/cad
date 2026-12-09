@@ -120,7 +120,7 @@ pub fn overview(snap: &Snap, d: &Doc, full: bool, only: Option<&str>) -> Value {
             o
         })
         .collect();
-    let mut o = json!({"doc": d.id, "name": v.name, "file": *d.path.lock(), "params": params, "components": comps});
+    let mut o = json!({"doc": d.id, "name": v.name, "file": *d.path.lock(), "units": {"length": v.units, "angle": v.angle_units, "decimals": v.decimals}, "params": params, "components": comps});
     let open: Vec<&Value> = v.comments.iter().filter(|c| c["resolved"] != true).collect();
     if !open.is_empty() {
         o["open_comments"] = json!(open);
@@ -296,6 +296,37 @@ fn version(c: &Cx, a: &Value) -> R<Reply> {
     }
 }
 
+/// Length units a document may show, with millimetres in one.
+pub const LENGTH_UNITS: &[(&str, f64)] = &[("mm", 1.0), ("cm", 10.0), ("m", 1000.0), ("in", 25.4), ("ft", 304.8)];
+
+/// The units the window shows and reads bare numbers in. Geometry and tool arguments stay in millimetres and degrees.
+fn doc_units(c: &Cx, a: &Value) -> R<Reply> {
+    let d = c.doc(a)?;
+    let mut sets = vec![];
+    if let Some(l) = a["length"].as_str() {
+        if !LENGTH_UNITS.iter().any(|u| u.0 == l) {
+            return Err(format!("unknown length unit '{l}': use one of mm, cm, m, in, ft"));
+        }
+        sets.push(set(META, "units", json!(l)));
+    }
+    if let Some(g) = a["angle"].as_str() {
+        if g != "deg" && g != "rad" {
+            return Err(format!("unknown angle unit '{g}': use deg or rad"));
+        }
+        sets.push(set(META, "angle_units", json!(g)));
+    }
+    if !a["decimals"].is_null() {
+        let n = a["decimals"].as_u64().filter(|n| *n <= 6).ok_or("decimals is a whole number from 0 to 6")?;
+        sets.push(set(META, "decimals", json!(n)));
+    }
+    if !sets.is_empty() {
+        let label = format!("units {}", [a["length"].as_str(), a["angle"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(", ")).trim().to_string();
+        c.e.edit(&d, &label, c.by(), |_, _| Ok((sets, ())))?;
+    }
+    let v = d.snap().view.clone();
+    Ok(json!({"length": v.units, "angle": v.angle_units, "decimals": v.decimals, "note": "tools still read bare numbers as mm and degrees; write \"2 in\" for other units"}).into())
+}
+
 fn params_set(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let empty = Map::new();
@@ -435,6 +466,12 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "undo", group: "documents", doc: "Undoes your own last changes; work of others stays.", props: r#"{"doc":null,"steps":{"type":"integer","description":"how many, default 1"},"redo":{"type":"boolean","description":"redo instead"}}"#, required: &[], read: false, run: undo },
     Tool { name: "history", group: "documents", doc: "Recent changes: who did what.", props: r#"{"doc":null,"limit":{"type":"integer","description":"default 30"}}"#, required: &[], read: true, run: history },
     Tool { name: "version", group: "documents", doc: "Named versions of a document: save one before a risky change, list them, restore one, or compare one with another or with the document now: features and parameters that changed, and the geometry (volume added and removed, size, faces).", props: r#"{"doc":null,"action":{"type":"string","enum":["save","list","restore","compare"],"description":"default list"},"name":{"type":"string","description":"version name or id"},"with":{"type":"string","description":"compare: the other version; default the document now"}}"#, required: &[], read: false, run: version },
+    Tool {
+        name: "doc_units", group: "documents",
+        doc: "Shows or sets the window's units and decimals. The window shows sizes and reads typed bare numbers in them. Tool arguments and geometry stay in mm and degrees.",
+        props: r#"{"doc":null,"length":{"type":"string","enum":["mm","cm","m","in","ft"],"description":"window length unit"},"angle":{"type":"string","enum":["deg","rad"],"description":"window angle unit"},"decimals":{"type":"integer","description":"digits after the point the window shows, 0..6"}}"#,
+        required: &[], read: false, run: doc_units,
+    },
     Tool {
         name: "params_set", group: "documents",
         doc: "Creates, changes or deletes (null) named parameters; returns all. Values are expressions with units: 40, \"2 in\", \"width/2 - wall\".",

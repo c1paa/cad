@@ -22,6 +22,8 @@ export interface Req { id: string; expr: string; text?: string; component?: stri
 export interface Doc {
   id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[]; explodes?: { id: string; name: string; component: string; steps: { parts: string[]; move: number[]; note?: string }[] }[]; cams?: { id: string; name: string; component: string; setup: any; ops: any[] }[]; animations?: import("./anim").Anim[];
   configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[]; requirements?: Req[];
+  /** units of the window (decisions/0024): mm cm m in ft, deg rad, digits after the point */
+  units?: string; angle_units?: string; decimals?: number;
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 

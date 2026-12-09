@@ -14,6 +14,7 @@ import { LessonPane } from "./lesson";
 import { explodeOffsets } from "./explode";
 import * as Studio from "./studio";
 import * as S from "./store";
+import * as U from "./units";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
 /** selected things in the view: a warm, strong colour that reads on grey parts and on blue sketches; hovering is a lighter blue */
@@ -245,8 +246,10 @@ function Handle() {
     if (Math.abs(k) > 1e-6) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
   };
   // the value next to the arrow: double-click to type it, expressions and parameters work
-  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? cur : +(+h.value).toFixed(2);
-  const put = (x: string) => { typing.value = null; const n = Number(x); if (x.trim()) C.change({ [h.param]: isNaN(n) ? x : n }); };
+  // in the document's units: a bare number typed here means them too
+  const dim: U.Dim = /angle|taper/.test(h.param) ? "angle" : "length";
+  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? cur : +U.toUnit(+h.value, dim).toFixed(U.decimals());
+  const put = (x: string) => { typing.value = null; const v = U.typed(x, dim); if (v != null) C.change({ [h.param]: v }); };
   const at = [(b[0] + q[0]) / 2 + 14, (b[1] + q[1]) / 2 - 10];
   return (
     <>
