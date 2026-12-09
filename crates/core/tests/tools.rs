@@ -1443,6 +1443,30 @@ fn surfaces_are_offset_and_their_joins_graded() {
 }
 
 #[test]
+fn drawings_give_each_chamfer_and_radius_once() {
+    let a = A::new("drawonce");
+    let svg = |a: &A| a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    let count = |s: &str, t: &str| s.matches(&format!(">{t}<")).count();
+    // a plate chamfered all round its top: four chamfer faces, one note for all of them
+    a.ok("doc_new", json!({"name": "Plate"}));
+    let p = a.ok("feature_add", json!({"type": "box", "params": {"size": [120, 80, 12]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "chamfer", "params": {"edges": {"of": format!("{p}.top")}, "d": 1}}));
+    a.ok("sketch", json!({"name": "P", "plane": format!("{p}.top"), "shapes": [{"type": "rect", "center": [20, 10], "w": 40, "h": 30, "r": 5}]}));
+    a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "P", "distance": 5, "op": "cut"}}));
+    let s = svg(&a);
+    assert_eq!(count(&s, "4x 1\u{d7}45\u{b0}"), 1, "one chamfer note for the sheet");
+    assert!(!s.contains("2x 1\u{d7}45\u{b0}"), "no partial counts on other views");
+    assert_eq!(count(&s, "4x R5"), 1, "the pocket corners once");
+    // a turned shaft: its chamfer is one cone, though the views show it as two lines
+    a.ok("doc_new", json!({"name": "Shaft"}));
+    a.ok("sketch", json!({"name": "S", "plane": "XZ", "shapes": [{"type": "polyline", "closed": true, "pts": [[0, 0], [15, 0], [15, 20], [10, 20], [10, 120], [6, 124], [6, 150], [0, 150]]}]}));
+    a.ok("feature_add", json!({"type": "revolve", "params": {"profile": "S", "axis": "Z"}}));
+    let s = svg(&a);
+    assert_eq!(count(&s, "4\u{d7}45\u{b0}"), 1, "{}", s.matches("45\u{b0}").count());
+    assert!(!s.contains("2x 4\u{d7}45\u{b0}"));
+}
+
+#[test]
 fn drawings_name_threaded_holes() {
     let a = A::new("drawthread");
     a.ok("doc_new", json!({"name": "Flange"}));
