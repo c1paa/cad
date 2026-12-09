@@ -463,7 +463,12 @@ pub struct Component {
 pub struct View {
     pub id: String,
     pub name: String,
+    /// length unit the window shows and reads bare numbers in: mm cm m in ft; geometry is always kept in mm
     pub units: String,
+    /// angle unit of the window: deg or rad; geometry is always kept in degrees
+    pub angle_units: String,
+    /// digits after the point the window shows
+    pub decimals: u64,
     pub params: Vec<Param>,
     pub comps: BTreeMap<String, Component>,
     pub plugins: BTreeMap<String, (String, String)>, // name -> (object id, source)
@@ -500,7 +505,8 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
 
 impl Store {
     pub fn view(&self) -> View {
-        let mut v = View { id: self.id.clone(), name: self.str(META, "name"), units: self.str(META, "units"), ..Default::default() };
+        let or = |s: String, d: &str| if s.is_empty() { d.to_string() } else { s };
+        let mut v = View { id: self.id.clone(), name: self.str(META, "name"), units: or(self.str(META, "units"), "mm"), angle_units: or(self.str(META, "angle_units"), "deg"), decimals: self.get(META, "decimals").and_then(|x| x.as_u64()).unwrap_or(2), ..Default::default() };
         let sub = |f: &Fields, pre: &str| -> Vec<(String, Value)> {
             f.range(pre.to_string()..).take_while(|(k, _)| k.starts_with(pre)).filter(|(_, (v, _))| !v.is_null()).map(|(k, (v, _))| (k[pre.len()..].to_string(), v.clone())).collect()
         };

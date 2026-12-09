@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { signal } from "@preact/signals";
 import * as api from "./api";
 import type { BodyInfo, Comp, Doc, Frame, Sel, V3 } from "./store";
@@ -12,9 +14,9 @@ export const camTick = signal(0);
 
 export interface Geo {
   geo: THREE.BufferGeometry; edges: THREE.BufferGeometry; faceStart: Uint32Array; epos: Float32Array; edgeStart: Uint32Array;
-  topo: Promise<any>; names: any | null;
+  topo: Promise<any>; names: any | null; fat?: LineSegmentsGeometry;
 }
-interface Item { key: string; slot: string; comp: string; path: string; body: BodyInfo; xf: THREE.Matrix4; g: Geo; mesh: THREE.Mesh; back: THREE.Mesh | null; lines: THREE.LineSegments; base: number; ebase: number }
+interface Item { key: string; slot: string; comp: string; path: string; body: BodyInfo; xf: THREE.Matrix4; g: Geo; mesh: THREE.Mesh; back: THREE.Mesh | null; lines: THREE.Object3D; base: number; ebase: number }
 interface Flat { id: string; comp: string; path: string; sketch: any; group: THREE.Group; base: number; count: number; kind: "ent" | "region"; list: any[] }
 
 const PICK_V = `attribute float fid; uniform float base; varying vec3 vC;
@@ -108,6 +110,7 @@ export class Viewport {
     this.w = Math.max(1, this.el.clientWidth); this.h = Math.max(1, this.el.clientHeight);
     this.r.setSize(this.w, this.h);
     this.marks.traverse(o => { const m = (o as any).material; if (m?.resolution) m.resolution.set(this.w, this.h); });
+    for (const m of this.mats.values()) if ((m as any).resolution) (m as any).resolution.set(this.w, this.h);
     this.invalidate();
   }
   invalidate() { if (!this.dirty) { this.dirty = true; requestAnimationFrame(() => this.draw()); } }
@@ -165,17 +168,55 @@ export class Viewport {
   lookAt(f: Frame, smooth = true, fit?: THREE.Box3) {
     const q = Viewport.quat(f.z, f.y);
     const b = fit && !fit.isEmpty() ? fit : null;
-    this.to(q, b ? b.getCenter(new THREE.Vector3()) : V(f.o), b ? this.halfFor(b, q) : this.half, smooth);
+    if (!b) { this.to(q, V(f.o), this.half, smooth); return; }
+    const h = this.halfFor(b, q);
+    this.to(q, this.framed(b.getCenter(new THREE.Vector3()), q, h), h, smooth);
   }
-  halfFor(b: THREE.Box3, q: THREE.Quaternion) {
+  /** Pixels the overlay panels cover along each edge of the view, so fitting keeps the model in the free part. */
+  insets() {
+    const host = this.el.parentElement, r0 = this.el.getBoundingClientRect(), o = { l: 0, r: 0, t: 0, b: 0 };
+    if (!host || !r0.width) return o;
+    const side = (sel: string, f: (r: DOMRect) => void) => host.querySelectorAll(sel).forEach(e => { const r = (e as HTMLElement).getBoundingClientRect(); if (r.width && r.height) f(r); });
+    side(":scope > .browser:not(.collapsed), :scope > * > .browser:not(.collapsed)", r => (o.l = Math.max(o.l, r.right - r0.left)));
+    side(":scope .pane.dlg, :scope > .nav, :scope > .cube", r => (o.r = Math.max(o.r, r0.right - r.left)));
+    side(":scope > .time", r => (o.b = Math.max(o.b, r0.bottom - r.top)));
+    const cap = (v: number, n: number) => Math.min(v, n * 0.3);
+    return { l: cap(o.l, this.w), r: cap(o.r, this.w), t: 0, b: cap(o.b, this.h) };
+  }
+  /** The target that puts point c in the middle of the free area for a view of the given half-height. */
+  private framed(c: THREE.Vector3, q: THREE.Quaternion, half: number) {
+    const i = this.insets(), k = (2 * half) / this.h;
+    return c.clone()
+      .addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(q), -((i.l - i.r) / 2) * k)
+      .addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(q), -((i.b - i.t) / 2) * k);
+  }
+  halfFor(b: THREE.Box3, q: THREE.Quaternion, free = true) {
     const inv = q.clone().invert(), s = new THREE.Box3(), c = b.getCenter(new THREE.Vector3());
     for (let i = 0; i < 8; i++) s.expandByPoint(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c).applyQuaternion(inv));
     const z = s.getSize(new THREE.Vector3());
-    return Math.max(z.y / 2, (z.x / 2) / (this.w / this.h), 0.5) * 1.35;
+    if (!free) return Math.max(z.y / 2, (z.x / 2) / (this.w / this.h), 0.5) * 1.35;
+    const i = this.insets(), fw = Math.max(1, this.w - i.l - i.r), fh = Math.max(1, this.h - i.t - i.b);
+    return Math.max((z.y / 2) * (this.h / fh), (z.x / 2) * (this.h / fw), 0.5) * 1.18;
+  }
+  /** Whether every corner of the box is on screen now. */
+  inView(b: THREE.Box3) {
+    const c = this.camera();
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).project(c);
+      if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1) return false;
+    }
+    return true;
+  }
+  /** Turn to a direction and fit the whole model in one move. */
+  lookFit(dir: V3, up: V3, smooth = true, also?: THREE.Box3) {
+    const u = this.box.clone(); if (also && !also.isEmpty()) u.union(also);
+    const q = Viewport.quat(dir, up), b = u.isEmpty() ? new THREE.Box3(new THREE.Vector3(-40, -40, -10), new THREE.Vector3(40, 40, 30)) : u, h = this.halfFor(b, q);
+    this.to(q, this.framed(b.getCenter(new THREE.Vector3()), q, h), h, smooth);
   }
   fit(smooth = true, b = this.box) {
     if (b.isEmpty()) b = new THREE.Box3(new THREE.Vector3(-40, -40, -10), new THREE.Vector3(40, 40, 30));
-    this.to(this.q.clone(), b.getCenter(new THREE.Vector3()), this.halfFor(b, this.q), smooth);
+    const h = this.halfFor(b, this.q);
+    this.to(this.q.clone(), this.framed(b.getCenter(new THREE.Vector3()), this.q, h), h, smooth);
   }
   /** The point the view turns about while a turn lasts (decisions/0025); null turns about the target. */
   pivot: THREE.Vector3 | null = null;
@@ -264,6 +305,7 @@ export class Viewport {
     const fid = new Float32Array(n[0]);
     for (let f = 0; f < n[2]; f++) for (let i = fs[f]; i < fs[f + 1]; i++) fid[idx[i]] = f;
     geo.setAttribute("fid", new THREE.BufferAttribute(fid, 1));
+    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(n[0] * 3).fill(1), 3));
     geo.computeBoundingBox(); geo.computeBoundingSphere();
     const li: number[] = [], eid = new Float32Array(n[3]);
     for (let e = 0; e < n[4]; e++) for (let i = es[e]; i < es[e + 1]; i++) { eid[i] = e; if (i + 1 < es[e + 1]) li.push(i, i + 1); }
@@ -271,6 +313,31 @@ export class Viewport {
     edges.setAttribute("position", new THREE.BufferAttribute(ep, 3)); edges.setAttribute("fid", new THREE.BufferAttribute(eid, 1)); edges.setIndex(li);
     const g: Geo = { geo, edges, faceStart: fs, epos: ep, edgeStart: es, topo: null as any, names: null };
     return g;
+  }
+  /** Darkens the walls of holes (inner cylinders and cones), so a hole reads as a hole and not as a flat disc on the
+   *  face. Returns whether anything changed. */
+  static shadeHoles(g: Geo): boolean {
+    const faces: any[] = g.names?.faces ?? [], idx = g.geo.index!.array;
+    const col = g.geo.attributes.color as THREE.BufferAttribute, c = col.array as Float32Array;
+    let any = false;
+    faces.forEach((f, k) => {
+      if (!f.in || !f.ax || !f.o || (f.t !== "cylinder" && f.t !== "cone") || k + 1 >= g.faceStart.length) return;
+      const vs = new Set<number>();
+      for (let i = g.faceStart[k]; i < g.faceStart[k + 1]; i++) vs.add(idx[i]);
+      for (const v of vs) c[v * 3] = c[v * 3 + 1] = c[v * 3 + 2] = 0.62;
+      any = true;
+    });
+    if (any) col.needsUpdate = true;
+    return any;
+  }
+  /** The edges as wide-line segments, made once per mesh. */
+  static fat(g: Geo): LineSegmentsGeometry {
+    if (!g.fat) {
+      const ix = g.edges.index!.array, p = g.epos, a = new Float32Array(ix.length * 3);
+      for (let i = 0; i < ix.length; i++) { a[i * 3] = p[ix[i] * 3]; a[i * 3 + 1] = p[ix[i] * 3 + 1]; a[i * 3 + 2] = p[ix[i] * 3 + 2]; }
+      g.fat = new LineSegmentsGeometry().setPositions(a);
+    }
+    return g.fat;
   }
   load(uid: number): Promise<Geo | null> {
     const c = this.cache.get(uid);
@@ -281,7 +348,7 @@ export class Viewport {
         this.loading.delete(uid);
         if (!b) return null;
         const g = this.decode(b);
-        g.topo = api.get("/api/topo/" + uid).then(t => (g.names = t)).catch(() => null);
+        g.topo = api.get("/api/topo/" + uid).then(t => { g.names = t; if (Viewport.shadeHoles(g)) this.invalidate(); return t; }).catch(() => null);
         this.cache.set(uid, g);
         return g;
       });
@@ -296,11 +363,12 @@ export class Viewport {
     if (!m) {
       const cp = this.clip ? [this.clip] : [];
       // the result of a feature not yet accepted: see-through and tinted, over the faint model before it
-      if (kind === "body" && fresh) m = new THREE.MeshPhongMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#3d8bfd"), 0.45), specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: true, opacity: 0.6, side: THREE.FrontSide, clippingPlanes: cp });
+      if (kind === "body" && fresh) m = new THREE.MeshPhongMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#3d8bfd"), 0.45), vertexColors: true, specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: true, opacity: 0.6, side: THREE.FrontSide, clippingPlanes: cp });
       else if (kind === "body" && !ghost && this.analysis) m = new THREE.ShaderMaterial({ vertexShader: LOOK_V, fragmentShader: LOOK_F, uniforms: { mode: { value: this.analysis === "zebra" ? 0 : 1 }, kmax: { value: 0.25 } }, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clipping: true, clippingPlanes: cp, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 });
-      else if (kind === "body") m = new THREE.MeshPhongMaterial({ color, specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: ghost, opacity: ghost ? 0.16 : 1, depthWrite: !ghost, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clippingPlanes: cp });
+      else if (kind === "body") m = new THREE.MeshPhongMaterial({ color, vertexColors: true, specular: 0x2a2d33, shininess: 45, polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2, transparent: ghost, opacity: ghost ? 0.16 : 1, depthWrite: !ghost, side: this.clip ? THREE.FrontSide : THREE.DoubleSide, clippingPlanes: cp });
       else if (kind === "cap") m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#e8590c"), 0.35), side: THREE.BackSide, clippingPlanes: cp });
-      else m = new THREE.LineBasicMaterial({ color: this.dark ? 0x0b0d10 : 0x1d232c, transparent: true, opacity: ghost ? 0.18 : 0.85, clippingPlanes: cp });
+      // edges a little over a pixel wide: a plain line is one device pixel, a hairline on a Retina screen
+      else m = new LineMaterial({ color: this.dark ? 0x0b0d10 : 0x1d232c, linewidth: 1.3, transparent: true, opacity: ghost ? 0.18 : 0.8, clippingPlanes: cp, resolution: new THREE.Vector2(this.w, this.h) } as any);
       this.mats.set(k, m);
     }
     return m;
@@ -346,7 +414,7 @@ export class Viewport {
     want.forEach((w, i) => {
       const g = geos[i];
       if (!g) return;
-      const mesh = new THREE.Mesh(g.geo, this.mat("body", w.body.color, w.ghost, w.fresh)), lines = new THREE.LineSegments(g.edges, this.mat("line", "", w.ghost));
+      const mesh = new THREE.Mesh(g.geo, this.mat("body", w.body.color, w.ghost, w.fresh)), lines = new LineSegments2(Viewport.fat(g), this.mat("line", "", w.ghost) as LineMaterial);
       let back: THREE.Mesh | null = null;
       const add = (o: THREE.Object3D, p: THREE.Object3D) => { o.matrixAutoUpdate = false; o.matrix.copy(w.xf); p.add(o); };
       if (!o.opts.wire && w.show) add(mesh, this.bodies);
@@ -372,8 +440,13 @@ export class Viewport {
     for (const x of dt) this.datum(x, base++);
     if (o.wantOrigin || o.hidden["origin"] === false) for (const [id, f] of Object.entries(ORIGIN)) this.datum({ id, comp: o.active.comp, path: o.active.path, d: { plane: f }, xf: this.xfOf(o.active.path) }, base++, true);
     // old meshes that nobody shows any more
-    if (this.cache.size > 400) { const live = new Set(this.items.map(i => i.body.mesh)); for (const [k, g] of this.cache) if (!live.has(k)) { g.geo.dispose(); g.edges.dispose(); this.cache.delete(k); } }
-    if (first) { this.seen = !this.box.isEmpty(); if (this.seen || !this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); } }
+    if (this.cache.size > 400) { const live = new Set(this.items.map(i => i.body.mesh)); for (const [k, g] of this.cache) if (!live.has(k)) { g.geo.dispose(); g.edges.dispose(); g.fat?.dispose(); this.cache.delete(k); } }
+    if (first) {
+      this.seen = !this.box.isEmpty();
+      // The first solid of a session made while working (an extrude preview) keeps the user's view when it is already in sight.
+      if (!this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); }
+      else if (this.seen && !this.inView(this.box)) this.fit(true);
+    }
     if (this.posed) this.pose(this.posed);
     if (this.exploded) this.explode(this.exploded);
     this.built++;
@@ -548,7 +621,7 @@ export class Viewport {
       for (const q of s) {
         if (!allow(q.kind, q)) continue;
         // edges and points win over the faces behind them, as long as the pointer is close
-        const pr = q.kind === "vertex" || q.kind === "sketch_pt" ? d - 14 : q.kind === "edge" || q.kind === "sketch_ent" ? (d > 6 ? 1e9 : d - 7) : d > 0.5 ? 1e9 : q.kind === "region" ? -0.5 : q.kind === "plane" ? 3 : 2;
+        const pr = q.kind === "vertex" || q.kind === "sketch_pt" ? d - 14 : q.kind === "edge" || q.kind === "sketch_ent" ? (d > 8 ? 1e9 : d - 9) : d > 0.5 ? 1e9 : q.kind === "region" ? -0.5 : q.kind === "plane" ? 3 : 2;
         if (pr < 1e8 && (!best || pr < best.d)) best = { d: pr, s: q };
       }
     }

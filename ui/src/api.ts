@@ -57,10 +57,13 @@ export function native(cmd: string, args: any = {}): Promise<any> {
     (window as any).ipc.postMessage(JSON.stringify({ id: n, cmd, ...args }));
   });
 }
+let askPath: (title: string, value: string) => Promise<string | null> = async (title, value) => prompt(title, value);
+/** How a plain browser asks for a path: the store gives a dialog of the window. */
+export function setAskPath(f: typeof askPath) { askPath = f; }
 /** File dialogs; in a plain browser the path is typed in. */
 export async function pickOpen(title: string, ext: string[]): Promise<string | null> {
-  return isNative ? native("open", { title, ext }) : prompt(title + " (" + ext.join(", ") + ")");
+  return isNative ? native("open", { title, ext }) : askPath(title + " (" + ext.join(", ") + ")", "~/Desktop/");
 }
 export async function pickSave(title: string, name: string, ext: string[]): Promise<string | null> {
-  return isNative ? native("save", { title, name, ext }) : prompt(title, "~/Desktop/" + name);
+  return isNative ? native("save", { title, name, ext }) : askPath(title, "~/Desktop/" + name);
 }

@@ -4,6 +4,9 @@ export type P = [number, number];
 
 export const dist = (a: P, b: P) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 export const r3 = (v: number) => +v.toFixed(3);
+/** How the labels of a shape being drawn show a length in mm and an angle in degrees; the sketcher sets them to the document's units. */
+export const fmtUnits = { len: (v: number) => String(r3(v)), ang: (v: number) => r3(v) + "°" };
+const L = (v: number) => fmtUnits.len(v), Ag = (v: number) => fmtUnits.ang(v);
 export const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1]];
 export const addp = (a: P, b: P): P => [a[0] + b[0], a[1] + b[1]];
 export const mulp = (a: P, k: number): P => [a[0] * k, a[1] * k];
@@ -282,13 +285,13 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
   switch (tool) {
     case "line": {
       if (n < 2) return null;
-      const d = dist(a, c), label = `${r3(d)}  ∠${r3(deg(Math.atan2(c[1] - a[1], c[0] - a[0])))}°`;
+      const d = dist(a, c), label = `${L(d)}  ∠${Ag(deg(Math.atan2(c[1] - a[1], c[0] - a[0])))}`;
       if (d < 1e-6) return { paths: [] };
       return { paths: [[a, c]], label, shape: { type: "line", a, b: c }, link: ids => [...tie(ids[0] + ".a", sn[0]), ...tie(ids[0] + ".b", sn[1]), ...(sn[1]?.hv ? [{ type: sn[1].hv, of: [ids[0]] }] : []), ...(sn[1]?.tan ? [{ type: "tangent", of: [ids[0], sn[1].tan] }] : []), ...(T.len != null ? [{ type: "distance", of: [ids[0]], value: T.len }] : []), ...(T.ang != null ? [{ type: "angle", of: [ids[0]], value: Math.abs(norm180(T.ang)) }] : [])] };
     }
     case "rect": case "crect": {
       if (n < 2) return null;
-      const m = tool === "crect" ? 2 : 1, w = Math.abs(c[0] - a[0]) * m, h = Math.abs(c[1] - a[1]) * m, label = `${r3(w)} × ${r3(h)}`;
+      const m = tool === "crect" ? 2 : 1, w = Math.abs(c[0] - a[0]) * m, h = Math.abs(c[1] - a[1]) * m, label = `${L(w)} × ${L(h)}`;
       const x0 = tool === "crect" ? a[0] - w / 2 : Math.min(a[0], c[0]), y0 = tool === "crect" ? a[1] - h / 2 : Math.min(a[1], c[1]);
       const paths = [rectPath([[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]])];
       if (w < 1e-6 || h < 1e-6) return { paths, label };
@@ -298,18 +301,18 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       return { paths, label, shape: { type: "rect", corner: [x0, y0], w: r3(w), h: r3(h), dims }, link: ids => [...tie(corner(a, ids), sn[0]?.pt || sn[0]?.mid ? sn[0] : null), ...tie(corner(c, ids), sn[1]?.pt || sn[1]?.mid ? sn[1] : null), ...size(ids)] };
     }
     case "rect3": {
-      if (n === 2) return { paths: [[a, c]], label: String(r3(dist(a, c))) };
+      if (n === 2) return { paths: [[a, c]], label: L(dist(a, c)) };
       const b = q[1], len = dist(a, b);
       if (len < 1e-6) return { paths: [] };
       const u = unit(sub(b, a)), nr: P = [-u[1], u[0]], s = lineDist(c, a, b), h = Math.abs(s), org = s >= 0 ? a : addp(a, mulp(nr, s));
       const k = [org, addp(org, mulp(u, len)), addp(addp(org, mulp(u, len)), mulp(nr, h)), addp(org, mulp(nr, h))];
       if (h < 1e-6) return { paths: [[a, b]] };
-      return { paths: [rectPath(k)], label: `${r3(len)} × ${r3(h)}`, shape: { type: "rect", corner: org, w: r3(len), h: r3(h), angle: r3(deg(Math.atan2(u[1], u[0]))), dims } };
+      return { paths: [rectPath(k)], label: `${L(len)} × ${L(h)}`, shape: { type: "rect", corner: org, w: r3(len), h: r3(h), angle: r3(deg(Math.atan2(u[1], u[0]))), dims } };
     }
     case "circle": case "circle2": {
       if (n < 2) return null;
       const k = tool === "circle" ? { c: a, r: dist(a, c) } : { c: mulp(addp(a, c), 0.5) as P, r: dist(a, c) / 2 };
-      const paths = [ring(k.c, k.r)], label = `⌀${r3(2 * k.r)}`;
+      const paths = [ring(k.c, k.r)], label = `⌀${L(2 * k.r)}`;
       if (k.r < 1e-6) return { paths };
       return { paths, label, shape: { type: "circle", center: k.c, d: r3(2 * k.r), dims }, link: ids => [...(tool === "circle" ? [...tie(ids[0] + ".c", sn[0]), ...onCircle(ids[0], [sn[1]])] : onCircle(ids[0], [sn[0], sn[1]])), ...(typedDim && T.d != null ? [{ type: "diameter", of: [ids[0]], value: T.d }] : [])] };
     }
@@ -317,14 +320,14 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       if (n === 2) return { paths: [[a, c]] };
       const k = circum(a, q[1], c);
       if (!k) return { paths: [[a, q[1]], [q[1], c]] };
-      return { paths: [ring(k.c, k.r)], label: `⌀${r3(2 * k.r)}`, shape: { type: "circle", center: k.c, d: r3(2 * k.r), dims: false }, link: ids => onCircle(ids[0], [sn[0], sn[1], sn[2]]) };
+      return { paths: [ring(k.c, k.r)], label: `⌀${L(2 * k.r)}`, shape: { type: "circle", center: k.c, d: r3(2 * k.r), dims: false }, link: ids => onCircle(ids[0], [sn[0], sn[1], sn[2]]) };
     }
     case "polygon": case "polygonf": {
       if (n < 2) return null;
       const r = dist(a, c), th = Math.atan2(c[1] - a[1], c[0] - a[0]), N = o.sides, flats = tool === "polygonf";
       const rv = flats ? r / Math.cos(Math.PI / N) : r, t0 = flats ? th + Math.PI / N : th;
       const v = Array.from({ length: N }, (_, i) => polar(a, rv, t0 + (2 * Math.PI * i) / N));
-      const paths = [rectPath(v)], label = flats ? `AF ${r3(2 * r)} · ${N}` : `⌀${r3(2 * r)} · ${N}`;
+      const paths = [rectPath(v)], label = flats ? `AF ${L(2 * r)} · ${N}` : `⌀${L(2 * r)} · ${N}`;
       if (r < 1e-6) return { paths };
       const angle = norm180(deg(th + Math.PI / 2 + (flats ? 0 : Math.PI / N)));
       const shape = { type: "polygon", center: a, n: N, angle: r3(angle), dims, ...(flats ? { af: r3(2 * r) } : { d: r3(2 * r) }) };
@@ -335,7 +338,7 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       const b = q[1], A = arcThrough(a, c, b);
       if (!A) return { paths: [[a, b], [b, c]] };
       const cr = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]), [p, e] = cr > 0 ? [".a", ".b"] : [".b", ".a"];
-      return { paths: [A.pts], label: `R${r3(A.r)}`, shape: { type: "arc", a, b, mid: c }, link: ids => [...tie(ids[0] + p, sn[0]), ...tie(ids[0] + e, sn[1]), ...(sn[2]?.tan ? [{ type: "tangent", of: [ids[0], sn[2].tan] }] : [])] };
+      return { paths: [A.pts], label: `R${L(A.r)}`, shape: { type: "arc", a, b, mid: c }, link: ids => [...tie(ids[0] + p, sn[0]), ...tie(ids[0] + e, sn[1]), ...(sn[2]?.tan ? [{ type: "tangent", of: [ids[0], sn[2].tan] }] : [])] };
     }
     case "tarc": {
       // goes on from the end of a line or an arc in the direction it had there, as in Onshape
@@ -348,37 +351,37 @@ export function build(tool: string, q: P[], sn: any[], o: BuildOpts): Built | nu
       let t1 = Math.atan2(c[1] - ctr[1], c[0] - ctr[0]);
       if (ccw) while (t1 <= t0) t1 += 2 * Math.PI; else while (t1 >= t0) t1 -= 2 * Math.PI;
       const [s0, e0] = ccw ? [".a", ".b"] : [".b", ".a"], owner = sn[0].ref.split(".")[0];
-      return { paths: [arcPts(ctr, r, t0, t1)], label: `R${r3(r)}  ${r3(deg(Math.abs(t1 - t0)))}°`, shape: { type: "arc", c: ctr, a: ccw ? a : c, b: ccw ? c : a }, link: ids => [...tie(ids[0] + s0, sn[0]), { type: "tangent", of: [ids[0], owner] }, ...tie(ids[0] + e0, sn[1])] };
+      return { paths: [arcPts(ctr, r, t0, t1)], label: `R${L(r)}  ${Ag(deg(Math.abs(t1 - t0)))}`, shape: { type: "arc", c: ctr, a: ccw ? a : c, b: ccw ? c : a }, link: ids => [...tie(ids[0] + s0, sn[0]), { type: "tangent", of: [ids[0], owner] }, ...tie(ids[0] + e0, sn[1])] };
     }
     case "arcc": {
-      if (n === 2) { const r = dist(a, c); return { paths: [[a, c]], guides: [ring(a, r)], label: `R${r3(r)}` }; }
+      if (n === 2) { const r = dist(a, c); return { paths: [[a, c]], guides: [ring(a, r)], label: `R${L(r)}` }; }
       const s = q[1], r = dist(a, s);
       if (r < 1e-6) return { paths: [] };
       const t0 = Math.atan2(s[1] - a[1], s[0] - a[0]), rel = ((Math.atan2(c[1] - a[1], c[0] - a[0]) - t0 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI, e = polar(a, r, t0 + rel);
       const [pa, pb] = rel >= 0 ? [s, e] : [e, s];
-      return { paths: [arcPts(a, r, Math.min(t0, t0 + rel), Math.max(t0, t0 + rel)), [a, s], [a, e]], label: `R${r3(r)}  ${r3(deg(Math.abs(rel)))}°`, shape: { type: "arc", c: a, a: pa, b: pb }, link: ids => [...tie(ids[0] + ".c", sn[0]), ...tie(ids[0] + (rel >= 0 ? ".a" : ".b"), sn[1])] };
+      return { paths: [arcPts(a, r, Math.min(t0, t0 + rel), Math.max(t0, t0 + rel)), [a, s], [a, e]], label: `R${L(r)}  ${Ag(deg(Math.abs(rel)))}`, shape: { type: "arc", c: a, a: pa, b: pb }, link: ids => [...tie(ids[0] + ".c", sn[0]), ...tie(ids[0] + (rel >= 0 ? ".a" : ".b"), sn[1])] };
     }
     case "slot": case "cslot": {
-      if (n === 2) return { paths: tool === "slot" ? [[a, c]] : [[mulp(sub(mulp(a, 2), c), 1), c]], label: String(r3(tool === "slot" ? dist(a, c) : 2 * dist(a, c))) };
+      if (n === 2) return { paths: tool === "slot" ? [[a, c]] : [[mulp(sub(mulp(a, 2), c), 1), c]], label: L(tool === "slot" ? dist(a, c) : 2 * dist(a, c)) };
       const p0 = tool === "slot" ? a : (sub(mulp(a, 2), q[1]) as P), p1 = q[1], r = Math.abs(lineDist(c, p0, p1));
       if (dist(p0, p1) < 1e-6 || r < 1e-6) return { paths: [[p0, p1]] };
       const th = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
       const path: P[] = [polar(p0, r, th - Math.PI / 2), ...arcPts(p1, r, th - Math.PI / 2, th + Math.PI / 2, 20), ...arcPts(p0, r, th + Math.PI / 2, th + (3 * Math.PI) / 2, 20)];
       path.push(path[0]);
-      return { paths: [path], guides: [[p0, p1]], label: `${r3(dist(p0, p1))} × ${r3(2 * r)}`, shape: { type: "slot", a: p0, b: p1, w: r3(2 * r), dims }, link: ids => [...(tool === "slot" ? [...tie(ids[3] + ".c", sn[0]), ...tie(ids[1] + ".c", sn[1])] : []), ...(sn[1]?.hv && !dims ? [{ type: sn[1].hv, of: [ids[4]] }] : [])] };
+      return { paths: [path], guides: [[p0, p1]], label: `${L(dist(p0, p1))} × ${L(2 * r)}`, shape: { type: "slot", a: p0, b: p1, w: r3(2 * r), dims }, link: ids => [...(tool === "slot" ? [...tie(ids[3] + ".c", sn[0]), ...tie(ids[1] + ".c", sn[1])] : []), ...(sn[1]?.hv && !dims ? [{ type: sn[1].hv, of: [ids[4]] }] : [])] };
     }
     case "patl": {
       if (n < 2 || !o.sel.length) return null;
       const d = sub(c, a), cnt = o.count;
       if (dist(a, c) < 1e-6) return { paths: [] };
       const paths = o.ents.filter(e => o.sel.includes(e.id)).flatMap(e => e.lines.flatMap((l: P[]) => Array.from({ length: cnt - 1 }, (_, k) => l.map(p => addp(p, mulp(d, k + 1))))));
-      return { paths, guides: [[a, c]], label: `${cnt} × ${r3(dist(a, c))}`, pattern: { kind: "linear", entities: o.sel, count: cnt, dx: r3(d[0]), dy: r3(d[1]) } };
+      return { paths, guides: [[a, c]], label: `${cnt} × ${L(dist(a, c))}`, pattern: { kind: "linear", entities: o.sel, count: cnt, dx: r3(d[0]), dy: r3(d[1]) } };
     }
     case "patc": {
       if (!o.sel.length) return null;
       const cnt = o.count, sweep = T.sweep ?? 360, full = Math.abs(Math.abs(sweep) - 360) < 1e-9, step = rad(full ? sweep / cnt : sweep / (cnt - 1));
       const paths = o.ents.filter(e => o.sel.includes(e.id)).flatMap(e => e.lines.flatMap((l: P[]) => Array.from({ length: cnt - 1 }, (_, k) => { const t = step * (k + 1), cs = Math.cos(t), sn2 = Math.sin(t); return l.map(p => [a[0] + (p[0] - a[0]) * cs - (p[1] - a[1]) * sn2, a[1] + (p[0] - a[0]) * sn2 + (p[1] - a[1]) * cs] as P); })));
-      return { paths, label: `${cnt} × ${r3(sweep)}°`, pattern: { kind: "circular", entities: o.sel, count: cnt, angle: sweep, center: sn[0]?.ref } };
+      return { paths, label: `${cnt} × ${Ag(sweep)}`, pattern: { kind: "circular", entities: o.sel, count: cnt, angle: sweep, center: sn[0]?.ref } };
     }
   }
   return null;

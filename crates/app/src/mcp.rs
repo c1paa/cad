@@ -21,7 +21,7 @@ pub const PROFILES: &[(&str, &[&str])] = &[
     ("cam", &["cam"]),
     ("strength", &["analyze", "jobs"]),
     ("drawing", &["drawing", "compare"]),
-    ("team", &["share", "branch", "version", "history", "comment", "doc_save", "doc_close", "doc_copy", "doc_merge"]),
+    ("team", &["share", "branch", "version", "history", "comment", "doc_save", "doc_units", "doc_close", "doc_copy", "doc_merge"]),
     ("import", &["import_file", "recognize_features", "catalog", "plugin_list", "plugin_save"]),
 ];
 pub const DEFAULT_PROFILE: &str = "model";
@@ -389,6 +389,6 @@ mod tests {
         assert!(model < 17_500, "the model profile grew to {model} characters");
         let both = size(&["model", "assembly"]);
         assert!(both < 35_000, "model and assembly grew to {both} characters");
-        assert!(serde_json::to_string(&all_tools()).unwrap().len() < 60_000);
+        let n = serde_json::to_string(&all_tools()).unwrap().len(); assert!(n < 60_000, "all tools: {n}");
     }
 }

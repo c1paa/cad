@@ -7,7 +7,8 @@ import { finishSketch, hint, sketchBox, vp } from "./commands";
 import { t } from "./i18n";
 import * as S from "./store";
 import { camTick } from "./viewport";
-import { addp, alongTangent, arcStartDir, AXIS_X, angleBetween, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, leaving, liveOf, meetRays, midOf, mulp, NEED, nearAxis, polar, r3, type P, type Ray, splinePath, stepAngle, sub, TANGENT_TOL, tangentArcMid, type Typed, unit } from "./sketchmath";
+import { addp, alongTangent, arcStartDir, AXIS_X, angleBetween, angleSector, arcPts, build, DRAW, deg, dist, eff, fieldsOf, leaving, liveOf, meetRays, midOf, mulp, NEED, nearAxis, polar, r3, type P, type Ray, splinePath, stepAngle, sub, TANGENT_TOL, tangentArcMid, type Typed, unit, fmtUnits } from "./sketchmath";
+import * as U from "./units";
 
 export const skSel = signal<string[]>([]);
 const live = signal<any>(null); // solved state while dragging
@@ -15,7 +16,7 @@ const boxSel = signal<{ a: [number, number]; b: [number, number] } | null>(null)
 const pts = signal<P[]>([]); // clicks of the running tool
 const snaps = signal<any[]>([]);
 const cur = signal<{ p: P; snap: any } | null>(null);
-const editing = signal<{ id: string | null; x: number; y: number; make?: any; value: string } | null>(null);
+const editing = signal<{ id: string | null; x: number; y: number; make?: any; value: string; dim?: "length" | "angle" } | null>(null);
 /** Numbers typed while a shape is drawn: field -> text, and which field the next digit goes to. */
 const typed = signal<{ v: Record<string, string>; i: number }>({ v: {}, i: 0 });
 const polySides = signal(6), patCount = signal(3), ringCount = signal(6), keepCorner = signal(false);
@@ -33,7 +34,14 @@ const dimDrag = signal<{ id: string; at: P } | null>(null);
 const view = () => live.value ?? (S.sketching.value && (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[S.sketching.value.id]);
 const frame = () => (S.override.value?.state?.sketches ?? S.comp.value?.sketches)?.[S.sketching.value!.id]?.frame;
 const R = (p: P): P => [r3(p[0]), r3(p[1])];
-const nums = (): Typed => Object.fromEntries(Object.entries(typed.value.v).map(([k, s]) => [k, s === "" || s === "-" || s === "." || isNaN(+s) ? undefined : +s]));
+/** Which unit a field typed while drawing is in: counts have none. */
+const dimOf = (k: string): U.Dim | null => (k === "n" || k === "count" ? null : k === "ang" ? "angle" : "length");
+const nums = (): Typed => Object.fromEntries(Object.entries(typed.value.v).map(([k, s]) => [k, s === "" || s === "-" || s === "." || isNaN(+s) ? undefined : dimOf(k) ? U.fromUnit(s, dimOf(k)!)! : +s]));
+/** A size of the sketch in the document's units, as its labels show it. */
+const lenTxt = (v: number) => String(+U.toUnit(v).toFixed(U.decimals()));
+const angTxt = (v: number) => String(+U.toUnit(v, "angle").toFixed(U.decimals())) + (U.angUnit() === "deg" ? "°" : " rad");
+fmtUnits.len = lenTxt;
+fmtUnits.ang = angTxt;
 const sidesNow = () => { const n = nums().n; return n != null && n >= 3 && n <= 64 ? Math.round(n) : polySides.value; };
 const countNow = (tool: string) => { const n = nums().count; return n != null && n >= 2 && n <= 200 ? Math.round(n) : tool === "patl" ? patCount.value : ringCount.value; };
 const noTyping = () => { typed.value = { v: {}, i: 0 }; };
@@ -89,7 +97,8 @@ const HINTS: Record<string, string[]> = {
 };
 function stageHint(tool: string, n: number) {
   const h = HINTS[tool]?.[Math.min(n, (HINTS[tool]?.length ?? 1) - 1)];
-  return h ? t(h) + (fieldsOf(tool, n).length ? "  ·  " + t("type a size, Tab for the next") : "") : "";
+  const f = fieldsOf(tool, n).length;
+  return h ? t(h) + (f > 1 ? "  ·  " + t("type a size, Tab for the next") : f ? "  ·  " + t("type a size") : "") : "";
 }
 export function setTool(tool: string) {
   if (tool.startsWith("pat") && !entsOf(skSel.value).length) { S.toast(t("Select what to repeat, then choose the pattern")); tool = "select"; }
@@ -336,7 +345,7 @@ export function SketchLayer() {
 
   async function askDim(d: any, p: P) {
     const q = at(p);
-    editing.value = { id: null, x: q[0], y: q[1], make: { ...d, at: R(p) }, value: String(d.value) };
+    editing.value = { id: null, x: q[0], y: q[1], make: { ...d, at: R(p) }, dim: d.type === "angle" ? "angle" : "length", value: d.value == null ? "" : String(+U.toUnit(d.value, d.type === "angle" ? "angle" : "length").toFixed(Math.max(U.decimals(), 3))) };
   }
   const pickAt = (e: MouseEvent) => (cons?.curves ? near(xy(e), tol, undefined, true) : near(xy(e), tol));
 
@@ -570,7 +579,7 @@ export function SketchLayer() {
       ),
       html: fl.length > 0 && (
         <div class="skfields" style={{ left: p[0] + 16 + "px", top: p[1] + 14 + "px" }}>
-          {fl.map(([name, label], i) => { const tv = typed.value.v[name], on = Math.min(typed.value.i, fl.length - 1) === i; return <div class={"skf" + (on ? " on" : "")}><span>{t(label)}</span><b class={tv != null ? "typed" : ""}>{tv ?? (lv[name] != null ? String(lv[name]) : "")}{on && <i />}</b></div>; })}
+          {fl.map(([name, label], i) => { const tv = typed.value.v[name], on = Math.min(typed.value.i, fl.length - 1) === i; return <div class={"skf" + (on ? " on" : "")}><span>{t(label)}</span><b class={tv != null ? "typed" : ""}>{tv ?? (lv[name] != null ? (dimOf(name) ? String(+U.toUnit(lv[name], dimOf(name)!).toFixed(U.decimals())) : String(lv[name])) : "")}{on && <i />}</b></div>; })}
         </div>
       ),
     };
@@ -692,7 +701,7 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     return <g>{of.filter(r => r !== "x" && r !== "y" && r !== "o").slice(0, 4).map((r, i) => { const q = at(mid(r)); return <text x={q[0] + 7} y={q[1] + 15 + (c.type.charCodeAt(0) % 3) * 4} fill={col} fill-opacity={inG ? 1 : off ? 0.55 : 0.75} font-weight={inG ? 700 : undefined} text-decoration={off ? "line-through" : undefined} style={{ fontSize: pick ? "13px" : "11px", cursor: "pointer", pointerEvents: "auto" }} {...hover} {...menuOf} onPointerDown={ev => { ev.stopPropagation(); skSel.value = [c.id]; }}>{tip && <title>{tip}</title>}{skSel.value.includes(c.id) ? <tspan fill="#ff8a1f" font-weight="700">{g}</tspan> : g}{i < 0 ? "" : ""}</text>; })}</g>;
   }
   const dd = dimDrag.value, here: P | undefined = dd && dd.id === c.id ? dd.at : places?.get(c.id) ?? c.at;
-  const val = c.value == null ? "?" : String(r3(c.value)), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
+  const val = c.value == null ? "?" : c.type === "angle" ? angTxt(c.value).replace("°", "") : lenTxt(c.value), expr = typeof c.expr === "string" && isNaN(+c.expr) ? "ƒ " : "";
   const gap = 26 * scale;
   let segs: P[][] = [], ext: P[][] = [], arrows: [P, P][] = [], lab: P, shown = val;
   if (c.type === "radius" || c.type === "diameter") {
@@ -711,7 +720,7 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
       segs = [arc]; arrows = [[arc[0], arc[3]], [arc[28], arc[25]]]; lab = here ?? polar(V, rho, (sec.t0 + sec.t1) / 2);
       // the lines are carried to the arc where they stop short of it
       ext = [sec.t0, sec.t1].map(t0 => [V, polar(V, rho, t0)] as P[]).filter(l => !of.every(r => { const x = e(r); return x && x.lines[0] && x.lines[0].some((q: P) => dist(q, l[1]) < rho * 0.05 || dist(V, q) > rho * 0.9); }));
-      if (ghost) shown = String(r3(sec.deg));
+      if (ghost) shown = angTxt(sec.deg).replace("°", "");
     } else { lab = here ?? [mid(of[0])[0] + gap * 0.6, mid(of[0])[1] + gap * 0.6]; segs = [[mid(of[0]), lab]]; }
   } else {
     const L = of.map((r, i) => (r === "x" || r === "y" ? null : !r.includes(".") && en[i]?.type === "line" ? en[i] : null));
@@ -719,15 +728,23 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     if (of.length === 1 && L[0]) { p = L[0].points.a; q = L[0].points.b; }
     else if (of.length === 1) { p = [0, 0]; q = ptOf(v, of[0]); }
     else if (L[0] || L[1]) {
-      const l = L[0] ?? L[1], o: P = L[0] && L[1] ? mid(of[1]) : ptOf(v, L[0] ? of[1] : of[0]), u = dir(l), s0 = (o[0] - l.points.a[0]) * u[0] + (o[1] - l.points.a[1]) * u[1];
+      // between two lines the dimension starts at the far end of the second one, so it sits beside the shape and not across it
+      const l = L[0] ?? L[1], u = dir(l), along = (z: P) => (z[0] - l.points.a[0]) * u[0] + (z[1] - l.points.a[1]) * u[1];
+      const o: P = L[0] && L[1] ? [L[1].points.a, L[1].points.b].reduce((x: P, z: P) => (along(z) > along(x) + 1e-9 ? z : x)) : ptOf(v, L[0] ? of[1] : of[0]), s0 = along(o);
       p = [l.points.a[0] + u[0] * s0, l.points.a[1] + u[1] * s0]; q = o;
     } else { p = ptOf(v, of[0]); q = ptOf(v, of[1]); }
     const n: P = c.type === "distance_x" ? [0, 1] : c.type === "distance_y" ? [1, 0] : (() => { const d = dist(p, q) || 1; return [-(q[1] - p[1]) / d, (q[0] - p[0]) / d] as P; })();
     const m: P = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    // default place: outwards from the middle of the drawing
-    const all = v.entities.flatMap((x: any) => x.lines.flat()), cx = all.reduce((s: number, z: P) => s + z[0], 0) / (all.length || 1), cy = all.reduce((s: number, z: P) => s + z[1], 0) / (all.length || 1);
+    // default place: outwards from the middle of the shape the dimension belongs to (what touches its entities), else of the drawing
+    const near = (() => {
+      const pts = [p, q], own = en.filter(Boolean), touch = (x: any) => own.includes(x) || Object.values(x.points ?? {}).some((z: any) => own.some((y: any) => Object.values(y.points ?? {}).some((w: any) => dist(w, z) < 1e-6)) || pts.some(w => dist(w, z) < 1e-6));
+      return v.entities.filter(touch);
+    })();
+    const mine = near.flatMap((x: any) => x.lines.flat()), all = near.length > 1 ? mine : v.entities.flatMap((x: any) => x.lines.flat()), cx = all.reduce((s: number, z: P) => s + z[0], 0) / (all.length || 1), cy = all.reduce((s: number, z: P) => s + z[1], 0) / (all.length || 1);
     const sg = (m[0] - cx) * n[0] + (m[1] - cy) * n[1] >= 0 ? 1 : -1;
-    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * gap;
+    // and clear of that shape, so a dimension from the origin does not run through it
+    const side = mine.map((z: P) => (z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]), clear = sg > 0 ? Math.max(0, ...side) : -Math.min(0, ...side);
+    const h = here ? (here[0] - m[0]) * n[0] + (here[1] - m[1]) * n[1] : sg * (clear + gap * (of.some(r => r === "o" || r === "x" || r === "y") ? 2 : 1));
     const pr = (z: P): P => { const k = h - ((z[0] - m[0]) * n[0] + (z[1] - m[1]) * n[1]); return [z[0] + n[0] * k, z[1] + n[1] * k]; };
     const a = pr(p), b = pr(q), A = at(a), B = at(b), tight = Math.hypot(A[0] - B[0], A[1] - B[1]) < 34, u = unit(sub(b, a)), k = 13 * scale;
     // room for the arrows: inside the extension lines, or outside pointing in when it is tight
@@ -736,14 +753,14 @@ function Dim({ c, v, at, scale, ghost, places }: { c: any; v: any; at: (p: P) =>
     ext = [[p, a], [q, b]].map(([s, z]) => [s, addp(z, mulp(unit(sub(z, s)), 3 * scale))] as P[]);
     lab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   }
-  const txt = (off ? "(" : "") + expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" ? "°" : "") + (off ? ")" : "");
+  const txt = (off ? "(" : "") + expr + (c.type === "diameter" ? "⌀" : c.type === "radius" ? "R" : "") + shown + (c.type === "angle" && U.angUnit() === "deg" ? "°" : "") + (off ? ")" : "");
   const Q = at(lab), on = skSel.value.includes(c.id), w = txt.length * 6.6 + 8, kc = ghost ? "var(--accent)" : on ? "#ff8a1f" : col;
   const arrow = ([tip, from]: [P, P]) => {
     const T = at(tip), F = at(from), d = Math.hypot(T[0] - F[0], T[1] - F[1]) || 1, ux = (T[0] - F[0]) / d, uy = (T[1] - F[1]) / d, L = 9.5, Wd = 3.2;
     return <path d={`M${T[0]} ${T[1]}L${T[0] - ux * L - uy * Wd} ${T[1] - uy * L + ux * Wd}L${T[0] - ux * L + uy * Wd} ${T[1] - uy * L - ux * Wd}Z`} fill={kc} fill-opacity=".9" />;
   };
   return (
-    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} {...menuOf} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], value: String(c.expr ?? "") }; }}>
+    <g class="dim" style={{ pointerEvents: ghost ? "none" : "auto", opacity: ghost ? 0.85 : 1 }} {...hover} {...menuOf} onPointerDown={ghost ? undefined : ev => dimDown(ev, c)} onPointerMove={ghost ? undefined : dimMove} onPointerUp={ghost ? undefined : dimUp} onDblClick={ghost ? undefined : () => { editing.value = { id: c.id, x: Q[0], y: Q[1], dim: c.type === "angle" ? "angle" : "length", value: typeof c.expr === "number" ? String(+U.toUnit(c.expr, c.type === "angle" ? "angle" : "length").toFixed(Math.max(U.decimals(), 3))) : String(c.expr ?? "") }; }}>
       {ext.map(l => <path d={`M${at(l[0])}L${at(l[1])}`} stroke={kc} stroke-opacity=".45" stroke-dasharray={dash} />)}
       {segs.map(l => <><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke="transparent" stroke-width="12" fill="none" /><path d={l.map((q, i) => (i ? "L" : "M") + at(q).join(" ")).join("")} stroke={kc} stroke-opacity=".85" stroke-dasharray={dash} fill="none" /></>)}
       {arrows.map(arrow)}
@@ -771,7 +788,8 @@ function DimInput() {
   const e = editing.value!, r = useRef<HTMLInputElement>(null);
   useEffect(() => { r.current?.focus(); r.current?.select(); }, [e.id, e.x]);
   const ok = async () => {
-    const t0 = r.current!.value.trim(), v = isNaN(+t0) ? t0 : +t0;
+    // a bare number is in the document's units; the solver gets mm or degrees, an expression goes as written
+    const t0 = r.current!.value.trim(), v = U.fromUnit(t0, e.dim ?? "length") ?? t0;
     if (t0 === "") { editing.value = null; return; }
     if (e.id?.startsWith("sides:")) {
       const n = Math.round(+t0);
@@ -816,7 +834,13 @@ export async function defineSketch() { await edit({ define: true }, t("Define fu
 export async function closeGaps() { await edit({ fix: ["near"] }, t("Close gaps")); }
 
 /** Removes the constraints the solver found redundant (one per group); conflicting ones are left to the user. */
-export async function removeRedundant() { conHover.value = null; await edit({ remove_redundant: true }, t("Remove redundant")); }
+export async function removeRedundant() {
+  conHover.value = null;
+  // say what goes, so nothing vanishes unexplained
+  const v = view(), gone = (v?.suggest ?? []).map((id: string) => v.constraints.find((c: any) => c.id === id)).filter((c: any) => c?.problem?.startsWith("redundant"));
+  await edit({ remove_redundant: true }, t("Remove redundant"));
+  if (gone.length) S.toast(t("Removed") + ": " + gone.map((c: any) => t(c.type) + (c.value != null ? ` ${typeof c.value === "number" ? U.fmt(c.value, /angle/.test(c.type) ? "angle" : "length") : c.value}` : "")).join(", "));
+}
 
 export function toggleConstruction() {
   const k = S.sketching.value!, v = view(), s = skSel.value.filter(x => v?.entities.some((e: any) => e.id === x));

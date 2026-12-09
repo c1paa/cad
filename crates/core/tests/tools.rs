@@ -106,6 +106,25 @@ fn bracket_from_start_to_files() {
 }
 
 #[test]
+fn document_units_change_only_the_window() {
+    let a = A::new("units");
+    a.ok("doc_new", json!({"name": "Units"}));
+    let u = a.ok("doc_units", json!({}));
+    assert_eq!((u["length"].as_str(), u["angle"].as_str(), u["decimals"].as_u64()), (Some("mm"), Some("deg"), Some(2)), "{u}");
+    let u = a.ok("doc_units", json!({"length": "in", "angle": "rad", "decimals": 3}));
+    assert_eq!((u["length"].as_str(), u["angle"].as_str(), u["decimals"].as_u64()), (Some("in"), Some("rad"), Some(3)), "{u}");
+    assert_eq!(a.ok("doc_overview", json!({}))["units"]["length"], "in");
+    assert!(a.err("doc_units", json!({"length": "yd"})).contains("use one of mm, cm, m, in, ft"));
+    assert!(a.err("doc_units", json!({"decimals": 9})).contains("0 to 6"));
+    // tools still read bare numbers as millimetres
+    a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 10]}}));
+    let m = a.ok("measure", json!({}));
+    near(&m["size"][0], 10.0);
+    a.ok("undo", json!({"steps": 2}));
+    assert_eq!(a.ok("doc_units", json!({}))["length"], "mm");
+}
+
+#[test]
 fn assembly_with_joints() {
     let a = A::new("asm");
     a.ok("doc_new", json!({"name": "Hinge"}));
@@ -1752,6 +1771,202 @@ fn assembly_drawings_carry_balloons_numbered_as_the_parts_list() {
     let p = a.dir.join("stand.pdf");
     a.ok("drawing", json!({"balloons": true, "bom_table": true, "path": p}));
     assert!(std::fs::read(&p).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn assembly_drawing_sets_give_every_part_a_sheet() {
+    let a = A::new("drawset");
+    a.ok("doc_new", json!({"name": "Stand"}));
+    let part = |n: &str, at: Value, f: Value| {
+        a.ok("component_add", json!({"name": n, "at": at, "material": "steel"}));
+        a.ok("feature_add", json!({"component": n, "type": f["type"], "params": f["params"]}))["id"].as_str().unwrap().to_string()
+    };
+    let base = part("base", json!([0, 0, 0]), json!({"type": "box", "params": {"size": [80, 50, 10]}}));
+    a.ok("feature_add", json!({"component": "base", "type": "hole", "params": {"on": format!("{base}.top"), "at": [[-25, 0], [25, 0]], "d": 6}}));
+    part("post", json!([-25, 0, 10]), json!({"type": "cylinder", "params": {"d": 10, "h": 40}}));
+    a.ok("instance_add", json!({"component": "post", "at": [25, 0, 10]}));
+    let r = a.ok("drawing", json!({"set": true}));
+    let sheets = r["sheets"].as_array().unwrap();
+    assert_eq!(sheets.len(), 3, "{r:#}");
+    let s0 = sheets[0]["svg"].as_str().unwrap();
+    assert!(s0.contains("class=\"balloon\"") && s0.contains(">Qty<"), "the assembly sheet carries balloons and the parts list");
+    assert!(s0.contains("1/3"), "sheet numbers");
+    assert_eq!(sheets[1]["title"], "1. base");
+    assert_eq!(sheets[2]["title"], "2. post");
+    let s2 = sheets[2]["svg"].as_str().unwrap();
+    assert!(s2.contains("qty 2") && s2.contains("3/3"), "the part sheet says how many and which sheet");
+    // the base sheet places its holes from the edges: 15 and 65 along 80
+    let s1 = sheets[1]["svg"].as_str().unwrap();
+    for t in [">15<", ">65<", ">0<"] {
+        assert!(s1.contains(t), "{t} missing on the part sheet");
+    }
+    assert!(!s0.contains(">65<"), "no hole positions on the assembly sheet");
+    // where the posts stand on the base: 10 and 60 along x, 20 along y, on top of it at 10
+    for t in [">10<", ">60<", ">20<", ">50<"] {
+        assert!(s0.contains(t), "{t}: the assembly sheet places its parts");
+    }
+    if let Ok(p) = std::env::var("TENON_DRAWING_SET") {
+        for (i, x) in sheets.iter().enumerate() {
+            std::fs::write(format!("{p}-{i}.svg"), x["svg"].as_str().unwrap()).unwrap();
+        }
+    }
+    // a PDF with a page per sheet, SVG files numbered
+    let p = a.dir.join("stand.pdf");
+    a.ok("drawing", json!({"set": true, "path": p}));
+    let pdf = String::from_utf8_lossy(&std::fs::read(&p).unwrap()).to_string();
+    assert!(pdf.contains("/Count 3"), "three pages");
+    let p = a.dir.join("stand.svg");
+    let r = a.ok("drawing", json!({"set": true, "path": p}));
+    assert_eq!(r["paths"].as_array().unwrap().len(), 3, "{r}");
+    assert!(a.dir.join("stand-3.svg").exists());
+    // a part alone stays one sheet; positions can be turned off
+    let one = a.ok("drawing", json!({"component": "base", "set": true}));
+    assert!(one["svg"].as_str().unwrap().contains(">65<"));
+    assert!(!a.ok("drawing", json!({"component": "base", "ordinates": false}))["svg"].as_str().unwrap().contains(">65<"));
+    assert!(a.err("drawing", json!({"set": "yes"})).contains("true or false"));
+    assert!(a.err("drawing", json!({"path": a.dir.join("x.png")})).contains(".pdf, .svg or .dxf"));
+}
+
+#[test]
+fn part_drawings_give_every_size_once() {
+    let a = A::new("ordinates");
+    a.ok("doc_new", json!({"name": "Bracket"}));
+    let add = |t: &str, p: Value| a.ok("feature_add", json!({"type": t, "params": p}))["id"].as_str().unwrap().to_string();
+    let b = add("box", json!({"size": [80, 50, 10]}));
+    let t = add("box", json!({"size": [15, 50, 40], "op": "join"}));
+    add("box", json!({"at": [-25, 5, 4], "size": [20, 20, 6], "op": "cut"}));
+    add("hole", json!({"on": format!("{b}.top"), "at": [[25, -15], [25, 15]], "d": 6.6}));
+    add("fillet", json!({"edges": [format!("{b}.front|{b}.right"), format!("{b}.back|{b}.right")], "r": 5}));
+    add("chamfer", json!({"edges": [format!("{t}.left|{t}.top")], "d": 2}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_ORD") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    // x: pocket 5..25, the upright 32.5..47.5, holes at 65, overall 80; y: pocket 20..40, holes 10 and 40, overall 50;
+    // z: pocket floor 4, plate 10, top 40
+    for t in ["5", "25", "32.5", "47.5", "65", "80", "20", "50", "4"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+    assert_eq!((n("10"), n("40")), (2, 2), "10 and 40 once as y and once as z");
+    for t in ["2x \u{2300}6.6", "2x R5", "2\u{d7}45\u{b0}"] {
+        assert_eq!(n(t), 1, "note {t}");
+    }
+    // the far end of the chamfer, the fillet ends and the hole edges are said by their notes
+    for t in ["34.5", "38", "75", "61.7", "68.3"] {
+        assert_eq!(n(t), 0, "{t} is not a size of its own");
+    }
+    // a turned part: steps from the bottom, diameters as notes, the one under the shoulder too
+    a.ok("doc_new", json!({"name": "Shaft"}));
+    add("cylinder", json!({"d": 20, "h": 30}));
+    add("cylinder", json!({"d": 12, "h": 20, "at": [0, 0, 30], "op": "join"}));
+    add("cylinder", json!({"d": 8, "h": 10, "at": [0, 0, -10], "op": "join"}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    for t in ["10", "40", "60", "\u{2300}8", "\u{2300}12", "\u{2300}20"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+}
+
+#[test]
+fn hole_patterns_are_placed_by_their_pitch() {
+    let a = A::new("patterns");
+    let add = |t: &str, p: Value| a.ok("feature_add", json!({"type": t, "params": p}))["id"].as_str().unwrap().to_string();
+    // a grid of 4 by 3 holes: the first hole placed, then 3×50 and 2×30
+    a.ok("doc_new", json!({"name": "Grid"}));
+    let b = add("box", json!({"size": [200, 100, 10]}));
+    let at: Vec<Value> = [-75, -25, 25, 75].iter().flat_map(|x| [-30, 0, 30].map(|y| json!([x, y]))).collect();
+    add("hole", json!({"on": format!("{b}.top"), "at": at, "d": 8}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_GRID") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    for t in ["3\u{d7}50 (=150)", "2\u{d7}30 (=60)", "12x \u{2300}8", "25", "20", "200", "100"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+    for t in ["75", "125", "175", "50", "80"] {
+        assert_eq!(n(t), 0, "{t}: the pitch places that hole");
+    }
+    // six holes on a circle round a bore: EQS and the diameter of the circle, no position per hole
+    a.ok("doc_new", json!({"name": "Flange"}));
+    let c = add("cylinder", json!({"d": 120, "h": 10}));
+    let at: Vec<Value> = (0..6).map(|i| { let t = (i as f64 * 60f64).to_radians(); json!([40.0 * t.cos(), 40.0 * t.sin()]) }).collect();
+    add("hole", json!({"on": format!("{c}.top"), "at": at, "d": 10}));
+    add("hole", json!({"on": format!("{c}.top"), "at": [[0, 0]], "d": 30}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_PCD") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    for t in ["6x \u{2300}10 EQS", "\u{2300}80", "\u{2300}30", "\u{2300}120"] {
+        assert_eq!(n(t), 1, "{t} once");
+    }
+    for t in ["20", "40", "100", "25.36", "94.64"] {
+        assert_eq!(n(t), 0, "{t}: the circle of holes places that hole");
+    }
+}
+
+#[test]
+fn scattered_holes_go_in_a_hole_table() {
+    let a = A::new("holetable");
+    a.ok("doc_new", json!({"name": "Plate"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [300, 200, 8]}}))["id"].as_str().unwrap().to_string();
+    // 26 holes with no pattern, each at its own x and y: too many single positions for a band
+    let at: Vec<Value> = (0..26).map(|i| json!([-130 + i * 10 + (i * 7) % 5, -85 + (i * 37) % 170])).collect();
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": at, "d": 5}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": [[60, 60]], "d": 12}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_HOLES") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    // the large hole is A1, the small ones B1..B26, each labelled on the view and listed in the table
+    assert_eq!(n("A1"), 2, "A1 on the view and in the table");
+    assert_eq!(n("B26"), 2);
+    assert_eq!(n("B27"), 0);
+    assert_eq!(n("\u{2300}5"), 26, "the size of each row");
+    assert_eq!(n("26x \u{2300}5"), 0, "no leader repeats the size the table gives");
+    // the outline is still placed on the view
+    assert_eq!(n("300"), 1);
+    assert_eq!(n("200"), 1);
+}
+
+#[test]
+fn small_features_of_a_large_part_get_detail_views() {
+    let a = A::new("autodetail");
+    a.ok("doc_new", json!({"name": "Bed"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [2000, 800, 40]}}))["id"].as_str().unwrap().to_string();
+    // a few small holes in one corner: specks at the scale of the sheet
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": [[900, 350], [920, 350], [900, 330]], "d": 4}}));
+    a.ok("feature_add", json!({"type": "hole", "params": {"on": format!("{b}.top"), "at": [[-600, 0]], "d": 60}}));
+    let r = a.ok("drawing", json!({}));
+    let svg = r["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_DETAIL") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    let scale = r["scale"].as_str().unwrap().to_string();
+    assert!(n(&format!("B ({})", "2:1")) + n("B (1:1)") + n("B (5:1)") + n("B (4:1)") == 1, "one detail B, sheet {scale}");
+    assert_eq!(n("B"), 1, "the circle on the view is lettered B");
+    // the size of the small holes is on the detail, once; the large hole keeps its note on the view
+    assert_eq!(n("3x \u{2300}4"), 1);
+    assert_eq!(n("\u{2300}60"), 1);
+    // none when told so
+    let svg = a.ok("drawing", json!({"details": false}))["svg"].as_str().unwrap().to_string();
+    assert!(!svg.contains(">B<"));
+    assert!(a.err("drawing", json!({"details": "yes"})).contains("true or false"));
+    // the same small fillet at every corner: one detail per view that shows it, not one per corner
+    a.ok("doc_new", json!({"name": "Lid"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [2000, 800, 40]}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"type": "fillet", "params": {"edges": {"of": format!("{b}.top")}, "r": 2}}));
+    let svg = a.ok("drawing", json!({}))["svg"].as_str().unwrap().to_string();
+    if let Ok(p) = std::env::var("TENON_DRAWING_DETAIL2") {
+        std::fs::write(p, &svg).unwrap();
+    }
+    let n = |t: &str| svg.matches(&format!(">{t}<")).count();
+    assert!((1..=2).contains(&(n("B") + n("C") + n("D"))), "a detail per view at most");
+    assert_eq!(n("E"), 0);
 }
 
 #[test]
