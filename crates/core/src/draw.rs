@@ -222,6 +222,9 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let fit = opts["hole_fit"].as_str().unwrap_or("");
     let threads = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
     let mut notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], &pats[i], per, fit, &threads, ord_on && part)).collect();
+    if ord_on && part {
+        once_on_sheet(&mut notes, &shapes, per);
+    }
     let holes = hole_rows(&views, &pats, &tabled, per, fit, &threads);
     // the size of a hole in the table is in its row, not again on a leader
     for (i, n) in notes.iter_mut().enumerate() {
@@ -933,6 +936,96 @@ fn notes_of(v: &View, pats: &[Pat], per: f64, fit: &str, threads: &[(f64, String
     out
 }
 
+/// Fillets and 45° chamfers of the part as the model has them: the radius of each partial cylinder face, and how many plane
+/// or cone faces lie at 45°. A view shows a chamfer of a turned part as two lines and the same fillet in two views.
+fn model_rounds(shapes: &[Shape]) -> (Vec<f64>, usize) {
+    let (mut radii, mut chamfers) = (vec![], 0);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    for sp in shapes {
+        let topo = sp.topo();
+        for fc in &topo.faces {
+            match fc.kind.as_str() {
+                "cylinder" => {
+                    let (Some(ax), Some(o), Some(r)) = (fc.axis, fc.origin, fc.radius) else { continue };
+                    let ax = ax.normalize();
+                    let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for e in fc.edges.iter().filter_map(|i| topo.edges.get(*i)) {
+                        for p in [e.start, e.end, e.mid] {
+                            t0 = t0.min((p - o).dot(ax));
+                            t1 = t1.max((p - o).dot(ax));
+                        }
+                    }
+                    // less than half way round: a fillet, not a hole or a boss
+                    if t1 - t0 > 1e-6 && r > 0.0 && fc.area / (r * (t1 - t0)) < std::f64::consts::PI - 0.01 {
+                        radii.push(r);
+                    }
+                }
+                "cone" => {
+                    if let Some(ax) = fc.axis {
+                        if (fc.normal.normalize().dot(ax.normalize()).abs() - h).abs() < 0.01 {
+                            chamfers += 1;
+                        }
+                    }
+                }
+                "plane" => {
+                    let mut n = fc.normal.normalize().abs().to_array();
+                    n.sort_by(|a, b| a.total_cmp(b));
+                    if n[0] < 0.01 && (n[1] - h).abs() < 0.01 && (n[2] - h).abs() < 0.01 {
+                        chamfers += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (radii, chamfers)
+}
+
+/// A radius or chamfer note stands on one view only, the one that shows most of them, and counts the faces of the model rather
+/// than the lines of that view: "4x 1×45°" once, not "2x" in front, "2x" at the side and "4x" on top.
+fn once_on_sheet(notes: &mut [Vec<Note>], shapes: &[Shape], per: f64) {
+    let base = |t: &str| -> (usize, String) {
+        match t.split_once("x ") {
+            Some((n, b)) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => (n.parse().unwrap_or(1), b.to_string()),
+            _ => (1, t.to_string()),
+        }
+    };
+    let is_r = |b: &str| b.strip_prefix('R').is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ','));
+    let is_ch = |b: &str| b.ends_with("\u{d7}45\u{b0}");
+    let (radii, chamfers) = model_rounds(shapes);
+    let mut sizes: Vec<String> = vec![];
+    for n in notes.iter().flatten() {
+        let b = base(&n.text).1;
+        if (is_r(&b) || is_ch(&b)) && !sizes.contains(&b) {
+            sizes.push(b);
+        }
+    }
+    let one_chamfer = sizes.iter().filter(|b| is_ch(b)).count() == 1;
+    for b in sizes {
+        // where it stands, and how many that view shows
+        let mut at: Vec<(usize, usize, usize)> = vec![];
+        for (k, ns) in notes.iter().enumerate() {
+            for (i, n) in ns.iter().enumerate() {
+                let (c, nb) = base(&n.text);
+                if nb == b {
+                    at.push((k, i, c));
+                }
+            }
+        }
+        let shown = at.iter().map(|a| a.2).max().unwrap_or(1);
+        let model = if is_r(&b) { radii.iter().filter(|r| format!("R{}", fmt_len(per, **r)) == b).count() } else if one_chamfer { chamfers } else { 0 };
+        let count = if model > 0 { model } else { shown };
+        let keep = at.iter().max_by(|x, y| x.2.cmp(&y.2).then(y.0.cmp(&x.0))).map(|a| (a.0, a.1));
+        for (k, i, _) in at.iter().rev() {
+            if Some((*k, *i)) == keep {
+                notes[*k][*i].text = if count > 1 { format!("{count}x {b}") } else { b.clone() };
+            } else {
+                notes[*k].remove(*i);
+            }
+        }
+    }
+}
+
 /// A pattern of equal holes on a view, placed by its first hole and its pitch instead of a position per hole (decisions/0029).
 #[derive(Clone)]
 enum Pat {
@@ -1247,6 +1340,8 @@ fn seen_point(shapes: &[Shape], comps: &[String], comp: &str, f: &Frame) -> Opti
     let mut best: Option<(f64, [f64; 2])> = None;
     for (_, b) in boxes.iter().enumerate().filter(|(i, _)| comps[*i] == comp) {
         let n = 9;
+        // which grid points show the part: a dot whose neighbours show it too is inside it, not on the edge of another part
+        let mut shows = vec![vec![None; n]; n];
         for a in 0..n {
             for c in 0..n {
                 let u = b.lo[0] + (b.hi[0] - b.lo[0]) * (0.1 + 0.8 * a as f64 / (n - 1) as f64);
@@ -1264,11 +1359,23 @@ fn seen_point(shapes: &[Shape], comps: &[String], comp: &str, f: &Frame) -> Opti
                     }
                 }
                 if let Some((_, j)) = hit.filter(|h| comps[h.1] == comp) {
-                    let k = (u - boxes[j].mid[0]).hypot(v - boxes[j].mid[1]);
-                    if best.is_none_or(|x| k < x.0) {
-                        best = Some((k, [u, v]));
+                    shows[a][c] = Some(((u - boxes[j].mid[0]).hypot(v - boxes[j].mid[1]), [u, v]));
+                }
+            }
+        }
+        let inside = |a: usize, c: usize| a > 0 && c > 0 && a + 1 < n && c + 1 < n && [(a - 1, c), (a + 1, c), (a, c - 1), (a, c + 1)].iter().all(|q| shows[q.0][q.1].is_some());
+        for pass in [true, false] {
+            for a in 0..n {
+                for c in 0..n {
+                    if let Some((k, q)) = shows[a][c].filter(|_| !pass || inside(a, c)) {
+                        if best.is_none_or(|x| k < x.0) {
+                            best = Some((k, q));
+                        }
                     }
                 }
+            }
+            if best.is_some() {
+                break;
             }
         }
         if best.is_some() {
@@ -1586,7 +1693,14 @@ fn auto_details(views: &[View], notes: &[Vec<Note>], scale: f64) -> Vec<AutoDeta
     out.sort_by(|a, b| b.0.cmp(&a.0).then(b.3.cmp(&a.3)).then(a.2.k.cmp(&b.2.k)));
     // the same corner four times over is drawn once: the fillets of a plate, a hole repeated along a beam
     let mut seen: Vec<(usize, Vec<i64>)> = vec![];
-    out.retain(|x| if seen.contains(&(x.2.k, x.1.clone())) { false } else { seen.push((x.2.k, x.1.clone())); true });
+    // and a place without a note whose sizes another place already shows, in this view or another, tells nothing new
+    out.retain(|x| {
+        let dup = seen.iter().any(|s| s.1 == x.1 && (s.0 == x.2.k || !x.3));
+        if !dup {
+            seen.push((x.2.k, x.1.clone()));
+        }
+        !dup
+    });
     out.into_iter().take(4).map(|x| x.2).collect()
 }
 
