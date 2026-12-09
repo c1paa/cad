@@ -29,6 +29,11 @@ pub struct Sheet {
     pub balloons: Vec<Value>,
     /// what could not be drawn as asked, in words for the agent
     pub notes: Vec<String>,
+    /// the document's length unit and millimetres in one of it: sizes on the sheet are written in it (decisions/0051)
+    pub unit: String,
+    pub per: f64,
+    /// what the title block names: the component, with its item number on a part sheet of a set
+    pub title: String,
 }
 
 struct View {
@@ -78,6 +83,83 @@ pub fn view_frame(name: &str) -> Frame {
     Frame { o: DVec3::ZERO, x, y: d.cross(x), z: d }
 }
 
+/// The sheets of a drawing: one, or with `set` for an assembly the assembly sheet (balloons and parts list unless told otherwise)
+/// and then one sheet per row of the parts list, each part alone in its own coordinates (decisions/0027).
+pub fn sheets(snap: &Snap, top: &str, opts: &Value) -> R<Vec<Sheet>> {
+    let set = match &opts["set"] {
+        Value::Null | Value::Bool(false) => false,
+        Value::Bool(true) => true,
+        _ => return Err("'set' is true or false".into()),
+    };
+    let drawable = |c: &str| visible(snap, c).iter().any(|v| !v.hidden && !v.body.mesh);
+    let rows: Vec<_> = if set { crate::export::bom_rows(snap, top).into_iter().filter(|r| r.comp != top && drawable(&r.comp)).collect() } else { vec![] };
+    if rows.is_empty() {
+        return Ok(vec![sheet(snap, top, opts)?]);
+    }
+    let n = rows.len() + 1;
+    let mut a = opts.clone();
+    for (k, v) in [("balloons", Value::from("auto")), ("bom_table", Value::Bool(true))] {
+        if a[k].is_null() {
+            a[k] = v;
+        }
+    }
+    a["_page"] = serde_json::json!([1, n]);
+    let first = sheet(snap, top, &a)?;
+    // what a part sheet keeps of the options: the general ones, not those that point at the assembly
+    let keep = ["projection", "tolerance", "roughness", "hole_fit", "dim_tol", "author", "centerlines", "ordinates"];
+    let parts: Vec<Sheet> = {
+        use rayon::prelude::*;
+        rows.par_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut o = serde_json::Map::new();
+                for k in keep {
+                    if !opts[k].is_null() {
+                        o.insert(k.into(), opts[k].clone());
+                    }
+                }
+                o.insert("_page".into(), serde_json::json!([i + 2, n]));
+                o.insert("_item".into(), r.item.into());
+                o.insert("_qty".into(), r.quantity.into());
+                sheet(snap, &r.comp, &Value::Object(o)).map_err(|e| format!("sheet {} ({}): {e}", i + 2, snap.view.comps[&r.comp].name))
+            })
+            .collect::<R<Vec<_>>>()?
+    };
+    Ok(std::iter::once(first).chain(parts).collect())
+}
+
+/// Writes sheets by the extension: one PDF with a page each, or for SVG and DXF a file each (name-1.svg, name-2.svg…).
+pub fn write(sheets: &[Sheet], path: &std::path::Path) -> R<Value> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let put = |p: &std::path::Path, d: &[u8]| std::fs::write(p, d).map_err(|e| format!("{}: {e}", p.display()));
+    let one = |s: &Sheet| -> Vec<u8> { if ext == "svg" { s.svg().into_bytes() } else { s.dxf().into_bytes() } };
+    let first = &sheets[0];
+    let mut o = serde_json::json!({"path": path, "sheet": first.size_name, "scale": first.scale_text()});
+    if ext == "pdf" {
+        let d = pdf_pages(sheets);
+        put(path, &d)?;
+        o["bytes"] = d.len().into();
+    } else if sheets.len() == 1 {
+        let d = one(first);
+        put(path, &d)?;
+        o["bytes"] = d.len().into();
+    } else {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut paths = vec![];
+        for (i, s) in sheets.iter().enumerate() {
+            let p = path.with_file_name(format!("{stem}-{}.{ext}", i + 1));
+            put(&p, &one(s))?;
+            paths.push(p);
+        }
+        o["path"] = serde_json::json!(paths[0]);
+        o["paths"] = serde_json::json!(paths);
+    }
+    if sheets.len() > 1 {
+        o["sheets"] = sheets.iter().map(|s| serde_json::json!({"title": s.title, "sheet": s.size_name, "scale": s.scale_text()})).collect();
+    }
+    Ok(o)
+}
+
 pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let mut l: Vec<_> = visible(snap, top).into_iter().filter(|v| !v.hidden && !v.body.mesh).collect();
     if l.is_empty() {
@@ -106,7 +188,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     }
     let tol = (hi - lo).length() * 0.0005;
     let mk = |name: &'static str| -> R<View> {
-        let prims = Shape::hlr(&shapes, &view_frame(name), tol)?;
+        let prims: Vec<Draw2> = Shape::hlr(&shapes, &view_frame(name), tol)?.into_iter().map(as_arc).collect();
         let (lo, hi) = bounds(&prims);
         Ok(View { prims, lo, hi, name })
     };
@@ -119,38 +201,98 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     let sz = |v: &View| (v.hi[0] - v.lo[0], v.hi[1] - v.lo[1]);
     let ((fw, fh), (_, th), (sw, _), (iw, ih)) = (sz(&views[0]), sz(&views[1]), sz(&views[2]), sz(&views[3]));
     let (gap, m) = (26.0, 12.0);
-    let want = opts["size"].as_str().unwrap_or("");
-    let sizes: Vec<(&'static str, f64, f64)> = vec![("A4", 297., 210.), ("A3", 420., 297.), ("A2", 594., 420.), ("A1", 841., 594.)];
-    let std_scales = [10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
-    let mut pick = None;
-    for (n, w, h) in sizes.iter().filter(|s| want.is_empty() || s.0.eq_ignore_ascii_case(want)) {
-        let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0, h - 2.0 * m - 36.0 - 1.5 * gap - tab_h);
-        let s = std_scales.iter().copied().find(|s| (fw + sw) * s <= aw * 0.86 && (fh + th) * s <= ah).unwrap_or(0.001);
-        pick = Some((*n, *w, *h, s));
-        if s >= 0.5 || !want.is_empty() {
-            break;
-        }
+    let unit = if snap.view.units.is_empty() { "mm".to_string() } else { snap.view.units.clone() };
+    let per = crate::tools::docs::LENGTH_UNITS.iter().find(|u| u.0 == unit).map_or(1.0, |u| u.1);
+    // on a part every size, once, as ordinates from one side per axis; on an assembly where each part sits (decisions/0028)
+    let part = comps.iter().all(|c| c == top);
+    let ord_on = match &opts["ordinates"] {
+        Value::Null => true,
+        Value::Bool(b) => *b,
+        _ => return Err("'ordinates' is true or false".into()),
+    };
+    // the tolerance written after the overall sizes
+    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", fmt_len(per, n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
+    // rows, grids and circles of equal holes: the first one placed, then the pitch (decisions/0029)
+    let pats: Vec<Vec<Pat>> = (0..3).map(|i| if ord_on && part { patterns(&views[i]) } else { vec![] }).collect();
+    let (ords, tabled): (Vec<Option<Ords>>, [bool; 3]) = match (ord_on, part) {
+        (true, true) => ordinates(&views, &pats, per, &dt),
+        (true, false) if opts["explode"].is_null() => (placements(&views, &shapes.iter().map(|s| { let p = s.props(); (p.min, p.max) }).collect::<Vec<_>>(), per, &dt), [false; 3]),
+        _ => ((0..3).map(|_| None).collect(), [false; 3]),
+    };
+    let fit = opts["hole_fit"].as_str().unwrap_or("");
+    let threads = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
+    let mut notes: Vec<Vec<Note>> = (0..3).map(|i| notes_of(&views[i], &pats[i], per, fit, &threads, ord_on && part)).collect();
+    let holes = hole_rows(&views, &pats, &tabled, per, fit, &threads);
+    // the size of a hole in the table is in its row, not again on a leader
+    for (i, n) in notes.iter_mut().enumerate() {
+        n.retain(|n| !holes.iter().any(|h| h.view == i && (n.text == h.size || n.text.ends_with(&format!("x {}", h.size)))));
     }
-    let (size_name, w, h, scale) = pick.ok_or("unknown sheet size (A4, A3, A2, A1)")?;
-    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![] };
+    let tab_h = tab_h + if holes.is_empty() { 0.0 } else { HOLE_ROW * (holes.len() + 1) as f64 + 4.0 };
+    // bands and notes take room on the sheet whatever the scale: left of a view, below it and above it
+    let pad_l = |i: usize| ords[i].as_ref().filter(|o| !o.ys.is_empty()).map_or(0.0, |o| ORD_OFF + o.ly + 2.0);
+    let pad_b = |i: usize| ords[i].as_ref().filter(|o| !o.xs.is_empty()).map_or(0.0, |o| ORD_OFF + o.lx + 2.0);
+    let pad_t = |i: usize| notes_h(&notes[i]);
+    let top_row = if first_angle { pad_t(0).max(pad_t(2)) } else { pad_t(1) };
+    let above_all = top_row + if first_angle { pad_t(1) } else { pad_t(0).max(pad_t(2)) };
+    let left1 = pad_l(0).max(pad_l(1));
+    let below = if first_angle { pad_b(0).max(pad_b(2)) } else { pad_b(1) };
+    let below_all = below + if first_angle { pad_b(1) } else { pad_b(0).max(pad_b(2)) };
+    let want = opts["size"].as_str().unwrap_or("");
+    let sizes: Vec<(&'static str, f64, f64)> = vec![("A4", 297., 210.), ("A3", 420., 297.), ("A2", 594., 420.), ("A1", 841., 594.), ("A0", 1189., 841.)];
+    let std_scales = [10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
+    let fits: Vec<(&'static str, f64, f64, f64)> = sizes
+        .iter()
+        .filter(|s| want.is_empty() || s.0.eq_ignore_ascii_case(want))
+        .map(|(n, w, h)| {
+            let (aw, ah) = (w - 2.0 * m - 2.0 * gap - 12.0 - left1 - pad_l(2), h - 2.0 * m - 36.0 - 1.5 * gap - tab_h - below_all - above_all);
+            (*n, *w, *h, std_scales.iter().copied().find(|s| (fw + sw) * s <= aw * 0.86 && (fh + th) * s <= ah).unwrap_or(0.001))
+        })
+        .collect();
+    // full size on A4 or A3 when it fits there, else the smallest sheet that keeps 1:2, else the largest sheet
+    let pick = fits.iter().take(2).find(|f| f.3 >= 1.0).or_else(|| fits.iter().find(|f| f.3 >= 0.5)).or(fits.last()).copied();
+    let (size_name, w, h, scale) = pick.ok_or("unknown sheet size: A4, A3, A2, A1 or A0")?;
+    let mut sh = Sheet { w, h, size_name, scale, items: vec![], balloons: vec![], notes: vec![], unit, per, title: String::new() };
     let fr = |a: f64| vec![[a, a], [w - a, a], [w - a, h - a], [a, h - a]];
     sh.items.push(Item::Path("frame", fr(m * 0.6), true));
 
     // the front view sits top left in first angle projection (top below, left to the right)
-    let x0 = m + gap * 0.9;
-    let x1 = x0 + fw * scale + gap;
-    let (yf, yt) = if first_angle { (m + gap * 0.5, m + gap * 0.5 + fh * scale + gap) } else { (m + gap * 0.5 + th * scale + gap, m + gap * 0.5) };
+    let x0 = m + gap * 0.9 + left1;
+    let x1 = x0 + fw * scale + gap + pad_l(2);
+    let (yf, yt) = if first_angle {
+        (m + gap * 0.5 + top_row, m + gap * 0.5 + top_row + fh * scale + gap + below + pad_t(1))
+    } else {
+        (m + gap * 0.5 + top_row + th * scale + gap + below + pad_t(0).max(pad_t(2)), m + gap * 0.5 + top_row)
+    };
     let place = [(0usize, x0, yf), (1, x0, yt), (2, x1, yf)];
     for (i, x, y) in place {
         put(&mut sh, &views[i], x, y, scale, true);
     }
     // in the free corner an isometric view, or the section when one is asked for
-    let (rx, ry) = (w - m - 8.0 - x1.max(x0 + fw * scale + gap), if first_angle { h - m - 42.0 - yt - tab_h } else { yf - m - 10.0 });
+    // two free places on the right: beside the top view, and beside the front and side views; a tall part gets the one
+    // that leaves its view bigger
+    let rx = w - m - 8.0 - x1.max(x0 + fw * scale + gap);
+    let (ry, y_iso) = if first_angle { (h - m - 42.0 - yt - tab_h, yt) } else { (yf - m - 10.0, m + 8.0) };
+    let rx2 = rx - sw * scale - gap;
+    let (ry2, y_iso2) = if first_angle { (yt - gap - m - 8.0, m + 8.0) } else { (h - m - 12.0 - tab_h - yf, yf) };
+    let room = |rx: f64, ry: f64| (rx / iw.max(1e-9)).min(ry / ih.max(1e-9));
+    let (rx, ry, y_iso) = if rx2 > 0.0 && ry2 > 0.0 && room(rx2, ry2) > room(rx, ry) { (rx2, ry2, y_iso2) } else { (rx, ry, y_iso) };
     let sec = section_view(&shapes, opts, (lo + hi) / 2.0, tol)?;
     let det = detail_view(&views, opts, first_angle)?;
     if sec.is_some() && det.is_some() {
         return Err("a section and a detail view share the free corner of the sheet: make two drawings".into());
     }
+    let auto_on = match &opts["details"] {
+        Value::Null => true,
+        Value::Bool(b) => *b,
+        _ => return Err("'details' is true or false".into()),
+    };
+    // features too small to read at the scale of the sheet get circled and drawn larger in the free corner (decisions/0031)
+    let autos = if auto_on && part && sec.is_none() && det.is_none() && wants.is_empty() { auto_details(&views, &notes, scale) } else { vec![] };
+    // half the corner when every detail fits there, and the isometric view keeps the other half
+    let (half, rest) = if rx > ry { ([w - m - 8.0 - rx, y_iso, rx / 2.0, ry], (rx / 2.0, ry, y_iso)) } else { ([w - m - 8.0 - rx, y_iso + ry / 2.0, rx, ry / 2.0], (rx, ry / 2.0, y_iso)) };
+    let split = !autos.is_empty() && detail_grid(None, &views, &place, &mut notes, &autos, scale, half, false) == autos.len();
+    let drawn = !autos.is_empty() && detail_grid(Some(&mut sh), &views, &place, &mut notes, &autos, scale, if split { half } else { [w - m - 8.0 - rx, y_iso, rx, ry] }, marks_on(opts)?) > 0 && !split;
+    let (rx, ry, y_iso) = if split { rest } else { (rx, ry, y_iso) };
     let (cw, ch) = match (&sec, &det) { (Some((v, ..)), _) => sz(v), (_, Some((v, ..))) => sz(v), _ => (iw, ih) };
     let cap = match &det { Some((.., want)) => want.unwrap_or(scale * 4.0), None => scale };
     // balloons on the isometric view need a ring of free space around it
@@ -165,9 +307,9 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         // a section is measured from: it gets a standard scale
         s_iso = std_scales.iter().copied().find(|x| *x <= s_iso).unwrap_or(s_iso);
     }
-    if s_iso > scale * 0.15 {
+    if s_iso > scale * 0.15 && !drawn {
         let ix = w - m - 8.0 - rx / 2.0 - cw * s_iso / 2.0;
-        let iy = if first_angle { yt + (ry - ch * s_iso) / 2.0 } else { m + 8.0 + (ry - ch * s_iso) / 2.0 };
+        let iy = y_iso + (ry - ch * s_iso) / 2.0;
         match &sec {
             None if det.is_some() => {
                 let (v, k, c, r, _) = det.as_ref().unwrap();
@@ -216,21 +358,30 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
         }
     }
     // overall sizes, with a tolerance when one is given
-    let dt = match &opts["dim_tol"] { Value::Number(n) => format!(" \u{b1}{}", num(n.as_f64().unwrap_or(0.0))), Value::String(t) if !t.is_empty() => format!(" {t}"), _ => String::new() };
-    dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", num(fw)));
-    dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", num(fh)));
-    dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", num(th)));
-    let fit = opts["hole_fit"].as_str().unwrap_or("");
+    let (lfw, lfh, lth) = (sh.len(fw), sh.len(fh), sh.len(th));
+    // with ordinates the far edge of each band is the overall size
+    if ords.iter().all(|o| o.is_none()) {
+        dim_h(&mut sh, x0, x0 + fw * scale, yf + fh * scale, 8.0, &format!("{}{dt}", lfw));
+        dim_v(&mut sh, x0, yf, yf + fh * scale, -9.0, &format!("{}{dt}", lfh));
+        dim_v(&mut sh, x0, yt, yt + th * scale, -9.0, &format!("{}{dt}", lth));
+    }
     // centre marks on circles always, axes of turned faces on parts: unless told otherwise
-    let part = comps.iter().all(|c| c == top);
-    let (marks, axes_on) = match &opts["centerlines"] {
-        Value::Null => (true, part),
-        Value::Bool(b) => (*b, *b),
-        _ => return Err("'centerlines' is true or false".into()),
-    };
-    let notes = thread_notes(snap, &l.iter().map(|v| v.comp.as_str()).collect::<Vec<_>>());
+    let (marks_on, axes_on) = (marks_on(opts)?, match &opts["centerlines"] { Value::Bool(b) => *b, _ => part });
     for (i, x, y) in place {
-        holes(&mut sh, &views[i], x, y, scale, fit, &notes, marks);
+        if marks_on {
+            marks(&mut sh, &views[i], x, y, scale);
+        }
+        thread_roots(&mut sh, &views[i], x, y, scale, &threads);
+        leaders(&mut sh, &views[i], x, y, scale, &notes[i]);
+        if let Some(o) = &ords[i] {
+            ordinate(&mut sh, &views[i], o, x, y, scale);
+        }
+        pattern_dims(&mut sh, &views[i], &pats[i], x, y, scale);
+        for h in holes.iter().filter(|h| h.view == i) {
+            let (v, r) = (&views[i], h.r * scale);
+            let c = [x + (h.c[0] - v.lo[0]) * scale, y + (v.hi[1] - h.c[1]) * scale];
+            sh.items.push(Item::Text([c[0] + r * 0.7 + 0.4, c[1] - r * 0.7 - 0.4], 2.5, h.label.clone(), "start", 0.0));
+        }
         if axes_on {
             axes(&mut sh, &shapes, &views[i], x, y, scale);
         }
@@ -246,6 +397,7 @@ pub fn sheet(snap: &Snap, top: &str, opts: &Value) -> R<Sheet> {
     if bom_table {
         table(&mut sh, snap, &rows);
     }
+    hole_table(&mut sh, &holes, if bom_table { TAB_ROW * (rows.len() + 1) as f64 } else { 0.0 });
     roughness(&mut sh, opts, tab_h);
     title(&mut sh, snap, top, opts, l.len());
     Ok(sh)
@@ -356,10 +508,10 @@ fn dim_v(sh: &mut Sheet, x: f64, a: f64, b: f64, off: f64, t: &str) {
 /// Threaded holes of these components: drill diameter and the designation to write instead of it (M8x1, 1/4-20 UNC, G1/2).
 /// A hole is threaded when it has a `thread` note or is drilled for tapping (`fit: tap`, or a pipe thread).
 /// A threaded circle: its diameter, the designation to write, the diameter of the thin root line.
-type Note = (f64, String, Option<f64>);
+type ThreadNote = (f64, String, Option<f64>);
 
-fn thread_notes(snap: &Snap, comps: &[&str]) -> Vec<Note> {
-    let mut out: Vec<Note> = vec![];
+fn thread_notes(snap: &Snap, comps: &[&str]) -> Vec<ThreadNote> {
+    let mut out: Vec<ThreadNote> = vec![];
     let mut seen = std::collections::BTreeSet::new();
     for c in comps {
         if !seen.insert(*c) {
@@ -444,51 +596,641 @@ fn without_thread(s: Shape) -> Shape {
     }
 }
 
-/// Notes such as "4x ⌀5.5", or "4x M8" for threaded holes, for groups of equal visible circles, with centre marks.
-/// A threaded circle also gets the thin three-quarter circle of the thread's root (ISO 6410-1).
-fn holes(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, fit: &str, notes: &[Note], marks: bool) {
-    let mut g: std::collections::BTreeMap<i64, Vec<[f64; 2]>> = Default::default();
-    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
-        let c = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s];
-        let e = g.entry((d.p[2] * 2000.0).round() as i64).or_default();
-        if !e.iter().any(|q| (q[0] - c[0]).hypot(q[1] - c[1]) < 0.05) {
-            e.push(c);
+/// How far the band of ordinate sizes lies from the edge of its view.
+const ORD_OFF: f64 = 15.0;
+/// Text height of ordinate sizes, and the least distance between two of them along the band.
+const ORD_H: f64 = 3.0;
+const ORD_STEP: f64 = 3.4;
+/// Height of a row of notes on leaders above a view.
+const NOTE_ROW: f64 = 4.6;
+
+/// One ordinate size: where it is in view coordinates, the other coordinate where its extension line starts (the point of the
+/// feature nearest the band), and whether it is the far edge of the part (it carries the tolerance of overall sizes).
+#[derive(Clone, Copy)]
+struct Tick {
+    v: f64,
+    from: f64,
+    far: bool,
+    /// the centre of a hole and nothing else: a hole table can take it over
+    hole: bool,
+}
+
+/// The ordinate sizes of a view: along the band under it (x) and left of it (y), measured from the datum of each world axis,
+/// which is the side of the part with the least coordinate (x0, y0 in view coordinates); the longest text of each band in sheet mm.
+struct Ords {
+    xs: Vec<Tick>,
+    ys: Vec<Tick>,
+    x0: f64,
+    y0: f64,
+    lx: f64,
+    ly: f64,
+    /// the tolerance of overall sizes, after the far edge
+    dt: String,
+}
+
+/// World axis and sign of a view direction.
+fn axis_of(v: DVec3) -> (usize, f64) {
+    let i = if v.x.abs() > 0.9 { 0 } else if v.y.abs() > 0.9 { 1 } else { 2 };
+    (i, v[i].signum())
+}
+
+fn key(w: f64) -> i64 {
+    (w * 1000.0).round() as i64
+}
+
+/// Every size a part needs, each once (decisions/0028): the position of every edge that runs square to a view, of every hole
+/// and arc centre and of the ends of slanted edges, along each world axis from the side with the least coordinate. A position
+/// goes on the view that shows it best: a hole centre where the hole is a circle, an edge where it is visible rather than
+/// hidden, the far edge on the band that already carries that axis. What a note says is left out: the sides of a hole or a
+/// round part (its diameter), the ends of a 45° chamfer (its note), the centre of a round outline.
+fn ordinates(views: &[View], pats: &[Vec<Pat>], per: f64, dt: &str) -> (Vec<Option<Ords>>, [bool; 3]) {
+    use std::collections::{BTreeMap, HashSet};
+    let ax: Vec<[(usize, f64); 2]> = views[..3].iter().map(|v| { let f = view_frame(v.name); [axis_of(f.x), axis_of(f.y)] }).collect();
+    let near = |a: f64, b: f64| (a - b).abs() < 0.002;
+    // the extent of the part along each world axis
+    let mut ext = [[0.0f64; 2]; 3];
+    for (i, v) in views[..3].iter().enumerate() {
+        for dir in 0..2 {
+            let (a, sg) = ax[i][dir];
+            let (l, h) = (v.lo[dir] * sg, v.hi[dir] * sg);
+            ext[a] = [l.min(h), l.max(h)];
         }
     }
-    let right = x + (v.hi[0] - v.lo[0]) * s;
-    for (i, (k, mut c)) in g.into_iter().rev().take(6).enumerate() {
-        let d = k as f64 / 1000.0;
-        let r = d / 2.0 * s;
-        for q in c.iter().filter(|_| marks) {
-            let m = r + 1.5;
-            sh.items.push(Item::Path("center", vec![[q[0] - m, q[1]], [q[0] + m, q[1]]], false));
-            sh.items.push(Item::Path("center", vec![[q[0], q[1] - m], [q[0], q[1] + m]], false));
-        }
-        c.sort_by(|a, b| (b[0] - b[1]).total_cmp(&(a[0] - a[1])));
-        let q = c[0];
-        let note = notes.iter().find(|n| (n.0 - d).abs() < 0.005);
-        if let Some(rd) = note.and_then(|n| n.2) {
-            // three quarters, open at the top right
-            let rr = rd / 2.0 * s;
-            for q in &c {
-                let pts: Vec<[f64; 2]> = (0..=36).map(|i| (90.0 + 270.0 * i as f64 / 36.0f64).to_radians()).map(|a| [q[0] + rr * a.cos(), q[1] - rr * a.sin()]).collect();
-                sh.items.push(Item::Path("dim", pts, false));
+    // (view, direction, view coordinate, from, rank: 0 circle centre, 1 visible edge, 2 hidden only)
+    let mut cands: BTreeMap<(usize, i64), Vec<(usize, usize, f64, f64, u8)>> = BTreeMap::new();
+    let mut said: HashSet<(usize, i64)> = HashSet::new();
+    let mut round = [false; 3];
+    let mut cham: Vec<(usize, usize, i64)> = vec![];
+    // holes of a pattern past the first: their pitch places them
+    let mut by_pitch: HashSet<(usize, i64)> = HashSet::new();
+    // where a pattern starts: placed whatever else happens to the holes
+    let mut anchors: HashSet<(usize, i64)> = HashSet::new();
+    for (i, v) in views[..3].iter().enumerate() {
+        let mut add = |dir: usize, u: f64, from: f64, rank: u8| {
+            let (a, sg) = ax[i][dir];
+            cands.entry((a, key(u * sg))).or_default().push((i, dir, u, from, rank));
+        };
+        for p in &pats[i] {
+            match p {
+                Pat::Lin { dir, vals, .. } => {
+                    vals[1..].iter().for_each(|u| { by_pitch.insert((ax[i][*dir].0, key(u * ax[i][*dir].1))); });
+                    anchors.insert((ax[i][*dir].0, key(vals[0] * ax[i][*dir].1)));
+                }
+                Pat::Circ { c, r, holes, .. } => {
+                    for h in holes {
+                        for dir in 0..2 {
+                            by_pitch.insert((ax[i][dir].0, key(h[dir] * ax[i][dir].1)));
+                        }
+                    }
+                    // the centre of the circle of holes is placed instead
+                    for dir in 0..2 {
+                        add(dir, c[dir], c[1 - dir] - r, 0);
+                        anchors.insert((ax[i][dir].0, key(c[dir] * ax[i][dir].1)));
+                    }
+                }
             }
         }
-        let thread = note.map(|n| n.1.clone());
-        let size = thread.clone().unwrap_or_else(|| format!("\u{2300}{}", num(d)));
-        let mut t = if c.len() > 1 { format!("{}x {size}", c.len()) } else { size };
-        if !fit.is_empty() && thread.is_none() {
-            t = format!("{t} {fit}");
+        for dir in 0..2 {
+            for e in [v.lo[dir], v.hi[dir]] {
+                add(dir, e, v.lo[1 - dir], 1);
+            }
         }
-        let ey = y - 3.0 - 4.6 * i as f64;
-        let ex = (q[0] + 6.0).max(right - 14.0);
+        for d in &v.prims {
+            let vis = d.k == "visible";
+            if !vis && d.k != "hidden" {
+                continue;
+            }
+            match d.t.as_str() {
+                "circle" | "arc" => {
+                    if d.t == "arc" && (d.p[4] - d.p[3]).abs() < std::f64::consts::PI - 0.01 {
+                        continue; // a fillet: its radius note says it all
+                    }
+                    let (c, r) = ([d.p[0], d.p[1]], d.p[2]);
+                    for dir in 0..2 {
+                        let (a, sg) = ax[i][dir];
+                        let (w0, w1) = ((c[dir] - r) * sg, (c[dir] + r) * sg);
+                        let (w0, w1) = (w0.min(w1), w0.max(w1));
+                        if near(w0, ext[a][0]) && near(w1, ext[a][1]) {
+                            // a round outline: the diameter is the size, its centre is no position
+                            round[a] = true;
+                            said.insert((a, key(c[dir] * sg)));
+                            continue;
+                        }
+                        for w in [w0, w1] {
+                            if !near(w, ext[a][0]) && !near(w, ext[a][1]) {
+                                said.insert((a, key(w)));
+                            }
+                        }
+                        add(dir, c[dir], c[1 - dir] - r, if vis { 0 } else { 2 });
+                    }
+                }
+                "line" | "poly" => {
+                    let n = d.p.len();
+                    if n < 4 {
+                        continue;
+                    }
+                    let (p, q) = ([d.p[0], d.p[1]], [d.p[n - 2], d.p[n - 1]]);
+                    if d.t == "poly" {
+                        // a circle edge seen side-on comes as a straight polyline; a curve is not measured
+                        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                        for c in d.p.chunks(2) {
+                            for j in 0..2 {
+                                lo[j] = lo[j].min(c[j]);
+                                hi[j] = hi[j].max(c[j]);
+                            }
+                        }
+                        let l = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+                        let rank = if vis { 1 } else { 2 };
+                        if l > 1e-6 && hi[0] - lo[0] < 1e-4 * l {
+                            add(0, (lo[0] + hi[0]) / 2.0, lo[1], rank);
+                        } else if l > 1e-6 && hi[1] - lo[1] < 1e-4 * l {
+                            add(1, (lo[1] + hi[1]) / 2.0, lo[0], rank);
+                        }
+                        continue;
+                    }
+                    let (dx, dy) = ((q[0] - p[0]).abs(), (q[1] - p[1]).abs());
+                    let l = dx.hypot(dy);
+                    if l < 1e-6 {
+                        continue;
+                    }
+                    let rank = if vis { 1 } else { 2 };
+                    if dx < 1e-4 * l {
+                        add(0, (p[0] + q[0]) / 2.0, p[1].min(q[1]), rank);
+                    } else if dy < 1e-4 * l {
+                        add(1, (p[1] + q[1]) / 2.0, p[0].min(q[0]), rank);
+                    } else if (dx - dy).abs() < 1e-3 * l {
+                        // a 45° chamfer: its note gives the size, so one of its ends needs no position of its own
+                        for z in [p, q] {
+                            for dir in 0..2 {
+                                let (a, sg) = ax[i][dir];
+                                let w = z[dir] * sg;
+                                if !near(w, ext[a][0]) && !near(w, ext[a][1]) {
+                                    cham.push((i, a, key(w)));
+                                }
+                            }
+                        }
+                    } else if (dx.min(dy) / dx.max(dy) - 31f64.to_radians().tan()).abs() < 0.01 {
+                        // the 118° point of a drilled hole: standard, the depth to the full diameter says it
+                    } else {
+                        for z in [p, q] {
+                            add(0, z[0], z[1], rank);
+                            add(1, z[1], z[0], rank);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // a chamfer end that is also the end of a straight edge in the same view is that edge's position: keep it
+    for (i, a, k) in cham {
+        if !cands.get(&(a, k)).is_some_and(|cs| cs.iter().any(|c| c.0 == i && c.4 == 1)) {
+            said.insert((a, k));
+        }
+    }
+    let mut out: Vec<[Vec<Tick>; 2]> = (0..3).map(|_| [vec![], vec![]]).collect();
+    let mut fars = vec![];
+    let pick = |cs: &[(usize, usize, f64, f64, u8)], best: (usize, usize)| -> Tick {
+        let c = cs.iter().find(|c| (c.0, c.1) == best).unwrap();
+        Tick { v: c.2, from: cs.iter().filter(|c| (c.0, c.1) == best).map(|c| c.3).fold(f64::INFINITY, f64::min), far: false, hole: c.4 == 0 && cs.iter().all(|c| c.4 != 1) }
+    };
+    for ((a, k), cs) in &cands {
+        let w = *k as f64 / 1000.0;
+        if near(w, ext[*a][0]) || said.contains(&(*a, *k)) || by_pitch.contains(&(*a, *k)) && !cs.iter().any(|c| c.4 == 1) {
+            continue;
+        }
+        if near(w, ext[*a][1]) {
+            if !round[*a] {
+                fars.push((*a, cs.clone()));
+            }
+            continue;
+        }
+        let b = cs.iter().min_by_key(|c| (c.4, c.0)).unwrap();
+        let mut t = pick(cs, (b.0, b.1));
+        t.hole &= !anchors.contains(&(*a, *k));
+        out[b.0][b.1].push(t);
+    }
+    // a view with more single holes than a band can carry readably lists them in a hole table instead (decisions/0029)
+    let mut tabled = [false; 3];
+    for (i, o) in out.iter_mut().enumerate() {
+        if o.iter().any(|l| l.iter().filter(|t| t.hole).count() > HOLE_TABLE_FROM) {
+            tabled[i] = true;
+            o.iter_mut().for_each(|l| l.retain(|t| !t.hole));
+        }
+    }
+    // the overall size goes on the band that already measures that axis, else on the first view that shows it
+    for (_, cs) in fars {
+        let best = cs.iter().max_by_key(|c| (out[c.0][c.1].len(), std::cmp::Reverse(c.0))).map(|c| (c.0, c.1)).unwrap();
+        let mut t = pick(&cs, best);
+        t.far = true;
+        out[best.0][best.1].push(t);
+    }
+    (pack(views, &ax, out, per, dt), tabled)
+}
+
+/// Where each part of an assembly sits: the near side of every part along each world axis, once, from the near side of the
+/// whole, and the overall size. Lengths along X and Y go on the top view, heights on the front view.
+fn placements(views: &[View], parts: &[(DVec3, DVec3)], per: f64, dt: &str) -> Vec<Option<Ords>> {
+    let ax: Vec<[(usize, f64); 2]> = views[..3].iter().map(|v| { let f = view_frame(v.name); [axis_of(f.x), axis_of(f.y)] }).collect();
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for (a, b) in parts {
+        lo = lo.min(*a);
+        hi = hi.max(*b);
+    }
+    let mut out: Vec<[Vec<Tick>; 2]> = (0..3).map(|_| [vec![], vec![]]).collect();
+    for a in 0..3 {
+        // the view and direction that carry this axis: the top view for X and Y, the front for heights
+        let Some((i, dir)) = [1usize, 0, 2].iter().find_map(|&i| (0..2).find(|&d| ax[i][d].0 == a).map(|d| (i, d))) else { continue };
+        let (sg, (b, so)) = (ax[i][dir].1, ax[i][1 - dir]);
+        let mut seen = std::collections::HashSet::new();
+        let mut ticks = vec![];
+        for (p, q) in parts {
+            let w = p[a];
+            if (w - lo[a]).abs() < 0.002 || (w - hi[a]).abs() < 0.002 || !seen.insert(key(w)) {
+                continue;
+            }
+            ticks.push(Tick { v: w * sg, from: (p[b] * so).min(q[b] * so), far: false, hole: false });
+        }
+        ticks.push(Tick { v: hi[a] * sg, from: (lo[b] * so).min(hi[b] * so), far: true, hole: false });
+        out[i][dir] = ticks;
+    }
+    pack(views, &ax, out, per, dt)
+}
+
+fn pack(views: &[View], ax: &[[(usize, f64); 2]], out: Vec<[Vec<Tick>; 2]>, per: f64, dt: &str) -> Vec<Option<Ords>> {
+    out.into_iter()
+        .enumerate()
+        .map(|(i, [xs, ys])| {
+            if (xs.is_empty() && ys.is_empty()) || xs.len() > 40 || ys.len() > 40 {
+                return None;
+            }
+            let v = &views[i];
+            let x0 = if ax[i][0].1 > 0.0 { v.lo[0] } else { v.hi[0] };
+            let y0 = if ax[i][1].1 > 0.0 { v.lo[1] } else { v.hi[1] };
+            let wide = |l: &[Tick], o: f64| l.iter().map(|t| fmt_len(per, (t.v - o).abs()).chars().count() + if t.far { dt.chars().count() } else { 0 }).max().unwrap_or(0) as f64 * ORD_H * 0.6;
+            Some(Ords { lx: wide(&xs, x0), ly: wide(&ys, y0), xs, ys, x0, y0, dt: dt.to_string() })
+        })
+        .collect()
+}
+
+/// Ordinate sizes (ISO 129-1): a 0 at the datum of each band, then every position; numbers too close together are moved apart
+/// with a jog in the extension line.
+fn ordinate(sh: &mut Sheet, v: &View, o: &Ords, x: f64, y: f64, s: f64) {
+    let sx = |u: f64| x + (u - v.lo[0]) * s;
+    let sy = |u: f64| y + (v.hi[1] - u) * s;
+    let bottom = sy(v.lo[1]);
+    let (band_y, band_x) = (bottom + ORD_OFF, x - ORD_OFF);
+    let text = |sh: &Sheet, t: &Tick, o0: f64| if t.far { format!("{}{}", sh.len((t.v - o0).abs()), o.dt) } else { sh.len((t.v - o0).abs()) };
+    if !o.xs.is_empty() {
+        let mut l: Vec<(f64, f64, String)> = vec![(sx(o.x0), bottom + 1.0, "0".into())];
+        l.extend(o.xs.iter().map(|t| (sx(t.v), sy(t.from) + 1.0, text(sh, t, o.x0))));
+        l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut last = f64::NEG_INFINITY;
+        for (p, start, t) in l {
+            let tx = p.max(last + ORD_STEP);
+            last = tx;
+            sh.items.push(Item::Path("dim", vec![[p, start], [p, band_y - 3.0], [tx, band_y - 1.0]], false));
+            sh.items.push(Item::Text([tx + 1.1, band_y], ORD_H, t, "end", -90.0));
+        }
+    }
+    if !o.ys.is_empty() {
+        let mut l: Vec<(f64, f64, String)> = vec![(sy(o.y0), x - 1.0, "0".into())];
+        l.extend(o.ys.iter().map(|t| (sy(t.v), sx(t.from) - 1.0, text(sh, t, o.y0))));
+        l.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut last = f64::INFINITY;
+        for (p, start, t) in l {
+            let ty = p.min(last - ORD_STEP);
+            last = ty;
+            sh.items.push(Item::Path("dim", vec![[start, p], [band_x + 3.0, p], [band_x + 1.0, ty]], false));
+            sh.items.push(Item::Text([band_x, ty + 1.1], ORD_H, t, "end", 0.0));
+        }
+    }
+}
+
+/// A note on a leader above its view: where the leader ends (view coordinates) and how far out from there, and the text.
+struct Note {
+    at: [f64; 2],
+    r: f64,
+    text: String,
+}
+
+/// The notes of a view: "4x ⌀5.5" or "4x M8" for groups of equal visible circles, and on a part radii of fillets ("4x R5")
+/// and 45° chamfers ("4x 1×45°").
+fn notes_of(v: &View, pats: &[Pat], per: f64, fit: &str, threads: &[ThreadNote], part: bool) -> Vec<Note> {
+    use std::collections::BTreeMap;
+    let mut out = vec![];
+    // groups by size: points to pick the leader from, and centres so a circle split in pieces counts once
+    let group = |out: &mut Vec<Note>, g: BTreeMap<i64, Vec<([f64; 2], [f64; 2])>>, n: usize, r_of: &dyn Fn(f64) -> f64, txt: &dyn Fn(f64) -> String| {
+        for (k, mut c) in g.into_iter().rev().take(n) {
+            let d = k as f64 / 1000.0;
+            c.sort_by(|a, b| (b.0[0] + b.0[1]).total_cmp(&(a.0[0] + a.0[1])));
+            let t = txt(d);
+            out.push(Note { at: c[0].0, r: r_of(d), text: if c.len() > 1 { format!("{}x {t}", c.len()) } else { t } });
+        }
+    };
+    let push = |g: &mut BTreeMap<i64, Vec<([f64; 2], [f64; 2])>>, k: i64, at: [f64; 2], c: [f64; 2]| {
+        let e = g.entry(k).or_default();
+        if !e.iter().any(|q| (q.1[0] - c[0]).hypot(q.1[1] - c[1]) < 0.01) {
+            e.push((at, c));
+        }
+    };
+    let mut holes = BTreeMap::new();
+    // a part's hidden circles too: a spigot or a hole seen from the other side has its size only there
+    for d in v.prims.iter().filter(|d| d.t == "circle" && (d.k == "visible" || part && d.k == "hidden")) {
+        push(&mut holes, (d.p[2] * 2000.0).round() as i64, [d.p[0], d.p[1]], [d.p[0], d.p[1]]);
+    }
+    group(&mut out, holes, 6, &|d| d / 2.0, &|d| {
+        let thread = threads.iter().find(|n| (n.0 - d).abs() < 0.005).map(|n| n.1.clone());
+        let t = match thread {
+            Some(t) => t,
+            None if !fit.is_empty() => format!("\u{2300}{} {fit}", fmt_len(per, d)),
+            None => format!("\u{2300}{}", fmt_len(per, d)),
+        };
+        // equally spaced on a circle: ISO 129-1 says EQS
+        if pats.iter().any(|p| matches!(p, Pat::Circ { d: pd, .. } if (pd - d).abs() < 0.001)) { format!("{t} EQS") } else { t }
+    });
+    // the diameter of each circle of holes, on a leader to that circle
+    for p in pats {
+        if let Pat::Circ { c, r, .. } = p {
+            let a = std::f64::consts::FRAC_PI_4;
+            out.push(Note { at: [c[0] + r * a.cos(), c[1] + r * a.sin()], r: 0.0, text: format!("\u{2300}{}", fmt_len(per, 2.0 * r)) });
+        }
+    }
+    if !part {
+        return out;
+    }
+    let (mut radii, mut chamfers) = (BTreeMap::new(), BTreeMap::new());
+    for d in v.prims.iter().filter(|d| d.k == "visible") {
+        if d.t == "arc" && (d.p[4] - d.p[3]).abs() < std::f64::consts::PI - 0.01 {
+            let m = (d.p[3] + d.p[4]) / 2.0;
+            push(&mut radii, (d.p[2] * 1000.0).round() as i64, [d.p[0] + d.p[2] * m.cos(), d.p[1] + d.p[2] * m.sin()], [d.p[0], d.p[1]]);
+        } else if d.t == "line" {
+            let (dx, dy) = ((d.p[2] - d.p[0]).abs(), (d.p[3] - d.p[1]).abs());
+            let l = dx.hypot(dy);
+            if l > 1e-6 && dx > 1e-4 * l && dy > 1e-4 * l && (dx - dy).abs() < 1e-3 * l {
+                let mid = [(d.p[0] + d.p[2]) / 2.0, (d.p[1] + d.p[3]) / 2.0];
+                push(&mut chamfers, (dx * 1000.0).round() as i64, mid, mid);
+            }
+        }
+    }
+    group(&mut out, radii, 3, &|_| 0.0, &|r| format!("R{}", fmt_len(per, r)));
+    group(&mut out, chamfers, 2, &|_| 0.0, &|c| format!("{}\u{d7}45\u{b0}", fmt_len(per, c)));
+    out
+}
+
+/// A pattern of equal holes on a view, placed by its first hole and its pitch instead of a position per hole (decisions/0029).
+#[derive(Clone)]
+enum Pat {
+    /// equally spaced along a view direction: the positions in order, the lowest edge of the holes across it
+    Lin { dir: usize, vals: Vec<f64>, from: f64, d: f64 },
+    /// equally spaced on a circle: its centre and radius, the hole diameter, the hole centres
+    Circ { c: [f64; 2], r: f64, d: f64, holes: Vec<[f64; 2]> },
+}
+
+/// Patterns among the visible holes of a view: three or more equal holes equally spaced on a circle, or on a full grid whose
+/// rows or columns are equally spaced. At most two rows per direction: that is the room between a view and its band.
+fn patterns(v: &View) -> Vec<Pat> {
+    use std::collections::BTreeMap;
+    let mut g: BTreeMap<i64, Vec<[f64; 3]>> = BTreeMap::new();
+    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
+        let e = g.entry((d.p[2] * 2000.0).round() as i64).or_default();
+        if !e.iter().any(|q| (q[0] - d.p[0]).hypot(q[1] - d.p[1]) < 0.01) {
+            e.push([d.p[0], d.p[1], d.p[2]]);
+        }
+    }
+    let (mut out, mut lins) = (vec![], vec![]);
+    for (k, cs) in g.into_iter().rev() {
+        let n = cs.len();
+        if n < 3 {
+            continue;
+        }
+        let c = [cs.iter().map(|q| q[0]).sum::<f64>() / n as f64, cs.iter().map(|q| q[1]).sum::<f64>() / n as f64];
+        let r = (cs[0][0] - c[0]).hypot(cs[0][1] - c[1]);
+        if r > 1e-3 && cs.iter().all(|q| ((q[0] - c[0]).hypot(q[1] - c[1]) - r).abs() < 0.002) {
+            let mut an: Vec<f64> = cs.iter().map(|q| (q[1] - c[1]).atan2(q[0] - c[0])).collect();
+            an.sort_by(f64::total_cmp);
+            let step = std::f64::consts::TAU / n as f64;
+            if (0..n).all(|j| ((if j + 1 < n { an[j + 1] } else { an[0] + std::f64::consts::TAU }) - an[j] - step).abs() < 1e-3) {
+                out.push(Pat::Circ { c, r, d: k as f64 / 1000.0, holes: cs.iter().map(|q| [q[0], q[1]]).collect() });
+                continue;
+            }
+        }
+        let uniq = |dir: usize| {
+            let mut u: Vec<f64> = cs.iter().map(|q| q[dir]).collect();
+            u.sort_by(f64::total_cmp);
+            u.dedup_by(|a, b| (*a - *b).abs() < 0.002);
+            u
+        };
+        let u = [uniq(0), uniq(1)];
+        if u[0].len() * u[1].len() != n {
+            continue;
+        }
+        for dir in 0..2 {
+            let l = &u[dir];
+            let p = if l.len() >= 3 { l[1] - l[0] } else { 0.0 };
+            if p > 1e-3 && l.windows(2).all(|w| (w[1] - w[0] - p).abs() < 0.002) {
+                lins.push(Pat::Lin { dir, vals: l.clone(), from: cs.iter().map(|q| q[1 - dir] - q[2]).fold(f64::INFINITY, f64::min), d: k as f64 / 1000.0 });
+            }
+        }
+    }
+    for dir in 0..2 {
+        out.extend(lins.iter().filter(|p| matches!(p, Pat::Lin { dir: d, .. } if *d == dir)).take(2).cloned());
+    }
+    out
+}
+
+/// The pitch of each row of holes as "4×25 (=100)" from the first hole to the last, between the view and its band of
+/// ordinates; a chain line through the centres of each circle of holes.
+fn pattern_dims(sh: &mut Sheet, v: &View, pats: &[Pat], x: f64, y: f64, s: f64) {
+    let sx = |u: f64| x + (u - v.lo[0]) * s;
+    let sy = |u: f64| y + (v.hi[1] - u) * s;
+    let mut row = [0usize; 2];
+    for p in pats {
+        match p {
+            Pat::Circ { c, r, .. } => sh.items.push(Item::Circle("center", [sx(c[0]), sy(c[1])], r * s)),
+            Pat::Lin { dir, vals, from, .. } => {
+                let (a, b) = (vals[0], vals[vals.len() - 1]);
+                let k = vals.len() - 1;
+                let t = format!("{k}\u{d7}{} (={})", sh.len((b - a) / k as f64), sh.len(b - a));
+                let off = 6.0 + 4.5 * row[*dir] as f64;
+                row[*dir] += 1;
+                if *dir == 0 {
+                    let (pa, pb, start, d) = (sx(a), sx(b), sy(*from) + 1.0, sy(v.lo[1]) + off);
+                    for q in [pa, pb] {
+                        sh.items.push(Item::Path("dim", vec![[q, start], [q, d + 1.5]], false));
+                    }
+                    sh.items.push(Item::Path("dim", vec![[pa, d], [pb, d]], false));
+                    sh.items.push(Item::Arrow([pa, d], [-1.0, 0.0]));
+                    sh.items.push(Item::Arrow([pb, d], [1.0, 0.0]));
+                    sh.items.push(Item::Text([(pa + pb) / 2.0, d - 1.0], 3.0, t, "middle", 0.0));
+                } else {
+                    let (pa, pb, start, d) = (sy(a), sy(b), sx(*from) - 1.0, x - off);
+                    for q in [pa, pb] {
+                        sh.items.push(Item::Path("dim", vec![[start, q], [d - 1.5, q]], false));
+                    }
+                    sh.items.push(Item::Path("dim", vec![[d, pa], [d, pb]], false));
+                    sh.items.push(Item::Arrow([d, pa], [0.0, 1.0]));
+                    sh.items.push(Item::Arrow([d, pb], [0.0, -1.0]));
+                    sh.items.push(Item::Text([d - 1.0, (pa + pb) / 2.0], 3.0, t, "middle", -90.0));
+                }
+            }
+        }
+    }
+}
+
+/// More single hole positions than this on one band of a view, and that view's holes go in a hole table.
+const HOLE_TABLE_FROM: usize = 20;
+/// Height of a row of the hole table.
+const HOLE_ROW: f64 = 5.0;
+
+/// A hole in the hole table: its label on the view, where it is (view coordinates) and the cells of its row.
+struct HoleRow {
+    view: usize,
+    label: String,
+    c: [f64; 2],
+    r: f64,
+    /// position along world X, Y and Z from the datum of each, "-" along the hole
+    at: [String; 3],
+    size: String,
+}
+
+/// The single holes of the views whose holes go in a table: labelled by size (A for the largest, then B…) and numbered in
+/// reading order, positions from the same datums as the ordinates. Holes of a pattern stay with their pitch.
+fn hole_rows(views: &[View], pats: &[Vec<Pat>], tabled: &[bool; 3], per: f64, fit: &str, threads: &[ThreadNote]) -> Vec<HoleRow> {
+    use std::collections::BTreeMap;
+    let mut out = vec![];
+    let mut letters: BTreeMap<std::cmp::Reverse<i64>, Vec<(usize, [f64; 3])>> = BTreeMap::new();
+    for i in (0..3).filter(|i| tabled[*i]) {
+        let in_pat = |d: f64| pats[i].iter().any(|p| match p { Pat::Lin { d: pd, .. } | Pat::Circ { d: pd, .. } => (pd - d).abs() < 0.001 });
+        for d in views[i].prims.iter().filter(|d| d.t == "circle" && d.k == "visible" && !in_pat(d.p[2] * 2.0)) {
+            let e = letters.entry(std::cmp::Reverse((d.p[2] * 2000.0).round() as i64)).or_default();
+            if !e.iter().any(|q| q.0 == i && (q.1[0] - d.p[0]).hypot(q.1[1] - d.p[1]) < 0.01) {
+                e.push((i, [d.p[0], d.p[1], d.p[2]]));
+            }
+        }
+    }
+    for (n, (std::cmp::Reverse(k), mut hs)) in letters.into_iter().enumerate() {
+        let d = k as f64 / 1000.0;
+        let size = match threads.iter().find(|t| (t.0 - d).abs() < 0.005) {
+            Some(t) => t.1.clone(),
+            None if !fit.is_empty() => format!("\u{2300}{} {fit}", fmt_len(per, d)),
+            None => format!("\u{2300}{}", fmt_len(per, d)),
+        };
+        hs.sort_by(|a, b| a.0.cmp(&b.0).then(b.1[1].total_cmp(&a.1[1])).then(a.1[0].total_cmp(&b.1[0])));
+        let letter = if n < 26 { char::from(b'A' + n as u8).to_string() } else { format!("Z{}", n - 25) };
+        for (j, (i, h)) in hs.into_iter().enumerate() {
+            let v = &views[i];
+            let f = view_frame(v.name);
+            let mut at = [String::from("-"), String::from("-"), String::from("-")];
+            for (dir, axis) in [f.x, f.y].into_iter().enumerate() {
+                let (a, sg) = axis_of(axis);
+                let datum = if sg > 0.0 { v.lo[dir] } else { v.hi[dir] };
+                at[a] = fmt_len(per, (h[dir] - datum).abs());
+            }
+            out.push(HoleRow { view: i, label: format!("{letter}{}", j + 1), c: [h[0], h[1]], r: h[2], at, size: size.clone() });
+        }
+    }
+    out
+}
+
+/// The hole table above the title block, and above the parts list when there is one.
+fn hole_table(sh: &mut Sheet, holes: &[HoleRow], lift: f64) {
+    if holes.is_empty() {
+        return;
+    }
+    // only the axes some hole has a position along
+    let axes: Vec<usize> = (0..3).filter(|a| holes.iter().any(|h| h.at[*a] != "-")).collect();
+    let (w, bottom) = (sh.w - 7.2, sh.h - 7.2 - 36.0 - lift - 4.0);
+    let mut cols: Vec<(String, f64)> = vec![("".into(), 12.0)];
+    cols.extend(axes.iter().map(|a| (["X", "Y", "Z"][*a].to_string(), 20.0)));
+    cols.push(("\u{2300}".into(), 24.0));
+    let width: f64 = cols.iter().map(|c| c.1).sum();
+    let x = w - width;
+    let top = bottom - HOLE_ROW * (holes.len() + 1) as f64;
+    sh.items.push(Item::Path("frame", vec![[x, top], [w, top], [w, bottom], [x, bottom]], true));
+    let mut cx = x;
+    for (j, c) in cols.iter().enumerate() {
+        if j > 0 {
+            sh.items.push(Item::Path("dim", vec![[cx, top], [cx, bottom]], false));
+        }
+        cx += c.1;
+    }
+    for i in 0..=holes.len() {
+        let yb = top + HOLE_ROW * (i + 1) as f64;
+        if i < holes.len() {
+            sh.items.push(Item::Path(if i == 0 { "frame" } else { "dim" }, vec![[x, yb], [w, yb]], false));
+        }
+        let cells: Vec<String> = if i == 0 {
+            cols.iter().map(|c| c.0.clone()).collect()
+        } else {
+            let h = &holes[i - 1];
+            std::iter::once(h.label.clone()).chain(axes.iter().map(|a| h.at[*a].clone())).chain(std::iter::once(h.size.clone())).collect()
+        };
+        let mut cx = x;
+        for (c, t) in cols.iter().zip(cells) {
+            sh.items.push(Item::Text([cx + c.1 / 2.0, yb - HOLE_ROW / 2.0 + 1.0], 2.8, t, "middle", 0.0));
+            cx += c.1;
+        }
+    }
+}
+
+/// Room the notes of a view take above it, in sheet mm.
+fn notes_h(n: &[Note]) -> f64 {
+    if n.is_empty() { 0.0 } else { n.len() as f64 * NOTE_ROW + 1.0 }
+}
+
+/// Centre marks on the visible circles of a view.
+fn marks(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64) {
+    let mut seen: Vec<[f64; 3]> = vec![];
+    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
+        let c = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s, d.p[2] * s];
+        if seen.iter().any(|q| (q[0] - c[0]).hypot(q[1] - c[1]) < 0.05 && (q[2] - c[2]).abs() < 0.05) {
+            continue;
+        }
+        seen.push(c);
+        let m = c[2] + 1.5;
+        sh.items.push(Item::Path("center", vec![[c[0] - m, c[1]], [c[0] + m, c[1]]], false));
+        sh.items.push(Item::Path("center", vec![[c[0], c[1] - m], [c[0], c[1] + m]], false));
+    }
+}
+
+/// The thin three-quarter circle of a thread's root on each visible threaded circle of a view (ISO 6410-1), open at the
+/// top right.
+fn thread_roots(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, threads: &[ThreadNote]) {
+    let mut seen: Vec<[f64; 2]> = vec![];
+    for d in v.prims.iter().filter(|d| d.t == "circle" && d.k == "visible") {
+        let Some(rd) = threads.iter().find(|n| (n.0 - 2.0 * d.p[2]).abs() < 0.005).and_then(|n| n.2) else { continue };
+        let q = [x + (d.p[0] - v.lo[0]) * s, y + (v.hi[1] - d.p[1]) * s];
+        if seen.iter().any(|c| (c[0] - q[0]).hypot(c[1] - q[1]) < 0.05) {
+            continue;
+        }
+        seen.push(q);
+        let rr = rd / 2.0 * s;
+        let pts: Vec<[f64; 2]> = (0..=36).map(|i| (90.0 + 270.0 * i as f64 / 36.0f64).to_radians()).map(|a| [q[0] + rr * a.cos(), q[1] - rr * a.sin()]).collect();
+        sh.items.push(Item::Path("dim", pts, false));
+    }
+}
+
+/// The notes of a view on leaders, stacked above its top right corner.
+fn leaders(sh: &mut Sheet, v: &View, x: f64, y: f64, s: f64, notes: &[Note]) {
+    let right = x + (v.hi[0] - v.lo[0]) * s;
+    // the lowest point gets the lowest row: leaders fan out without crossing
+    let mut order: Vec<&Note> = notes.iter().collect();
+    let tip = |n: &Note| n.at[1] + n.r * 0.7;
+    order.sort_by(|a, b| tip(a).total_cmp(&tip(b)).then(b.at[0].total_cmp(&a.at[0])));
+    for (i, n) in order.into_iter().enumerate() {
+        let q = [x + (n.at[0] - v.lo[0]) * s, y + (v.hi[1] - n.at[1]) * s];
+        let r = n.r * s;
+        let ey = y - 3.0 - NOTE_ROW * i as f64;
+        // to the right of its point, but not across a wide view
+        let ex = (q[0] + 6.0).max(right - 14.0).min(q[0] + 40.0);
         let (dx, dy) = (ex - q[0], ey - q[1]);
-        let n = dx.hypot(dy).max(1e-9);
-        let tip = [q[0] + dx / n * r, q[1] + dy / n * r];
-        sh.items.push(Item::Path("dim", vec![tip, [ex, ey], [ex + 15.0, ey]], false));
-        sh.items.push(Item::Arrow(tip, [-dx / n, -dy / n]));
-        sh.items.push(Item::Text([ex + 1.0, ey - 0.9], 3.0, t, "start", 0.0));
+        let l = dx.hypot(dy).max(1e-9);
+        let tip = [q[0] + dx / l * r, q[1] + dy / l * r];
+        let w = n.text.chars().count() as f64 * 1.8 + 2.0;
+        sh.items.push(Item::Path("dim", vec![tip, [ex, ey], [ex + w, ey]], false));
+        sh.items.push(Item::Arrow(tip, [-dx / l, -dy / l]));
+        sh.items.push(Item::Text([ex + 1.0, ey - 0.9], 3.0, n.text.clone(), "start", 0.0));
     }
 }
 
@@ -830,6 +1572,197 @@ fn detail_view(views: &[View], opts: &Value, first_angle: bool) -> R<Option<(Vie
     Ok(Some((View { prims, lo: [c[0] - r, c[1] - r], hi: [c[0] + r, c[1] + r], name: v.name }, k, c, r, want)))
 }
 
+fn marks_on(opts: &Value) -> R<bool> {
+    match &opts["centerlines"] {
+        Value::Null => Ok(true),
+        Value::Bool(b) => Ok(*b),
+        _ => Err("'centerlines' is true or false".into()),
+    }
+}
+
+/// A circle on a view whose inside is drawn again larger: (view, centre, radius, smallest feature in it).
+struct AutoDetail {
+    k: usize,
+    c: [f64; 2],
+    r: f64,
+    small: f64,
+}
+
+/// Holes under 1.5 mm and fillets under 0.8 mm across on the sheet, grouped where they lie within 20 mm of each other on the
+/// sheet: each group one detail, the four with most features in them.
+fn auto_details(views: &[View], notes: &[Vec<Note>], scale: f64) -> Vec<AutoDetail> {
+    let mut out = vec![];
+    for (k, v) in views[..3].iter().enumerate() {
+        // centre, size across, reach from the centre
+        let mut smalls: Vec<([f64; 2], f64, f64)> = vec![];
+        for d in v.prims.iter().filter(|d| d.k == "visible") {
+            let c = [d.p[0], d.p[1]];
+            let small = match d.t.as_str() {
+                "circle" if 2.0 * d.p[2] * scale < 1.5 => Some((c, 2.0 * d.p[2], d.p[2])),
+                "arc" if d.p[2] * scale < 0.8 && (d.p[4] - d.p[3]).abs() < std::f64::consts::PI - 0.01 => Some((c, d.p[2], d.p[2])),
+                _ => None,
+            };
+            if let Some(f) = small.filter(|f| f.1 > 1e-6 && !smalls.iter().any(|q| (q.0[0] - f.0[0]).hypot(q.0[1] - f.0[1]) < 1e-6 && (q.1 - f.1).abs() < 1e-6)) {
+                smalls.push(f);
+            }
+        }
+        // single link groups
+        let near = 20.0 / scale;
+        let mut group: Vec<usize> = (0..smalls.len()).collect();
+        let find = |g: &mut Vec<usize>, mut i: usize| { while g[i] != i { g[i] = g[g[i]]; i = g[i]; } i };
+        for i in 0..smalls.len() {
+            for j in i + 1..smalls.len() {
+                let (a, b) = (&smalls[i], &smalls[j]);
+                if (a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]) - a.2 - b.2 < near {
+                    let (x, y) = (find(&mut group, i), find(&mut group, j));
+                    group[x] = y;
+                }
+            }
+        }
+        let mut sets: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for i in 0..smalls.len() {
+            let g = find(&mut group, i);
+            sets.entry(g).or_default().push(i);
+        }
+        for ids in sets.values() {
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            let (mut small, mut reach) = (f64::INFINITY, 0.0f64);
+            for f in ids.iter().map(|i| &smalls[*i]) {
+                for a in 0..2 {
+                    lo[a] = lo[a].min(f.0[a] - f.2);
+                    hi[a] = hi[a].max(f.0[a] + f.2);
+                }
+                small = small.min(f.1);
+                reach = reach.max(f.2);
+            }
+            let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+            // room round the features so the outline next to them shows where they are
+            let r = ((hi[0] - lo[0]).hypot(hi[1] - lo[1]) / 2.0 + 3.0 * reach).max(6.0 * reach).max(3.0 / scale);
+            let mut sig: Vec<i64> = ids.iter().map(|i| key(smalls[*i].1)).collect();
+            sig.sort();
+            // of equal places the one a note points into is drawn: the note goes with it
+            let noted = notes[k].iter().any(|n| (n.at[0] - c[0]).hypot(n.at[1] - c[1]) <= r);
+            out.push((ids.len(), sig, AutoDetail { k, c, r, small }, noted));
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then(b.3.cmp(&a.3)).then(a.2.k.cmp(&b.2.k)));
+    // the same corner four times over is drawn once: the fillets of a plate, a hole repeated along a beam
+    let mut seen: Vec<(usize, Vec<i64>)> = vec![];
+    out.retain(|x| if seen.contains(&(x.2.k, x.1.clone())) { false } else { seen.push((x.2.k, x.1.clone())); true });
+    out.into_iter().take(4).map(|x| x.2).collect()
+}
+
+/// The automatic details in the free corner `[x, y, w, h]`, side by side or in a grid, each at the largest standard scale that
+/// fits its cell and at most makes its smallest feature 10 mm across. The notes whose features lie inside move onto the
+/// detail. Returns how many are drawn (or would be, without a sheet): none fit at twice the sheet scale, and the corner stays
+/// for the isometric view.
+#[allow(clippy::too_many_arguments)]
+fn detail_grid(sh: Option<&mut Sheet>, views: &[View], place: &[(usize, f64, f64); 3], notes: &mut [Vec<Note>], autos: &[AutoDetail], scale: f64, area: [f64; 4], marks_on: bool) -> usize {
+    let std_scales = [50., 20., 10., 5., 4., 2., 1., 0.5, 0.4, 0.25, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001];
+    let n = autos.len();
+    let [ax, ay, aw, ah] = area;
+    // the layout that gives the details the most room
+    let (cols, rows) = (1..=n).map(|c| (c, n.div_ceil(c))).max_by(|a, b| (aw / a.0 as f64).min(ah / a.1 as f64).total_cmp(&(aw / b.0 as f64).min(ah / b.1 as f64))).unwrap();
+    let (cw, chh) = (aw / cols as f64, ah / rows as f64);
+    // each detail with its notes, its scale and its view
+    let mut plan = vec![];
+    for a in autos {
+        let v = &views[a.k];
+        let inside = |p: [f64; 2]| (p[0] - a.c[0]).hypot(p[1] - a.c[1]) <= a.r;
+        let mine: Vec<Note> = notes[a.k].iter().filter(|q| inside(q.at)).map(|q| Note { at: q.at, r: q.r, text: q.text.clone() }).collect();
+        let room = (cw - 6.0).min(chh - 10.0 - notes_h(&mine));
+        let s = std_scales.iter().copied().find(|s| 2.0 * a.r * s <= room && a.small * s <= 10.0);
+        match s {
+            Some(s) if s >= 2.0 * scale => plan.push((a, mine, s, View { prims: clip(&v.prims, a.c, a.r), lo: [a.c[0] - a.r, a.c[1] - a.r], hi: [a.c[0] + a.r, a.c[1] + a.r], name: v.name })),
+            _ => {}
+        }
+    }
+    let Some(sh) = sh else { return plan.len() };
+    let n = plan.len();
+    for (j, (a, mine, s, dv)) in plan.into_iter().enumerate() {
+        let letter = char::from(b'B' + j as u8).to_string();
+        let (col, row) = (j % cols, j / cols);
+        let d = 2.0 * a.r * s;
+        let x = ax + cw * col as f64 + (cw - d) / 2.0;
+        let y = ay + chh * row as f64 + (chh - d + notes_h(&mine) + 6.0) / 2.0;
+        put(sh, &dv, x, y, s, true);
+        sh.items.push(Item::Circle("dim", [x + d / 2.0, y + d / 2.0], d / 2.0));
+        sh.items.push(Item::Text([x + d / 2.0, y + d + 6.0], 4.0, format!("{letter} ({})", scale_text(s)), "middle", 0.0));
+        if marks_on {
+            marks(sh, &dv, x, y, s);
+        }
+        leaders(sh, &dv, x, y, s, &mine);
+        // the circle on the view it is taken from, and its notes gone from there
+        let (vk, vx, vy) = (&views[a.k], place[a.k].1, place[a.k].2);
+        let q = [vx + (a.c[0] - vk.lo[0]) * scale, vy + (vk.hi[1] - a.c[1]) * scale];
+        sh.items.push(Item::Circle("dim", q, a.r * scale));
+        sh.items.push(Item::Text([q[0] + a.r * scale * 0.75 + 1.0, q[1] + a.r * scale * 0.75 + 3.5], 4.0, letter, "start", 0.0));
+        notes[a.k].retain(|q| !mine.iter().any(|m| m.at == q.at && m.text == q.text));
+    }
+    n
+}
+
+/// A polyline whose points all lie on one circle back as that arc or circle: hidden line removal hands some arcs (the ends
+/// of fillets) over as an approximation within some 0.2 % of the radius, and a note or a detail view needs the radius.
+fn as_arc(d: Draw2) -> Draw2 {
+    if d.t != "poly" || d.p.len() < 8 {
+        return d;
+    }
+    let pts: Vec<[f64; 2]> = d.p.chunks_exact(2).map(|q| [q[0], q[1]]).collect();
+    let (o, last) = (pts[0], pts[pts.len() - 1]);
+    let closed = (o[0] - last[0]).hypot(o[1] - last[1]) < 1e-9;
+    // the centre: equally far from three points, worked out from the first so far coordinates keep their digits
+    let rel = |p: [f64; 2]| [p[0] - o[0], p[1] - o[1]];
+    let (m, b) = (rel(pts[pts.len() / 2]), rel(if closed { pts[pts.len() / 4] } else { last }));
+    let det = 2.0 * (m[0] * b[1] - m[1] * b[0]);
+    if det.abs() < 1e-12 {
+        return d;
+    }
+    let (sm, sb) = (m[0] * m[0] + m[1] * m[1], b[0] * b[0] + b[1] * b[1]);
+    let c = [o[0] + (b[1] * sm - m[1] * sb) / det, o[1] + (m[0] * sb - b[0] * sm) / det];
+    let r = (o[0] - c[0]).hypot(o[1] - c[1]);
+    if !pts.iter().all(|p| ((p[0] - c[0]).hypot(p[1] - c[1]) - r).abs() < 1e-6 + 4e-3 * r) {
+        return d;
+    }
+    // then the circle nearest all the points (least squares on x² + y² + Dx + Ey + F), so the radius is not off by the
+    // error of three of them
+    let (mut a3, mut v3) = ([[0.0f64; 3]; 3], [0.0f64; 3]);
+    for p in pts.iter().map(|p| rel(*p)) {
+        let row = [p[0], p[1], 1.0];
+        let z = -(p[0] * p[0] + p[1] * p[1]);
+        for i in 0..3 {
+            for j in 0..3 {
+                a3[i][j] += row[i] * row[j];
+            }
+            v3[i] += row[i] * z;
+        }
+    }
+    let det3 = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let dd = det3(a3);
+    let (c, r) = if dd.abs() > 1e-18 {
+        let col = |k: usize| { let mut m = a3; for i in 0..3 { m[i][k] = v3[i]; } det3(m) / dd };
+        let (dx, ey, f) = (col(0), col(1), col(2));
+        let q = [-dx / 2.0, -ey / 2.0];
+        let rr = q[0] * q[0] + q[1] * q[1] - f;
+        if rr > 0.0 { ([o[0] + q[0], o[1] + q[1]], rr.sqrt()) } else { (c, r) }
+    } else {
+        (c, r)
+    };
+    // the approximation lies a little inside the true arc: a radius that close to a round hundredth is that hundredth
+    let r = if ((r * 100.0).round() / 100.0 - r).abs() < 2e-3 * r { (r * 100.0).round() / 100.0 } else { r };
+    let ang = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+    // the turn from point to point, summed: its sign says which way the points run
+    let turn: f64 = pts.windows(2).map(|w| (ang(w[1]) - ang(w[0]) + 3.0 * std::f64::consts::PI).rem_euclid(2.0 * std::f64::consts::PI) - std::f64::consts::PI).sum();
+    if closed || turn.abs() > 2.0 * std::f64::consts::PI - 1e-6 {
+        return Draw2 { k: d.k, t: "circle".into(), p: vec![c[0], c[1], r] };
+    }
+    let (s0, mut s1) = if turn > 0.0 { (ang(pts[0]), ang(pts[pts.len() - 1])) } else { (ang(pts[pts.len() - 1]), ang(pts[0])) };
+    while s1 <= s0 + 1e-12 {
+        s1 += 2.0 * std::f64::consts::PI;
+    }
+    Draw2 { k: d.k, t: "arc".into(), p: vec![c[0], c[1], r, s0, s1] }
+}
+
 /// Polylines cut to the inside of a circle.
 fn clip(prims: &[Draw2], c: [f64; 2], r: f64) -> Vec<Draw2> {
     fn flush(cur: &mut Vec<f64>, out: &mut Vec<Draw2>, k: &str) {
@@ -840,6 +1773,11 @@ fn clip(prims: &[Draw2], c: [f64; 2], r: f64) -> Vec<Draw2> {
     }
     let mut out = vec![];
     for d in prims {
+        // a circle or arc wholly inside stays one: it keeps its centre mark and its note
+        if (d.t == "circle" || d.t == "arc") && (d.p[0] - c[0]).hypot(d.p[1] - c[1]) + d.p[2] <= r {
+            out.push(d.clone());
+            continue;
+        }
         let mut cur: Vec<f64> = vec![];
         for w in poly(d).windows(2) {
             let (a, b) = (w[0], w[1]);
@@ -917,7 +1855,7 @@ fn annotate(sh: &mut Sheet, opts: &Value, views: &[View], place: &[(usize, f64, 
             return Err(format!("{sym} is measured from a datum: give 'datum', such as \"A\""));
         }
         let q = tk(k, to2(&view_frame(views[k].name), at_of(g, "a tolerance frame")?));
-        let text = format!("{}{}", if dia { "\u{2300}" } else { "" }, num(val));
+        let text = format!("{}{}", if dia { "\u{2300}" } else { "" }, sh.len(val));
         let tw = text.chars().count() as f64 * 1.9 + 3.0;
         let (h, cw) = (6.0, 7.0);
         let fw = cw + tw + 6.0 * datums.len() as f64;
@@ -1035,8 +1973,11 @@ fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     for k in [40.0, 70.0, 95.0] {
         sh.items.push(Item::Path("dim", vec![[x + k, y + 12.0], [x + k, h]], false));
     }
-    sh.items.push(Item::Text([x + 3.0, y + 8.0], 5.0, c.name.clone(), "start", 0.0));
-    sh.items.push(Item::Text([w - 3.0, y + 8.0], 3.0, snap.view.name.clone(), "end", 0.0));
+    let item = opts["_item"].as_u64();
+    sh.title = match item { Some(i) => format!("{i}. {}", c.name), None => c.name.clone() };
+    sh.items.push(Item::Text([x + 3.0, y + 8.0], if sh.title.chars().count() > 22 { 3.6 } else { 5.0 }, sh.title.clone(), "start", 0.0));
+    let doc = match (item, opts["_qty"].as_u64()) { (Some(_), Some(q)) => format!("{} \u{b7} qty {q}", snap.view.name), _ => snap.view.name.clone() };
+    sh.items.push(Item::Text([w - 3.0, y + 8.0], 3.0, doc, "end", 0.0));
     let mat = if c.material.is_empty() { if bodies > 1 { format!("{bodies} bodies") } else { "-".into() } } else { c.material.clone() };
     let note = opts["note"].as_str().unwrap_or("").to_string();
     // the mass when every part has a material
@@ -1050,7 +1991,7 @@ fn title(sh: &mut Sheet, snap: &Snap, top: &str, opts: &Value, bodies: usize) {
     let by = opts["author"].as_str().unwrap_or("").to_string();
     let tol = opts["tolerance"].as_str().unwrap_or("ISO 2768-m").to_string();
     let rows = [
-        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", "mm".into(), 70.0), ("sheet", sh.size_name.to_string(), 95.0)],
+        [("material", mat, 0.0), ("scale", sh.scale_text(), 40.0), ("units", sh.unit.clone(), 70.0), ("sheet", match opts["_page"].as_array() { Some(p) => format!("{} \u{b7} {}/{}", sh.size_name, p[0], p[1]), None => sh.size_name.to_string() }, 95.0)],
         [("mass", mass, 0.0), ("drawn by", if by.is_empty() { "-".into() } else { by }, 40.0), ("date", today(), 70.0), ("tolerances", tol, 95.0)],
     ];
     for (i, row) in rows.into_iter().enumerate() {
@@ -1081,6 +2022,14 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+fn fmt_len(per: f64, v: f64) -> String {
+    if per == 1.0 {
+        return num(v);
+    }
+    let s = format!("{:.*}", if per > 10.0 { 3 } else { 2 }, v / per);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 fn style(k: &str) -> (&'static str, f64, &'static str) {
     match k {
         "visible" => ("#101418", 0.45, ""),
@@ -1095,6 +2044,10 @@ fn style(k: &str) -> (&'static str, f64, &'static str) {
 }
 
 impl Sheet {
+    /// A length in mm written in the document's unit: two decimals for mm and cm, three for the larger units.
+    pub fn len(&self, v: f64) -> String {
+        fmt_len(self.per, v)
+    }
     pub fn scale_text(&self) -> String {
         if self.scale >= 1.0 { format!("{}:1", num(self.scale)) } else { format!("1:{}", num(1.0 / self.scale)) }
     }
@@ -1160,6 +2113,11 @@ impl Sheet {
 
     /// A small vector PDF, one page.
     pub fn pdf(&self) -> Vec<u8> {
+        pdf_pages(std::slice::from_ref(self))
+    }
+
+    /// The page content stream in PDF points.
+    fn pdf_content(&self) -> String {
         let k = 72.0 / 25.4;
         let mut s = format!("{k} 0 0 {k} 0 0 cm 1 J 1 j\n");
         let col = |c: &str| { let v = crate::render::parse_color(c).unwrap_or([0; 3]); format!("{:.3} {:.3} {:.3}", v[0] as f64 / 255., v[1] as f64 / 255., v[2] as f64 / 255.) };
@@ -1208,13 +2166,26 @@ impl Sheet {
                 }
             }
         }
-        let objs = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", self.w * k, self.h * k),
-            format!("<< /Length {} >>\nstream\n{s}endstream", s.len()),
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
-        ];
+        s
+    }
+}
+
+/// A vector PDF with a page for each sheet, each page the size of its sheet.
+pub fn pdf_pages(sheets: &[Sheet]) -> Vec<u8> {
+    let k = 72.0 / 25.4;
+    // 1 catalog, 2 page tree, 3 font, then a page and its content for each sheet
+    let kids: Vec<String> = (0..sheets.len()).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+    let mut objs = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), sheets.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    for (i, sh) in sheets.iter().enumerate() {
+        let s = sh.pdf_content();
+        objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>", sh.w * k, sh.h * k, 5 + 2 * i));
+        objs.push(format!("<< /Length {} >>\nstream\n{s}endstream", s.len()));
+    }
+    {
         let mut o = String::from("%PDF-1.4\n");
         let mut off = vec![];
         for (i, b) in objs.iter().enumerate() {

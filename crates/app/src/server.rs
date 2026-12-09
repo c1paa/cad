@@ -148,7 +148,7 @@ async fn mcp_post(State(a): S, Query(q): Query<HashMap<String, String>>, h: Head
 async fn state(State(a): S) -> Response {
     let docs: Vec<Value> = a.e.docs.read().values().map(|d| json!({"id": d.id, "name": d.snap().view.name, "file": *d.path.lock(), "branch": d.store.lock().get(tenon_core::doc::META, "branch")})).collect();
     let s = settings::load();
-    jres(json!({"version": env!("CARGO_PKG_VERSION"), "docs": docs, "me": settings::user_name(), "settings": s, "agents": a.e.agents.lock().keys().collect::<Vec<_>>(), "feature_types": tenon_core::spec::SPECS.iter().map(tenon_core::spec::describe).collect::<Vec<_>>(), "home": std::env::var("HOME").unwrap_or_default(), "exe": std::env::current_exe().ok(), "gui": cfg!(feature = "gui"), "log": tenon_core::log::path(), "crashed": tenon_core::log::crashed()}))
+    jres(json!({"version": env!("CARGO_PKG_VERSION"), "docs": docs, "me": settings::user_name(), "settings": s, "agents": a.e.agents.lock().keys().collect::<Vec<_>>(), "feature_types": tenon_core::spec::SPECS.iter().map(tenon_core::spec::describe).collect::<Vec<_>>(), "hole_sizes": tenon_core::threads::table(), "home": std::env::var("HOME").unwrap_or_default(), "exe": std::env::current_exe().ok(), "gui": cfg!(feature = "gui"), "log": tenon_core::log::path(), "crashed": tenon_core::log::crashed()}))
 }
 
 /// Errors of the interface itself (the web page), so that they land in the same log.

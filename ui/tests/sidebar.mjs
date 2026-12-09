@@ -21,7 +21,9 @@ try {
     await tree.getByRole("button", { name: "Browser options", exact: true }).click();
     await page.locator(".menu").getByRole("button", { name, exact: true }).click();
   };
-  await tree.getByText("Units: mm", { exact: true }).waitFor();
+  assert.equal(await tree.getByText("Units: mm", { exact: true }).count(), 0, "Units live in the toolbar, not the tree");
+  await page.locator('.bar [data-id="params"]').waitFor();
+  await page.locator('.bar [data-id="units"]').waitFor();
   await tree.getByRole("button", { name: "Named Views", exact: true }).click();
   await tree.getByRole("button", { name: "View from top", exact: true }).click();
   await tree.getByRole("button", { name: "Named Views", exact: true }).click();

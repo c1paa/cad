@@ -14,6 +14,7 @@ import { LessonPane } from "./lesson";
 import { explodeOffsets } from "./explode";
 import * as Studio from "./studio";
 import * as S from "./store";
+import * as U from "./units";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
 /** selected things in the view: a warm, strong colour that reads on grey parts and on blue sketches; hovering is a lighter blue */
@@ -144,6 +145,9 @@ function Canvas() {
           if (b[2] >= b[0]) got = got.filter(q => v.insideBox(q, x0, y0, x1, y1));
           const keep = e.shiftKey || e.ctrlKey || e.metaKey ? S.sel.value : [];
           S.sel.value = [...keep, ...got.filter(q => !keep.some(o => S.same(o, q)))];
+          // a left drag that caught nothing was most likely meant to turn the view: say how, twice at most
+          const shown = Number(localStorage.getItem("navhint") ?? 0);
+          if (!got.length && !keep.length && shown < 2) { localStorage.setItem("navhint", String(shown + 1)); S.toast(t(Keys.navHint(Keys.mouse.value))); }
         }
         return;
       }
@@ -247,13 +251,15 @@ function Handle() {
     if (Math.abs(k) > 1e-6) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
   };
   // the value next to the arrow: double-click to type it, expressions and parameters work
-  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? cur : +(+h.value).toFixed(2);
-  const put = (x: string) => { typing.value = null; const n = Number(x); if (x.trim()) C.change({ [h.param]: isNaN(n) ? x : n }); };
+  // in the document's units: a bare number typed here means them too
+  const dim: U.Dim = /angle|taper/.test(h.param) ? "angle" : "length";
+  const cur = S.cmd.value?.values?.[h.param], shown = typeof cur === "string" ? U.shown(cur, dim) : U.fmt(+h.value, dim);
+  const put = (x: string) => { typing.value = null; const v = U.typed(x, dim); if (v != null) C.change({ [h.param]: v }); };
   const at = [(b[0] + q[0]) / 2 + 14, (b[1] + q[1]) / 2 - 10];
   return (
     <>
     {typing.value == null
-      ? <div class="dimval handle" style={{ left: at[0] + "px", top: at[1] + "px" }} title={t("Double-click to edit")} onPointerDown={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); typing.value = String(shown); }}>{shown}</div>
+      ? <div class="dimval handle" style={{ left: at[0] + "px", top: at[1] + "px" }} title={t("Double-click to edit")} onPointerDown={e => e.stopPropagation()} onDblClick={e => { e.stopPropagation(); typing.value = typeof cur === "string" ? cur : String(+U.toUnit(+h.value, dim).toFixed(U.decimals())); }}>{shown}</div>
       : <input class="dimin" list="params" style={{ left: at[0] + "px", top: at[1] + "px" }} value={typing.value} ref={x => { if (x && document.activeElement !== x) { x.focus(); x.select(); } }} onInput={e => (typing.value = e.currentTarget.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") put(typing.value ?? ""); if (e.key === "Escape") typing.value = null; }} onBlur={() => (typing.value = null)} />}
     <svg class="ov">
       <path d={`M${a}L${b}`} stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 3" />

@@ -24,6 +24,8 @@ export interface Meas { id: string; name: string; component: string; kind: strin
 export interface Doc {
   id: string; name: string; file: string | null; rev: number; busy: string[]; params: any[]; components: Record<string, Comp>; comments: any[]; versions: any[]; studies?: any[]; motions?: { id: string; name: string; p: any }[]; explodes?: { id: string; name: string; component: string; steps: { parts: string[]; move: number[]; note?: string }[] }[]; cams?: { id: string; name: string; component: string; setup: any; ops: any[] }[]; animations?: import("./anim").Anim[];
   configs?: { id: string; name: string; params: Record<string, string>; suppress: string[] }[]; config?: string; param_links?: { id: string; file: string; doc: string }[]; requirements?: Req[]; measurements?: Meas[];
+  /** units of the window (decisions/0051): mm cm m in ft, deg rad, digits after the point */
+  units?: string; angle_units?: string; decimals?: number;
   log: any[]; can_undo: boolean; can_redo: boolean; saved: boolean; may: "view" | "comment" | "edit"; plugins: Record<string, any>;
 }
 
@@ -62,6 +64,12 @@ export const dialog = signal<any>(null);
 export function ask(label: string, value = "", title?: string): Promise<string | null> {
   return new Promise(res => { dialog.value = { kind: "ask", title: title ?? label, label, value, ok: (v: string) => res(v), cancel: () => res(null) }; });
 }
+/** Asks a yes-or-no question in a dialog of the window (the native window has no confirm()). */
+export function confirmAsk(text: string, title: string, ok: string): Promise<boolean> {
+  return new Promise(res => { dialog.value = { kind: "ask", title, note: text, noInput: true, okLabel: ok, ok: () => res(true), cancel: () => res(false) }; });
+}
+// in a plain browser the file dialogs ask for a path in a dialog of the window
+api.setAskPath((title, value) => ask(title, value, title));
 export const knocks = signal<any[]>([]);
 export const menu = signal<{ x: number; y: number; items: any[] } | null>(null);
 export const people = signal<Record<string, any>>({});
@@ -184,6 +192,8 @@ export async function undo(redo = false) {
   if (r) await refresh();
   return r;
 }
+/** A document's name as shown: the default name follows the language of the window, whichever language made it. */
+export const docName = (n?: string) => (n === "Untitled" || n === "Без имени" ? t("Untitled") : n ?? "");
 export async function newDoc() {
   const r = await run("doc_new", { name: t("Untitled"), doc: undefined });
   if (r) { await loadState(); show(r.doc); }

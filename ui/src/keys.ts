@@ -25,6 +25,13 @@ export function setMouse(m: Mouse) { mouse.value = m; localStorage.setItem("mous
 export function setPadOrbit(on: boolean) { padOrbit.value = on; localStorage.setItem("pad.orbit", JSON.stringify(on)); }
 /** select: a part under the pointer is dragged along its joints, empty space draws a selection box */
 export type Drag = "orbit" | "pan" | "zoom" | "box" | "select" | null;
+/** How to turn and move the view with the current mouse scheme, for a hint to people who drag with the left button. */
+export function navHint(m: Mouse): string {
+  return { tenon: "Turn the view with the right mouse button, move it with the middle one or two fingers on a trackpad. Change this in Settings.",
+    onshape: "Turn the view with the right mouse button, move it with Ctrl + right or the middle one. Change this in Settings.",
+    fusion: "Turn the view with Shift + middle mouse button, move it with the middle one. Change this in Settings.",
+    solidworks: "Turn the view with the middle mouse button, move it with Ctrl + middle. Change this in Settings." }[m];
+}
 /** What dragging with a button does. button: 0 left, 1 middle, 2 right. */
 export function dragMode(m: Mouse, button: number, k: { shift: boolean; ctrl: boolean; inCommand: boolean }): Drag {
   const left: Drag = k.inCommand ? null : "select";

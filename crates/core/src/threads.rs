@@ -591,6 +591,12 @@ pub fn sizes() -> serde_json::Value {
     m.into()
 }
 
+/// The diameters each designation gives, for the hole dialog to show what an empty field will be:
+/// {"M6": {"tap": 5, "clearance": [6.4, 6.6, 7], "cbore": [11, 6], "csink": 12.6}}.
+pub fn table() -> serde_json::Value {
+    all().iter().map(|t| (t.name.to_string(), serde_json::json!({"tap": t.tap_drill, "clearance": t.clearance, "cbore": t.cbore, "csink": t.csink}))).collect::<serde_json::Map<_, _>>().into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
