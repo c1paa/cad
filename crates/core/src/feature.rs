@@ -1646,7 +1646,16 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     _ => return Err("'features' must be a list of ids".into()),
                 };
                 for q in list {
-                    let t = st.tools.get(&q).cloned().ok_or_else(|| format!("feature '{q}' cannot be repeated on its own: only features that add or remove a shape can. Use 'bodies' instead"))?;
+                    let t = match st.tools.get(&q).cloned() {
+                        Some(t) => t,
+                        None => {
+                            let name = st.names.get(&q).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| q.clone());
+                            return Err(match st.failed.get(&q) {
+                                Some(why) => format!("the source operation '{name}' did not rebuild: {why}. Fix '{name}' first; this pattern repeats what it makes"),
+                                None => format!("feature '{name}' cannot be repeated on its own: only features that add or remove a shape can. Use 'bodies' instead"),
+                            });
+                        }
+                    };
                     let mut tools = vec![];
                     for (px, x) in &xs {
                         for s in &t.shapes {
@@ -1655,6 +1664,24 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     }
                     if tools.is_empty() {
                         continue;
+                    }
+                    // a cut that reaches no body in some position is not an error, but it is said which positions and how many
+                    if t.op == Some(BoolOp::Cut) {
+                        let solids: Vec<_> = st.bodies.iter().filter(|b| b.solid()).map(|b| b.shape.props()).collect();
+                        let mut missed: Vec<String> = vec![];
+                        for (k, (px, _)) in xs.iter().enumerate() {
+                            let per = t.shapes.len();
+                            let hit = tools[k * per..(k + 1) * per].iter().any(|s| {
+                                let q = s.props();
+                                solids.iter().any(|b| q.min.cmplt(b.max - 1e-6).all() && b.min.cmplt(q.max - 1e-6).all())
+                            });
+                            if !hit {
+                                missed.push(px.rsplit_once(".i").map_or(px.clone(), |x| x.1.to_string()));
+                            }
+                        }
+                        if !missed.is_empty() {
+                            warn.push(format!("the pattern cut material in {} of {} positions: position {} lie{} outside the body and remove{} nothing. Change the spacing or the count", xs.len() + 1 - missed.len(), xs.len() + 1, missed.join(", "), if missed.len() == 1 { "s" } else { "" }, if missed.len() == 1 { "s" } else { "" }));
+                        }
                     }
                     apply(st, id, tools, t.op, &targets, &mut warn)?;
                 }

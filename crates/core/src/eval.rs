@@ -286,6 +286,7 @@ pub fn evaluate(comp: &Component, scope: &Scope, blobs: &BTreeMap<String, Arc<Ve
                 bodies_key = key;
             }
             Err(m) => {
+                st.failed.insert(f.id.clone(), m.clone());
                 s.state = "error";
                 s.messages = vec![m.clone()];
             }

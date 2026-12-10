@@ -224,6 +224,13 @@ export async function saveAs() {
 }
 export async function exportAs(ext: string, args: any = {}) {
   const c = comp.value;
+  // operations that failed leave the geometry as it stood before them: say so before a file is written
+  const bad = (c?.status ?? []).filter(x => x.state === "error").map(x => `${c!.features.find(f => f.id === x.id)?.name ?? x.id}${x.messages?.[0] ? ` (${x.messages[0]})` : ""}`);
+  if (bad.length) {
+    const ru = lang.value === "ru";
+    const text = ru ? `Модель перестроилась частично. Не прошли: ${bad.join("; ")}. В файл попадёт текущая геометрия, а не то, что задаёт история.` : `The model rebuilt only partly. Failed: ${bad.join("; ")}. The file will hold the current geometry, not what the history describes.`;
+    if (!(await confirmAsk(text, ru ? "Экспорт при ошибках истории" : "Export with errors in the history", ru ? "Экспортировать всё равно" : "Export anyway"))) return;
+  }
   const p = await api.pickSave(t("Export"), `${c?.id === "root" ? doc.value?.name : c?.name}.${ext}`, [ext]);
   if (p) { const r = await run("export_file", { component: active.value.comp, path: p, ...args }); if (r) toast(r.path); }
 }
