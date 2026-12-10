@@ -23,6 +23,7 @@ const RU: Record<string, string> = {
   "Standard views": "Стандартные виды", "View from top": "Сверху", "View from front": "Спереди", "View from right": "Справа",
   Isometric: "Изометрия", "Display style": "Стиль вида",
 
+  "Face milling": "Торцевание", Pocketing: "Выборка кармана", "Profile cut": "Обработка контура", Drilling: "Сверление",
   "Motion Clip": "Ролик движения", "Run an assembly motion study.": "Проверьте движение сборки.",
   "Turn a saved motion study into an animation.": "Создайте анимацию из сохранённого расчёта движения.",
 

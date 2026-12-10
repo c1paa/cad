@@ -294,7 +294,7 @@ fn interferences(l: &[Vis], min: f64) -> R<(Vec<Value>, Vec<Value>)> {
                 let size = v3(p.max - p.min);
                 match thread(&x) {
                     Some(t) => (0.0, Some(t), json!({"a": l[*i].name, "b": l[*j].name, "thread": t, "size": size})),
-                    None => (p.volume, None, json!({"a": l[*i].name, "b": l[*j].name, "volume": r4(p.volume), "center": v3(p.com), "size": size})),
+                    None => (p.volume, None, json!({"a": l[*i].name, "b": l[*j].name, "volume": r4(p.volume), "center": v3(p.com), "size": size, "a_at": {"component": l[*i].comp, "path": l[*i].path, "body": l[*i].body.id}, "b_at": {"component": l[*j].comp, "path": l[*j].path, "body": l[*j].body.id}})),
                 }
             })
         })

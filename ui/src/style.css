@@ -350,6 +350,8 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 #sidebar-model .browser-hd > svg:first-child { display: none; }
 .ti { height: 26.5px; }
 .time { left: calc(var(--mock-left) + 4px); right: 5px; height: clamp(50px, 8.6vh, 80px); border-radius: 12px; bottom: 14px; }
+/* the Motion Clip / Animation panel sits above the timeline whatever its height, and scrolls when the window is short */
+.pane.anim { bottom: calc(clamp(50px, 8.6vh, 80px) + 14px + 8px); max-height: calc(100% - 150px); overflow-y: auto; }
 .dlg { width: min(400px, 25.2vw); min-width: 284px; right: 5px; top: 12px; border-radius: 12px; max-height: calc(100% - 102px); }
 .dlg .hd { min-height: 45px; font-size: 16px; }
 .dlg .hd .tn-icon { width: 23px; height: 23px; }
@@ -375,6 +377,7 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
   .brand-tenon b { display: none; }
   .browser, .rail-panel { min-height: 0; }
   .time { height: 47px; bottom: 10px; }
+  .pane.anim { bottom: calc(47px + 10px + 8px); }
   .dlg { right: 8px; width: min(285px, 48vw); min-width: 0; }
   .op-option > span { white-space: normal; font-size: 10px; }
   .nav, .cube { display: none; }

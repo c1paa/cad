@@ -110,6 +110,8 @@ function putIn(c: any, p: any, s: Sel) {
   }
   if (p.name === "sections" && s.kind === "region") { v.sections = [...(v.sections ?? []), { sketch: s.ref, regions: [s.region] }]; return; }
   if (p.name === "path" && s.kind === "sketch") { v.path = s.ref; return; }
+  // a whole sketch is a legal value of Curves: the engine takes all of its curves (an id in the list would be searched among body edges)
+  if (p.name === "curves" && s.kind === "sketch") { v.curves = v.curves === s.ref ? null : s.ref; return; }
   v[p.name] = add(v[p.name], p, s);
 }
 
@@ -181,6 +183,7 @@ export async function newSketch(s: Sel) {
   await endCommand();
   if (r) { await S.refresh(); editSketch(r.id); }
 }
+let tabBeforeSketch: string | null = null;
 export async function editSketch(id: string) {
   await endCommand();
   const c = S.comp.value, i = c?.features.findIndex(f => f.id === id) ?? -1;
@@ -190,6 +193,8 @@ export async function editSketch(id: string) {
     S.override.value = { comp: c.id, state: r };
   }
   S.sel.value = [];
+  // Finish Sketch goes back to the workspace the sketch was started from (Solid, Surfaces, Sheet Metal…)
+  if (!S.sketching.value) tabBeforeSketch = S.tab.value;
   S.sketching.value = { id, tool: c.features[i].entities?.length ? "select" : "line", construction: false };
   S.tab.value = "Sketch";
 }
@@ -215,7 +220,7 @@ export function sketchBox(v: Viewport, id: string) {
 }
 export function finishSketch() {
   const k = S.sketching.value;
-  S.sketching.value = null; S.override.value = null; S.tab.value = "Solid"; hint.value = "";
+  S.sketching.value = null; S.override.value = null; S.tab.value = tabBeforeSketch && tabBeforeSketch !== "Sketch" ? tabBeforeSketch : "Solid"; tabBeforeSketch = null; hint.value = "";
   const v = vp.value;
   if (v && k) { v.lookFit([1, -1, 0.8], [0, 0, 1], true, sketchBox(v, k.id)); S.sel.value = [{ kind: "sketch", ref: k.id, comp: S.active.value.comp, path: S.active.value.path }]; }
 }

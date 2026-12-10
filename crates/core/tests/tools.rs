@@ -1150,6 +1150,20 @@ fn a_part_is_built_against_its_neighbour_in_the_assembly() {
 }
 
 #[test]
+fn surface_extrude_takes_a_whole_sketch_in_a_list() {
+    // the window puts a picked sketch into the curves list; it must not be looked up among body edges
+    let a = A::new("surface-list");
+    a.ok("doc_new", json!({"name": "Walls"}));
+    a.ok("sketch", json!({"plane": "XY", "name": "Base", "shapes": [{"type": "rect", "center": [0, 0], "w": 20, "h": 10}]}));
+    for curves in [json!(["Base"]), json!("Base")] {
+        let r = a.ok("feature_add", json!({"type": "surface_extrude", "params": {"curves": curves, "distance": 15}}));
+        assert_eq!(r["state"], "ok", "{r}");
+    }
+    let m = a.ok("measure", json!({}));
+    near(&m["area_mm2"], 2.0 * 60.0 * 15.0);
+}
+
+#[test]
 fn surfaces_are_stitched_into_a_solid() {
     let a = A::new("surfaces");
     a.ok("doc_new", json!({"name": "Shell"}));

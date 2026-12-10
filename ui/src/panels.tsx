@@ -147,6 +147,14 @@ async function continuity() {
     ...r.edges.map((e: any) => `${e.grade} ${e.body}: ${e.edge}${e.grade === "gap" ? ` · ${num(e.gap)} mm` : ` · ${ru ? "скачок кривизны" : "curvature jump"} ${num(e.curvature_jump, 4)}${e.radius_min ? `, R ${num(e.radius_min, 2)}` : ""}`}`)];
   S.dialog.value = { kind: "text", title: t("Continuity"), lines };
 }
+/** A row of Check: both bodies are selected and the view comes close to where they overlap. */
+function showInterference(i: any) {
+  const at = (x: any): S.Sel => ({ kind: "body", ref: x.body, comp: x.component, path: x.path, body: x.body } as any);
+  S.sel.value = [at(i.a_at), at(i.b_at)];
+  const v = C.vp.value; if (!v) return;
+  const [cx, cy, cz] = i.center as number[], r = Math.max(...(i.size as number[]), 0.5) * 2 + 4;
+  v.fit(true, new THREE.Box3(new THREE.Vector3(cx - r, cy - r, cz - r), new THREE.Vector3(cx + r, cy + r, cz + r)));
+}
 async function check() { const r = await S.run("check", {}); if (r) S.dialog.value = { kind: "check", r }; }
 async function recognize() {
   const r = await S.run("recognize_features", { component: S.active.value.comp });
@@ -848,7 +856,8 @@ function Field({ p, c }: { p: any; c: any }) {
     el = icon ? <div class="extent-indicator"><Icon n={icon} size={20} />{options}</div> : options;
   }
   else if (p.type === "bool") el = <input type="checkbox" checked={v ?? p.default ?? false} onChange={e => set(e.currentTarget.checked)} />;
-  else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; el = <div class="v3">{[0, 1, 2].map(i => <Expr dim="length" v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
+  else if (p.type === "vec") { const q = v ?? p.default ?? [0, 0, 0]; // a direction is a unit vector without units; its length is set by Distance
+      const dir = p.name === "direction"; el = <div class="v3" title={dir ? (lang.value === "ru" ? "Направление X, Y, Z без единиц; по умолчанию нормаль эскиза" : "Direction X, Y, Z, no units; the sketch normal by default") : undefined}>{[0, 1, 2].map(i => <Expr dim={dir ? undefined : "length"} ph={dir ? "XYZ"[i] : undefined} v={q[i]} set={x => set(q.map((z: any, k: number) => (k === i ? x ?? 0 : z)))} />)}</div>; }
   else if (p.name === "screw") {
     const series = c.values.series ?? seriesOf(v), sizes: string[] = p.sizes?.[series] ?? [];
     el = <select value={v ?? ""} onChange={e => { const s = e.currentTarget.value || null; C.change({ screw: s, ...(s ? { d: null } : { d: c.values.d ?? 5 }) }); }}><option value="">—</option>{v && !sizes.includes(v) && <option>{v}</option>}{sizes.map(o => <option>{o}</option>)}</select>;
@@ -1005,12 +1014,17 @@ export function MotionPanel() {
   if (c?.kind !== "motion") return null;
   const d = S.doc.value!, js = d.components[c.comp]?.joints.filter(j => j.free.length) ?? [];
   const set = (x: any) => (S.cmd.value = { ...S.cmd.value, ...x });
-  const args = () => ({ component: c.comp, joint: c.joint, steps: +c.steps || 24, ...(c.from !== "" ? { from: c.from } : {}), ...(c.to !== "" ? { to: c.to } : {}) });
+  // Steps: empty means 24 (shown in the field); anything else must be a whole number from 1 to 360
+  const stepsText = String(c.steps ?? "").trim();
+  const stepsErr = stepsText === "" ? "" : /^\d+$/.test(stepsText) && +stepsText >= 1 && +stepsText <= 360 ? "" : ru ? "Целое число от 1 до 360" : "A whole number from 1 to 360";
+  const args = () => ({ component: c.comp, joint: c.joint, steps: stepsText === "" ? 24 : +stepsText, ...(c.from !== "" ? { from: c.from } : {}), ...(c.to !== "" ? { to: c.to } : {}) });
   const show = (k: number) => { const r = S.cmd.value?.result; if (r?.frames) C.vp.value?.pose(r.frames[k]); };
   const run = async () => {
+    if (stepsErr) return;
+    const used = args();
     set({ busy: true, play: false });
-    const r = await S.run("motion", { ...args(), frames: true });
-    set({ busy: false, result: r, k: 0 });
+    const r = await S.run("motion", { ...used, frames: true });
+    set({ busy: false, result: r, used: r ? used : null, k: 0 });
     if (r) show(0);
   };
   const play = () => {
@@ -1025,17 +1039,22 @@ export function MotionPanel() {
     };
     tm.current = requestAnimationFrame(go);
   };
-  const save = async () => { const n = await S.ask(t("Name"), d.motions?.[0]?.name ?? (ru ? "Движение" : "Motion")); if (n) S.run("motion", { ...args(), action: "save", name: n }); };
+  // Keep saves exactly what the visible result was computed with, never the form as edited since
+  const save = async () => { const n = await S.ask(t("Name"), d.motions?.[0]?.name ?? (ru ? "Движение" : "Motion")); if (n && c.used) S.run("motion", { ...c.used, action: "save", name: n }); };
+  const stale = !!c.result && (!c.used || JSON.stringify(c.used) !== JSON.stringify(args()));
   const r = c.result, hits: any[] = r?.collisions ?? [], at = r ? r.values[c.k] : 0;
   const lines: string[] = r ? String(r.text).trim().split("\n") : [];
   return (
     <div class="pane dlg" style={{ width: "330px" }}><div class="hd"><Icon n="motion" size={17} />{t("Motion Study")}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={() => C.endCommand()}><Icon n="close" size={13} /></button></div><div class="body">
-      <div class="row"><span class="grow">{t("Joint")}</span><select value={c.joint} onChange={e => set({ joint: e.currentTarget.value, result: null })}>{js.map(j => <option value={j.id}>{j.name}</option>)}</select></div>
-      <div class="row"><span class="grow">{ru ? "От, до, шагов" : "From, to, steps"}</span><input style={{ width: "54px" }} placeholder="0" value={c.from} onInput={e => set({ from: e.currentTarget.value })} /><input style={{ width: "54px" }} placeholder="360" value={c.to} onInput={e => set({ to: e.currentTarget.value })} /><input style={{ width: "40px" }} value={c.steps} onInput={e => set({ steps: e.currentTarget.value })} /></div>
-      <button class="btn pri" disabled={c.busy} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Прогнать" : "Run"}</button>
+      <div class="row"><span class="grow">{t("Joint")}</span><select value={c.joint} onChange={e => set({ joint: e.currentTarget.value })}>{js.map(j => <option value={j.id}>{j.name}</option>)}</select></div>
+      <div class="row"><span class="grow">{ru ? "От, до, шагов" : "From, to, steps"}</span><input style={{ width: "54px" }} placeholder="0" value={c.from} onInput={e => set({ from: e.currentTarget.value })} /><input style={{ width: "54px" }} placeholder="360" value={c.to} onInput={e => set({ to: e.currentTarget.value })} /><input style={{ width: "40px", ...(stepsErr ? { borderColor: "var(--err)" } : {}) }} placeholder="24" aria-invalid={!!stepsErr} value={c.steps} onInput={e => set({ steps: e.currentTarget.value })} /></div>
+      {stepsErr && <p style={{ margin: 0, color: "var(--err)" }}>{ru ? "Шагов" : "Steps"}: {stepsErr}</p>}
+      <button class="btn pri" disabled={c.busy || !!stepsErr} onClick={run}>{c.busy ? (ru ? "Считаю…" : "Computing…") : ru ? "Прогнать" : "Run"}</button>
       {r && <>
         <div class="row"><button class="ib" aria-label={c.play ? "Pause" : "Play"} onClick={play}><Icon n={c.play ? "pause" : "play"} size={15} /></button><input class="grow" type="range" min="0" max={r.frames.length - 1} step="1" value={c.k} onInput={e => { const k = +e.currentTarget.value; set({ k, play: false }); show(k); }} /><span style={{ width: "52px", textAlign: "right" }}>{num(at, 1)}</span></div>
-        {hits.length ? hits.map(h => <p style={{ margin: 0, color: "var(--err)", cursor: "pointer" }} onClick={() => { set({ k: h.steps[0], play: false }); show(h.steps[0]); }}><Icon n="warn" size={13} /> {h.a} × {h.b}: {h.steps.map((k: number) => num(r.values[k], 1)).join(", ")} · {num(h.volume, 1)} mm³</p>) : <p style={{ margin: 0, color: "var(--ok)" }}>{ru ? "Столкновений нет" : "No collisions"}</p>}
+        {stale && <p style={{ margin: 0, color: "var(--warn)" }}><Icon n="warn" size={13} /> {ru ? "Параметры изменены: результат устарел, нажмите «Прогнать»" : "Settings changed: this result is out of date, press Run"}</p>}
+        {hits.length ? hits.map(h => <p style={{ margin: 0, color: "var(--err)", cursor: "pointer" }} onClick={() => { set({ k: h.steps[0], play: false }); show(h.steps[0]); }}><Icon n="warn" size={13} /> {h.a} × {h.b}: {h.steps.map((k: number) => num(r.values[k], 1)).join(", ")} · {num(h.volume, 1)} mm³</p>) : r.checked?.pairs_watched === 0 ? <p style={{ margin: 0, color: "var(--warn)" }}>{ru ? `Пересечения не проверялись: нет пар, которые движутся друг относительно друга (${r.values.length} положений)` : `No collision check: no pair of parts moves against each other (${r.values.length} positions)`}</p> : <p style={{ margin: 0, color: "var(--ok)" }}>{ru ? `0 пересечений в ${r.values.length} положениях, проверено пар: ${r.checked?.pairs_watched ?? "?"}` : `0 intersections at ${r.values.length} positions, ${r.checked?.pairs_watched ?? "?"} pairs checked`}</p>}
+        <p style={{ margin: 0, fontSize: "11px", color: "var(--dim)" }}>{ru ? "Проверены только эти положения, между ними и неподвижные пары не проверялись." : "Only these positions were tested; between them, and fixed pairs, were not."}</p>
         <details><summary>{ru ? "Подробно" : "Details"}</summary><pre style={{ whiteSpace: "pre-wrap", fontSize: "11px", margin: 0 }}>{lines.join("\n")}</pre></details>
         <button class="btn" onClick={save}>{ru ? "Сохранить в документе" : "Keep in the document"}</button>
       </>}
@@ -1398,6 +1417,8 @@ function Crash() {
 }
 /** 2.5D milling: operations in order, paths shown in the view, G-code for the machine. */
 const CAM_OPS = ["face", "pocket", "profile", "drill"];
+/** What the operation is called in the table (never the internal id). */
+const CAM_LABEL: Record<string, string> = { face: "Face milling", pocket: "Pocketing", profile: "Profile cut", drill: "Drilling" };
 function Cam() {
   const kept = S.doc.value?.cams?.[0];
   const name = useSignal<string>(kept?.name ?? t("Milling"));
@@ -1419,7 +1440,7 @@ function Cam() {
     <div class="fld"><label>{t("Stock on top")}, mm</label><input type="number" step="any" value={top.value} onChange={e => (top.value = +e.currentTarget.value)} /></div>
     <table><thead><tr><th>{t("Operation")}</th><th>{t("Tool")}, mm</th><th>{t("Step down")}</th><th>{t("Feed")}</th><th>{t("Speed")}</th><th /></tr></thead><tbody>
       {ops.value.map((o, i) => <tr>
-        <td><select value={o.type} onChange={e => put(i, { type: e.currentTarget.value })}>{CAM_OPS.map(k => <option value={k}>{t("cam_" + k)}</option>)}</select>{o.type === "pocket" && <button class="lnk" onClick={() => fromSel(i)}>{o.faces ? `${o.faces.length} ${t("floors")}` : t("Floors from selection")}</button>}</td>
+        <td><select value={o.type} onChange={e => put(i, { type: e.currentTarget.value })}>{CAM_OPS.map(k => <option value={k}>{t(CAM_LABEL[k])}</option>)}</select>{o.type === "pocket" && <button class="lnk" onClick={() => fromSel(i)}>{o.faces ? `${o.faces.length} ${t("floors")}` : t("Floors from selection")}</button>}</td>
         <td>{n(i, "tool", o.type === "drill" ? "" : "6")}</td><td>{o.type === "drill" ? n(i, "peck", "0") : n(i, "stepdown")}</td><td>{n(i, "feed", o.type === "drill" ? "150" : "800")}</td><td>{n(i, "rpm", "12000")}</td>
         <td><button class="ib" aria-label={t("Delete")} onClick={() => (ops.value = ops.value.filter((_, k) => k !== i))}><Icon n="close" size={14} /></button></td>
       </tr>)}
@@ -1503,7 +1524,7 @@ function DrawingDlg() {
 function Bom() {
   const m = useSignal<any>(null);
   useEffect(() => { S.run("bom", {}).then(r => (m.value = r)); }, []);
-  return <Win title={t("Parts List")} wide>{m.value && <table><thead><tr><th class="n">{t("Item")}</th><th>{t("Part")}</th><th style={{ textAlign: "right" }}>{t("Quantity")}</th><th>{t("Material")}</th><th style={{ textAlign: "right" }}>{t("Volume")}, cm³</th><th style={{ textAlign: "right" }}>{t("Mass")}, g</th></tr></thead><tbody>{m.value.parts.map((p: any) => <tr><td class="n">{p.item}</td><td>{p.name}</td><td class="n">{p.quantity}</td><td>{p.material}</td><td class="n">{num(p.volume_cm3, 2)}</td><td class="n">{p.mass_g != null ? num(p.mass_g, 1) : "—"}</td></tr>)}<tr><td colspan={5} /><td class="n"><b>{num(m.value.total_mass_g, 1)}</b></td></tr></tbody></table>}</Win>;
+  return <Win title={t("Parts List")} wide>{m.value && <table><thead><tr><th class="n">{t("Item")}</th><th>{t("Part")}</th><th style={{ textAlign: "right" }}>{t("Quantity")}</th><th>{t("Material")}</th><th style={{ textAlign: "right" }}>{t("Volume")}, cm³</th><th style={{ textAlign: "right" }}>{t("Mass")}, g</th></tr></thead><tbody>{m.value.parts.map((p: any) => <tr><td class="n">{p.item}</td><td>{p.name}</td><td class="n">{p.quantity}</td><td>{p.material}</td><td class="n">{num(p.volume_cm3, 2)}</td><td class="n">{p.mass_g != null ? num(p.mass_g, 1) : "—"}</td></tr>)}<tr><td colspan={4} /><td class="n">{m.value.without_material ? (lang.value === "ru" ? "Известная масса" : "Known mass") : (lang.value === "ru" ? "Масса" : "Mass")}</td><td class="n"><b>{num(m.value.total_mass_g, 1)}</b></td></tr></tbody></table>}{m.value?.without_material > 0 && <p class="msg w">{lang.value === "ru" ? `Это сумма только строк с материалом. Материал нужен ещё ${m.value.without_material} компонентам (правый клик в Browser → Material…); полная масса не определена.` : `This adds up only the rows that have a material. ${m.value.without_material} more component(s) need one (right-click in the Browser → Material…); the full mass is unknown.`}</p>}</Win>;
 }
 /** Larger text and controls for those who need them: the whole window scales. */
 export function applyScale() {
@@ -1519,7 +1540,7 @@ export function Dialogs() {
     case "params": return <Params />; case "library": return <Library />; case "instance": return <InstanceDlg />; case "share": return <Share />; case "agents": return <Agents />;
     case "history": return <History />; case "settings": return <Settings />; case "export": return <Export />; case "props": return <Props />; case "units": return <Units />; case "bom": return <Bom />; case "cam": return <Cam />; case "drawing": return <DrawingDlg />; case "coupling": return <Coupling />; case "reqs": return <Reqs />; case "keys": return <KeysDlg />; case "ask": return <Ask />; case "crash": return <Crash />;
     case "text": return <Win title={d.title}>{d.lines.map((l: string) => <p style={{ userSelect: "text" }}>{l}</p>)}</Win>;
-    case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row"><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
+    case "check": { const r = d.r, l = [...r.problems.map((p: any) => ["err", p]), ...r.notes.map((p: any) => ["warn", p])]; return <Win title={t("Check")}>{r.ok && !l.length && <p>{t("Everything is fine")}</p>}{(r.requirements ?? []).filter((q: any) => q.state !== "pass").map((q: any) => <div class="row"><span style={{ color: q.state === "fail" ? "var(--err)" : "var(--warn)" }}><Icon n="warn" size={16} /></span><span class="grow"><b>{q.text || q.expr}</b> {q.error ?? Object.entries(q.values).map(([k, v]: any) => `${k} = ${num(v, 2)}`).join(", ")}</span></div>)}{(r.interferences ?? []).map((i: any) => <div class="row" style={i.center ? { cursor: "pointer" } : undefined} title={i.center ? (lang.value === "ru" ? "Показать место пересечения" : "Show where they overlap") : undefined} onClick={i.center ? () => showInterference(i) : undefined}><Icon n="interference" size={16} /><span class="grow">{i.a} ∩ {i.b}</span><b>{num(i.volume)} mm³</b></div>)}{l.map(([k, p]: any) => <div class="row"><span style={{ color: `var(--${k})` }}><Icon n="warn" size={16} /></span><span class="grow"><b>{p.component} {p.name ?? p.body ?? p.joint ?? p.parameter ?? ""}</b> {p.messages.join("; ")}</span></div>)}</Win>; }
   }
   return null;
 }
