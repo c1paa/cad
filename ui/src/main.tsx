@@ -47,7 +47,7 @@ function Canvas() {
         document.documentElement.classList.toggle("dark", dk);
         v.setDark(dk); v.persp = o.persp; v.grid.visible = o.grid;
         v.setClip(s ? { ...s.f, o: [0, 1, 2].map(i => s.f.o[i] + s.f.z[i] * s.off) as V3 } : null, s?.flip);
-        if (!d) { v.seen = false; v.placed = false; v.bodies.clear(); v.flats.clear(); v.datums.clear(); v.items = []; v.fl = []; v.box.makeEmpty(); v.invalidate(); return; }
+        if (!d) { v.seen = false; v.placed = false; v.bodies.clear(); v.flats.clear(); v.datums.clear(); v.items = []; v.fl = []; v.box.makeEmpty(); v.pose(null); v.mark(v.marks, [], SELECTED, 0.55, 5); v.mark(v.hov, [], HOVER, 0.3, 3.4); v.dimension(null); v.toolpaths(null); v.showField(null); v.invalidate(); return; }
         v.update(d, { active: S.active.value, override: S.override.value, hidden: S.hiddenItems.value, opts: o, sketch: S.sketching.value?.id ?? null, wantRegions: C.wantRegions(), wantOrigin: C.wantOrigin() }).then(marks);
       }),
       effect(marks),

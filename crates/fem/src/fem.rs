@@ -766,7 +766,15 @@ pub fn solve(p: &Problem) -> R<Answer> {
                 if p.heat {
                     return Err(if groups.len() == 1 { "nothing sets the temperature: give a face a temperature or let faces give heat to the air" } else { "a part has no face with a temperature or air: parts conduct heat where they touch, so check that they do" }.into());
                 }
-                return Err(if groups.len() == 1 { "nothing holds the part: add a support".into() } else { "a part is connected to no support: parts are bonded where they touch, so check that they do, or add a support to each".into() });
+                if groups.len() == 1 {
+                    return Err("nothing holds the part: add a support".into());
+                }
+                // which parts the loose group is made of, as 1-based numbers the caller turns into names
+                let mut loose: Vec<usize> = cells.iter().filter(|c| root(&mut up, c.nodes[0]) == *r).map(|c| c.mat + 1).collect();
+                loose.sort_unstable();
+                loose.dedup();
+                let l = loose.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", ");
+                return Err(format!("a part is connected to no support: parts are bonded where they touch, so check that they do, or add a support to each [parts: {l}]"));
             };
             if p.heat {
                 continue;

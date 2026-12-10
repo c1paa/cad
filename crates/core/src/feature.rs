@@ -1866,9 +1866,21 @@ fn curves_of(st: &State, v: &Value) -> R<(Shape, Option<DVec3>)> {
         }
     }
     if let Some(a) = v.as_array() {
-        let sk: Vec<(&str, &str)> = a.iter().filter_map(|x| x.as_str()).filter_map(|s| s.split_once('.')).filter(|(f, _)| st.sketches.contains_key(st.fid(f))).collect();
-        if !sk.is_empty() && sk.len() == a.len() {
-            return of(st.sketch(sk[0].0)?, Some(sk.iter().map(|x| x.1.to_string()).collect()));
+        // each item is a whole sketch ("f1") or one curve of a sketch ("f1.e2"); a list of only such items is a sketch's curves
+        let items: Vec<(&str, Option<&str>)> = a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .filter_map(|s| match s.split_once('.') {
+                Some((f, c)) => Some((f, Some(c))),
+                None => Some((s, None)),
+            })
+            .filter(|(f, _)| st.sketches.contains_key(st.fid(f)))
+            .collect();
+        if !items.is_empty() && items.len() == a.len() {
+            let first = items[0].0;
+            // a whole sketch among the items takes all of its curves
+            let ids = if items.iter().any(|x| x.0 == first && x.1.is_none()) { None } else { Some(items.iter().filter(|x| x.0 == first).filter_map(|x| x.1.map(String::from)).collect()) };
+            return of(st.sketch(first)?, ids);
         }
     }
     let l = st.edges(v).map_err(|e| format!("curves: {e}"))?;

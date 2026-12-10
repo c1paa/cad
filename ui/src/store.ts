@@ -149,7 +149,7 @@ export async function loadState() {
 }
 export function show(id: string) {
   batch(() => {
-    home.value = false; docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0; explodeView.value = null;
+    home.value = false; docId.value = id; doc.value = null; active.value = { comp: "root", path: "" }; sel.value = []; cmd.value = null; hover.value = null; measured.value = null; shownMeasure.value = null; sketching.value = null; override.value = null; section.value = null; hiddenItems.value = {}; explode.value = 0; explodeView.value = null;
   });
   localStorage.setItem("doc", id);
   refresh();

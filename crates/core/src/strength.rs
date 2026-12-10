@@ -134,6 +134,18 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     if parts.is_empty() {
         return Err("there is no solid to analyse".into());
     }
+    // every component without a material is named at once, with the way to give it one in the window and in the tools
+    let mut bare: Vec<String> = vec![];
+    for v in &parts {
+        let c = &snap.view.comps[&v.comp];
+        let m = a["materials"][&c.name].as_str().or(a["material"].as_str()).unwrap_or(&c.material);
+        if m.is_empty() && !bare.contains(&c.name) {
+            bare.push(c.name.clone());
+        }
+    }
+    if !bare.is_empty() {
+        return Err(format!("no material for {}: right-click the component in the Browser and choose Material…, or set one with component_edit, for example steel, aluminium, PLA", bare.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ")));
+    }
     let mut mats = vec![];
     for v in &parts {
         let c = &snap.view.comps[&v.comp];
@@ -212,7 +224,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
     let q = if modes > 0 && a["quality"].is_null() { 2500 } else { q };
     let p = fem::Problem { parts: meshes.into_iter().zip(&parts).zip(&mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity, cells: q, modes, heat: false, watch: job.0.watch.clone() };
     let t = std::time::Instant::now();
-    let r = fem::solve(&p).map_err(stopped)?;
+    let r = fem::solve(&p).map_err(|e| name_parts(e, &parts.iter().map(|v| v.name.clone()).collect::<Vec<_>>()))?;
     let ms = t.elapsed().as_millis();
     if modes > 0 {
         let hz: Vec<f64> = r.modes.iter().map(|m| r1(m.0)).collect();
@@ -297,7 +309,7 @@ fn run_heat(snap: &Snap, doc: &str, top: &str, a: &Value, parts: &[Vis], mats: &
     }
     let p = fem::Problem { parts: meshes.into_iter().zip(parts).zip(mats).map(|((m, v), mt)| (m, v.xf, mt.clone())).collect(), holds, pushes, gravity: DVec3::ZERO, cells: q, modes: 0, heat: true, watch: job.0.watch.clone() };
     let t = std::time::Instant::now();
-    let r = fem::solve(&p).map_err(stopped)?;
+    let r = fem::solve(&p).map_err(|e| name_parts(e, &parts.iter().map(|v| v.name.clone()).collect::<Vec<_>>()))?;
     let ms = t.elapsed().as_millis();
     let mut f = r.field;
     let pt = |i: usize| glam::Vec3::from_array(f.pos[i]).as_dvec3();
@@ -340,6 +352,13 @@ fn small(v: f64) -> String {
 
 fn stopped(e: String) -> String {
     if e == "stopped" { "the analysis was stopped".into() } else { e }
+}
+
+/// Puts the names of the parts into an error that carries their numbers as "[parts: 2, 3]".
+fn name_parts(e: String, names: &[String]) -> String {
+    let Some((head, tail)) = e.split_once(" [parts: ") else { return stopped(e) };
+    let list: Vec<String> = tail.trim_end_matches(']').split(", ").filter_map(|k| k.parse::<usize>().ok()).filter_map(|k| names.get(k - 1)).map(|n| format!("'{n}'")).collect();
+    if list.is_empty() { head.to_string() } else { format!("{head}: not tied to a support: {}", list.join(", ")) }
 }
 
 fn p3(p: DVec3) -> String {
