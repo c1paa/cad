@@ -144,7 +144,7 @@ pub fn run(snap: &Snap, doc: &str, top: &str, a: &Value) -> R<(Value, Arc<Shown>
         }
     }
     if !bare.is_empty() {
-        return Err(format!("no material for {}: right-click the component in the Browser and choose Material…, or set one with component_edit, for example steel, aluminium, PLA", bare.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ")));
+        return Err(format!("no material for {}: right-click the component in the Browser and choose Material…, for example steel, aluminium or PLA", bare.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ")));
     }
     let mut mats = vec![];
     for v in &parts {

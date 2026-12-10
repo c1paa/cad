@@ -294,7 +294,9 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
     return true;
   }
   if (c.kind === "feature") {
-    const p = c.spec.params.find((p: any) => p.name === c.field);
+    // a click on a region of a sketch always chooses the profile, even when no field is active (the whole sketch was filled in)
+    const p = c.spec.params.find((p: any) => p.name === c.field) ?? (s.kind === "region" ? c.spec.params.find((p: any) => p.type === "profile") : undefined);
+    if (p && p.name !== c.field && s.kind === "region") c.field = p.name;
     if (c.type === "hole" && s.kind === "face" && s.info?.t === "plane") {
       const f = faceFrame(s.info.c, s.info.d), q = vp.value!.onPlane(f, x, y);
       const pt = q ? q.map(v => Math.round(v * 2) / 2) : [0, 0];
@@ -326,6 +328,8 @@ export function allowed(): Allow {
   if (c.kind === "move") return () => false;
   if (c.type === "hole") return k => k === "face" || k === "sketch";
   const p = c.spec?.params.find((p: any) => p.name === c.field);
+  // no field is waiting for a pick: a region of a sketch still chooses the profile
+  if (!p && c.spec?.params.some((q: any) => q.type === "profile")) return k => k === "region";
   const l = p ? kinds(p) : [];
   return (k, s) => (s ? accepts(p, s) : l.includes(k));
 }

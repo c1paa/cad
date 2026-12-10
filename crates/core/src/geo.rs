@@ -69,6 +69,8 @@ pub struct State {
     pub tools: HashMap<String, Tool>,
     /// names of features, so that messages and lookups can use them
     pub names: HashMap<String, String>,
+    /// features that did not rebuild in this pass, with the reason, so that what depends on them can say so
+    pub failed: HashMap<String, String>,
     /// how many bodies were ever made, for default names
     pub made: usize,
     /// what references found while the current feature was computed

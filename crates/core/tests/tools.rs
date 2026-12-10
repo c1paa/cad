@@ -2144,3 +2144,25 @@ fn kept_measurements_follow_the_model() {
     assert!(a.err("params_set", json!({"set": {"m.t": 3}})).contains("kept measurement"));
     assert_eq!(a.ok("params_set", json!({}))["measurements"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_pattern_says_which_positions_cut_nothing() {
+    let a = A::new("pattern-miss");
+    a.ok("doc_new", json!({"name": "Plate"}));
+    let p = a.ok("feature_add", json!({"type": "box", "params": {"size": [60, 40, 10]}}))["id"].as_str().unwrap().to_string();
+    a.ok("sketch", json!({"name": "P", "plane": format!("{p}.top"), "shapes": [{"type": "rect", "center": [0, -4], "w": 10, "h": 5}]}));
+    let c = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": "P", "distance": 4, "op": "cut"}}))["id"].as_str().unwrap().to_string();
+    // 8 mm apart all three pockets fit; 15 mm apart the third starts beyond the edge
+    let ok = a.ok("feature_add", json!({"type": "pattern_linear", "params": {"features": [c.clone()], "dir": "Y", "count": 3, "spacing": 8}}));
+    assert!(ok["warnings"].as_array().is_none_or(|w| w.iter().all(|x| !x.as_str().unwrap().contains("positions"))), "{ok}");
+    let id = ok["id"].as_str().unwrap().to_string();
+    let f = a.ok("feature_edit", json!({"feature": id, "params": {"spacing": 15}}));
+    let w = format!("{f}");
+    assert!(w.contains("2 of 3 positions") && w.contains("position 3"), "{w}");
+    // the box shrinks until the first pocket misses it: the pattern names that operation, not "use bodies"
+    a.ok("feature_edit", json!({"feature": p, "params": {"size": [60, 2, 10]}}));
+    let st = a.ok("check", json!({}));
+    let t = format!("{st}");
+    assert!(t.contains("did not rebuild") && !t.contains("Use 'bodies' instead"), "{t}");
+}
+
