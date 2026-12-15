@@ -22,8 +22,9 @@ See [what is not there yet](#what-is-not-there-yet).
 
 ## Install
 
-Builds for macOS, Linux and Windows come from GitHub Actions (`.github/workflows/release.yml`) as soon as a version is tagged.
-Until then, build it yourself. On a Mac you need the Xcode command line tools, [Rust](https://rustup.rs), [Node.js](https://nodejs.org)
+GitHub Actions (`.github/workflows/release.yml`) publishes macOS, Linux and Windows builds for a version tag.
+The Mac download must be Developer ID signed and notarized. Run the workflow manually with `verify_mac_signing`
+before tagging to check the signing without publishing. Until a release exists, build it yourself. On a Mac you need the Xcode command line tools, [Rust](https://rustup.rs), [Node.js](https://nodejs.org)
 20 or newer and CMake:
 
 ```

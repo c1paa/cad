@@ -59,7 +59,7 @@ fn element(st: &State, v: &Value) -> R<(Option<(usize, Kind, usize)>, DVec3, Val
     }
     let s = v.as_str().or(v["ref"].as_str()).unwrap_or("");
     if let Ok(b) = st.body(s) {
-        let p = st.bodies[b].shape.props();
+        let p = st.bodies[b].shape.mass_props();
         return Ok((Some((b, Kind::Body, 0)), p.com, json!({"body": st.bodies[b].id, "volume": r4(p.volume), "area": r4(p.area), "center_of_mass": v3(p.com), "size": v3(p.max - p.min)})));
     }
     let q = if v["edges"].is_object() || kind_of(s) == "edge" { "edge" } else if kind_of(s) == "vertex" && !s.is_empty() { "vertex" } else { "face" };

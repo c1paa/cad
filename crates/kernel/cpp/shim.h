@@ -29,6 +29,7 @@ char* tn_topology(const TnShape*, int with_edges);
 int tn_shape_kind(const TnShape*); // TopAbs_ShapeEnum, -1 when null
 int tn_count(const TnShape*, int kind);
 int tn_props(const TnShape*, double out[20]); // vol, area, com3, inertia9 (row major, about com), bbox6
+int tn_mass_props(const TnShape*, double out[13]); // refined vol, com3, inertia9; 0 means keep tn_props
 int tn_check(const TnShape*, char** report);
 TnShape* tn_heal(const TnShape*);
 TnMesh* tn_mesh(const TnShape*, double lin, double ang);

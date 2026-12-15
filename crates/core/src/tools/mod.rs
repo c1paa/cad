@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-pub use model::{feature_input, sketch_info, solve_for};
+pub use model::{feature_input, guard_extrude_intersection, sketch_info, solve_for};
 
 pub type R<T> = Result<T, String>;
 
@@ -215,7 +215,7 @@ pub fn v3(v: glam::DVec3) -> Value {
 }
 
 pub fn body_info(c: &Component, b: &Body) -> Value {
-    let p = b.shape.props();
+    let p = b.shape.mass_props();
     let m = c.bodies.get(&b.id);
     let mut v = json!({
         "id": b.id,

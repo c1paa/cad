@@ -1,8 +1,8 @@
-# Every push: build and test on Linux (the cheapest runner). Mac and Windows are built by the release workflow.
+# Main, release candidate branches and pull requests get the Linux CI and browser smoke test.
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, "tenon/release-candidate/**"]
   pull_request:
 # a newer push makes an older run pointless: it tests everything the older one would
 concurrency:
@@ -52,11 +52,23 @@ jobs:
           (cd ui && npx playwright install --with-deps chromium)
           export TENON_HOME=$(mktemp -d)
           target/debug/tenon serve --port 7790 > serve.log 2>&1 &
-          for i in $(seq 90); do grep -q "interface" serve.log && break; sleep 1; done
-          cat serve.log
-          url=$(grep -o 'http://127.0.0.1:[0-9]*/?t=[A-Za-z0-9_-]*' serve.log | head -1)
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          url=
+          for i in $(seq 90); do
+            url=$(grep -om1 -E 'http://127\.0\.0\.1:[0-9]+/\?t=[A-Za-z0-9_-]+' serve.log || true)
+            [ -z "$url" ] || break
+            kill -0 "$server_pid" 2>/dev/null || break
+            sleep 1
+          done
+          if [ -z "$url" ]; then
+            echo "::error::Tenon did not start its smoke-test server."
+            tail -30 serve.log | sed -E 's/([?&]t=)[A-Za-z0-9_-]+/\1[redacted]/g'
+            exit 1
+          fi
+          echo "::add-mask::${url##*?t=}"
           cd ui && node tests/smoke.mjs "$url"
-      - if: failure()
+      - if: failure() && !startsWith(github.ref, 'refs/heads/tenon/release-candidate/')
         uses: actions/upload-artifact@v4
         with:
           name: ui-failure

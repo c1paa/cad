@@ -659,6 +659,13 @@ fn embed_plugin(c: &Cx, s: &crate::doc::Store, v: &View, p: &Map<String, Value>,
     Ok(())
 }
 
+/// Editing or creating an Extrude Intersect opts it into safe recomputation.
+pub fn guard_extrude_intersection(ty: &str, p: &mut Map<String, Value>) {
+    if ty == "extrude" && p.get("op").and_then(Value::as_str) == Some("intersect") {
+        p.insert("require_overlap".into(), json!(true));
+    }
+}
+
 fn feature_add(c: &Cx, a: &Value) -> R<Reply> {
     let ty = a["type"].as_str().unwrap_or("");
     if ty == "sketch" {
@@ -673,21 +680,36 @@ fn feature_add(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let comp = comp_id(&d.snap().view, a)?;
     c.may_edit(&d, &comp)?;
-    let (id, snap, tx) = c.e.edit(&d, &format!("add {ty}"), c.by(), |s, v| {
-        let p = feature_input(v, &comp, ty, &a["params"], false)?;
-        let (id, mut sets) = new_feature(s, &v.comps[&comp], ty, a, c.by())?;
+    let label = format!("add {ty}");
+    let intersection = ty == "extrude" && a["params"]["op"] == "intersect";
+    let prepare = |s: &mut crate::doc::Store, v: &View| {
+        let mut p = feature_input(v, &comp, ty, &a["params"], false)?;
+        guard_extrude_intersection(ty, &mut p);
+        let (id, mut sets) = new_feature(s, v.comp(&comp)?, ty, a, c.by())?;
         if ty == "custom" {
             embed_plugin(c, s, v, &p, &mut sets)?;
         }
         p.into_iter().for_each(|(k, v)| sets.push(set(&id, &format!("p.{k}"), v)));
         Ok((sets, id))
-    })?;
+    };
+    let (id, snap, tx) = if intersection {
+        c.e.edit_intersection(&d, &label, c.by(), &comp, a["force"] == true, |s, v| {
+            let (sets, id) = prepare(s, v)?;
+            Ok((sets, id.clone(), id))
+        })
+    } else {
+        c.e.edit(&d, &label, c.by(), prepare)
+    }?;
     let bad = snap.result(&comp)?.status.iter().find(|s| s.id == id && s.state == "error").map(|s| s.messages.join("; "));
     if let (Some(m), true, Some(t)) = (bad, a["force"].as_bool() != Some(true), tx) {
         c.e.rollback(&d, c.by(), &t);
         return Err(format!("{ty} was not added: {m}"));
     }
     Ok(report(&snap, &comp, &id).into())
+}
+
+fn editing_intersection(f: &Feature, p: &Value) -> bool {
+    f.ty == "extrude" && p.as_object().is_some_and(|p| p.get("op").or_else(|| f.p.get("op")).and_then(Value::as_str) == Some("intersect"))
 }
 
 fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
@@ -697,12 +719,20 @@ fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
     let f0 = s0.view.feature(a["feature"].as_str().unwrap_or(""), of.as_deref())?.clone();
     c.may_edit(&d, &f0.comp)?;
     let was_bad = s0.result(&f0.comp)?.status.iter().any(|s| s.id == f0.id && s.state == "error");
-    let (_, snap, tx) = c.e.edit(&d, &format!("edit {}", f0.name), c.by(), |s, v| {
+    let label = format!("edit {}", f0.name);
+    let intersection = editing_intersection(&f0, &a["params"]);
+    let prepare = |s: &mut crate::doc::Store, v: &View| {
         let f = v.feature(&f0.id, None)?;
+        if editing_intersection(f, &a["params"]) != intersection {
+            return Err("the operation changed while editing. Open the command again".into());
+        }
         let cm = &v.comps[&f.comp];
         let mut sets = vec![];
         if !a["params"].is_null() {
-            let p = feature_input(v, &f.comp, &f.ty, &a["params"], true)?;
+            let mut p = feature_input(v, &f.comp, &f.ty, &a["params"], true)?;
+            if intersection {
+                p.insert("require_overlap".into(), json!(true));
+            }
             let mut whole = f.p.clone();
             whole.extend(p.clone());
             spec::validate(&f.ty, &whole, false)?;
@@ -726,7 +756,15 @@ fn feature_edit(c: &Cx, a: &Value) -> R<Reply> {
             sets.push(set(&f.id, "pos", json!(next_pos(&rest, Some(m))?)));
         }
         Ok((sets, ()))
-    })?;
+    };
+    let (_, snap, tx) = if intersection {
+        c.e.edit_intersection(&d, &label, c.by(), &f0.comp, a["force"] == true || was_bad, |s, v| {
+            let (sets, ()) = prepare(s, v)?;
+            Ok((sets, (), f0.id.clone()))
+        })
+    } else {
+        c.e.edit(&d, &label, c.by(), prepare)
+    }?;
     let bad = snap.result(&f0.comp)?.status.iter().find(|s| s.id == f0.id && s.state == "error").map(|s| s.messages.join("; "));
     if let (Some(m), false, true, Some(t)) = (bad, was_bad, a["force"].as_bool() != Some(true), tx) {
         c.e.rollback(&d, c.by(), &t);

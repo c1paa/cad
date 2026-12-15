@@ -879,13 +879,48 @@ export function ArgFields({ meta, v, set }: { meta: any; v: any; set: (v: any) =
 }
 function Args({ c }: { c: any }) { return <ArgFields meta={S.doc.value!.plugins[c.values.plugin]} v={c.values.args ?? {}} set={v => C.change({ args: v })} />; }
 
+// Keep the kernel's API instructions in Details, not in the primary recovery path.
+function extrudeHelp(c: any) {
+  const part = S.comp.value;
+  if (c.type !== "extrude" || !part || part.link || c.comp !== part.id || c.path !== S.active.value.path) return null;
+  const id = c.values.profile;
+  // Switching commands cancels this preview. Never offer a shortcut that drops custom input.
+  const canSwitch = !c.editing && !part.claim && Object.entries(c.values).every(([key, value]) =>
+    value == null || key === "profile" || (key === "distance" && value === "10 mm") ||
+    (key === "op" && value === (part.bodies.length ? "join" : "new")));
+  if (!id && !c.error && !c.editing && !part.features.length && !part.instances.length && !part.bodies.length) {
+    return <div class="command-tip">
+      {t("Draw a closed outline in a sketch first, then use Extrude.")}
+      {canSwitch && <div><button type="button" class="btn" style={{ marginTop: "6px" }} onClick={C.startSketch}>{t("Create Sketch")}</button></div>}
+    </div>;
+  }
+  if (!c.error || typeof id !== "string" || !part.sketches[id]) return null;
+  const sketch = part.features.find(f => f.id === id && f.type === "sketch" && !f.suppressed);
+  if (!sketch) return null;
+  const prefix = `sketch ${sketch.name} has no `;
+  let message: string;
+  if (c.error === prefix + "curves") {
+    message = t("There is no outline to extrude. Draw a closed shape in this sketch.");
+  } else if (c.error.startsWith(prefix + "closed region:")) {
+    message = part.sketches[id].analysis?.open?.length
+      ? t("No closed area to extrude. Edit the sketch and connect the marked ends.")
+      : t("No closed area to extrude. Check the sketch for crossing or incomplete curves.");
+  } else return null;
+
+  return <div class="msg">
+    <div role="alert">{message}</div>
+    {canSwitch && <button type="button" class="btn" style={{ marginTop: "6px" }} onClick={() => C.editSketch(id)}>{t("Edit Sketch")}</button>}
+    <details style={{ marginTop: "6px" }}><summary style={{ cursor: "pointer" }}>{t("Technical details")}</summary>{c.error}</details>
+  </div>;
+}
+
 export function CommandPanel() {
   const more = useSignal(false), c = S.cmd.value;
   useEffect(() => { more.value = false; }, [c?.stamp]);
   if (!c) return null;
   const head = (n: string, icon: string) => <div class="hd"><Icon n={icon} size={17} /><span>{n}</span><span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Cancel")} onClick={C.endCommand}><Icon n="close" size={13} /></button></div>;
   if (c.kind === "feature") {
-    const show = (p: any) => { if (p.type === "regions" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
+    const show = (p: any) => { if (p.type === "regions" || p.name === "require_overlap" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
     return (
       <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
@@ -895,7 +930,7 @@ export function CommandPanel() {
           {c.type === "extrude" && <><button type="button" class="advanced-fields" aria-expanded={more.value} onClick={() => (more.value = !more.value)}><Icon n="chev" size={14} />{t("Advanced")}</button>
             {more.value && c.spec.params.filter((p: any) => show(p) && ["reverse", "start", "taper", "targets"].includes(p.name)).map((p: any) => <Field key={p.name} p={p} c={c} />)}
           </>}
-          {c.error && <div class="msg">{c.error}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>}
+          {extrudeHelp(c) ?? (c.error && <div class="msg">{t(c.error)}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>)}
           {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
         </div>
         <div class="foot"><button class="btn pri" disabled={!C.ready(c) || !!c.error} onClick={C.accept}>{t("OK")}</button><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button></div>

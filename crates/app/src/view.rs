@@ -59,14 +59,14 @@ fn glam(p: &[f32; 3]) -> tenon_core::V3 {
 }
 
 /// Bodies, sketches, datums and messages of one computed component.
-pub fn result(snap: &Snap, comp: &str, r: &CompResult) -> Value {
+pub fn result(snap: &Snap, comp: &str, r: &CompResult, finished: bool) -> Value {
     let c = snap.view.comps.get(comp);
     let bodies: Vec<Value> = r
         .state
         .bodies
         .iter()
         .map(|b| {
-            let p = b.shape.props();
+            let p = if finished { b.shape.mass_props() } else { b.shape.props() };
             let m = c.and_then(|c| c.bodies.get(&b.id));
             json!({"id": b.id, "name": m.and_then(|m| m["name"].as_str()).unwrap_or(&b.name), "mesh": b.shape.uid(), "color": hex(export::body_color(snap, comp, &b.id)), "hidden": m.is_some_and(|m| m["hidden"] == true), "min": p.min, "max": p.max, "volume": p.volume, "by": b.by, "is_mesh": b.mesh, "reference": b.reference, "surface": b.surface})
         })
@@ -99,7 +99,7 @@ pub fn doc(e: &Engine, d: &Arc<Doc>, me: &str) -> Value {
                 o["link"] = c.link.clone();
             }
             if let Some(r) = s.results.get(&c.id) {
-                if let Value::Object(m) = result(&s, &c.id, r) {
+                if let Value::Object(m) = result(&s, &c.id, r, true) {
                     m.into_iter().for_each(|(k, x)| o[k] = x);
                 }
             } else {

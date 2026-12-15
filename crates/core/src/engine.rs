@@ -592,6 +592,48 @@ impl Engine {
         Ok((t, snap, Some(tx)))
     }
 
+    /// Stage an Extrude Intersect without broadcasting anything. Commit only from the same local store.
+    /// No document lock is held when resolving linked inputs or running the geometry kernel.
+    pub(crate) fn edit_intersection<T>(
+        &self, d: &Arc<Doc>, label: &str, by: &str, comp: &str, keep_other_errors: bool,
+        prepare: impl FnOnce(&mut Store, &View) -> R<(Sets, T, String)>,
+    ) -> R<(T, Arc<Snap>, Option<Tx>)> {
+        let base = d.store.lock().clone();
+        let mut draft = base.clone();
+        let (sets, value, id) = prepare(&mut draft, &base.view())?;
+        let mut preview_sets = sets.clone();
+        let rules = crate::refs::renames(&draft, &preview_sets);
+        crate::refs::follow(&draft, &mut preview_sets, &rules, &text_param);
+        draft.commit(label, by, preview_sets);
+        let view = draft.view();
+        let c = view.comp(comp)?;
+        if c.link.is_object() {
+            return Err("edit the source of the linked component before intersecting it".into());
+        }
+        let external = self.linked_params(d, &view);
+        let mut resolved = view.clone();
+        resolved.params.splice(0..0, external.iter().cloned());
+        let res = {
+            let cache = d.caches.lock().entry(comp.into()).or_default().clone();
+            let mut cache = cache.lock();
+            evaluate(c, &resolved.scope(), &draft.blobs, &self.all_plugins(&resolved), &mut cache, Some(&id), &AtomicBool::new(false))
+        };
+        let status = res.status.iter().find(|f| f.id == id).ok_or("the intersection could not be checked in the candidate history")?;
+        if status.state == "error" && (!keep_other_errors || status.messages.iter().any(|m| m == crate::feature::NO_INTERSECTION_SOLID)) {
+            return Err(format!("{label} was not made: {}", status.messages.join("; ")));
+        }
+        let changed = "the model changed while checking the intersection. Open the command again";
+        if external != self.linked_params(d, &view) {
+            return Err(changed.into());
+        }
+        self.edit(d, label, by, |s, _| {
+            if s.objs != base.objs || s.blobs != base.blobs || s.actor != base.actor {
+                return Err(changed.into());
+            }
+            Ok((sets, value))
+        })
+    }
+
     /// Open documents that use the parameters of this one (`variables`) follow the rename of a parameter, each in
     /// a change of its own. Their own parameters of the old name win, so those are left alone.
     fn rename_in_linked(&self, d: &Arc<Doc>, by: &str, renamed: &[crate::refs::Rename]) {
@@ -735,16 +777,11 @@ impl Engine {
         Ok(s)
     }
 
-    /// The view of a document with the parameters of linked documents, and the sources of linked components.
-    pub fn full_view(&self, d: &Doc) -> (View, BTreeMap<String, Arc<Vec<u8>>>, HashMap<String, Result<Arc<Source>, String>>) {
-        let (mut view, blobs) = {
-            let s = d.store.lock();
-            (s.view(), s.blobs.clone())
-        };
+    fn linked_params(&self, d: &Doc, view: &View) -> Vec<Param> {
         // variables of other documents come first, own ones may use them
         let mut extra = vec![];
-        for l in view.param_links.clone() {
-            if let Ok(st) = self.linked_store(d, &l) {
+        for l in &view.param_links {
+            if let Ok(st) = self.linked_store(d, l) {
                 let v = st.view();
                 let sc = v.scope();
                 for p in v.params.iter().filter(|p| !view.params.iter().any(|q| q.name == p.name)) {
@@ -753,6 +790,16 @@ impl Engine {
                 }
             }
         }
+        extra
+    }
+
+    /// The view of a document with the parameters of linked documents, and the sources of linked components.
+    pub fn full_view(&self, d: &Doc) -> (View, BTreeMap<String, Arc<Vec<u8>>>, HashMap<String, Result<Arc<Source>, String>>) {
+        let (mut view, blobs) = {
+            let s = d.store.lock();
+            (s.view(), s.blobs.clone())
+        };
+        let extra = self.linked_params(d, &view);
         view.params.splice(0..0, extra);
         let mut src = HashMap::new();
         for c in view.comps.values().filter(|c| c.link.is_object()) {
@@ -1007,4 +1054,52 @@ pub fn write_atomic(p: &Path, data: &[u8]) -> R<()> {
 pub fn mesh_tol(s: &Shape) -> (f64, f64) {
     let p = s.props();
     (((p.max - p.min).length() * 0.0007).clamp(0.002, 0.6), 0.28)
+}
+
+#[cfg(test)]
+mod intersection_write_tests {
+    use super::*;
+    use crate::tools::{self, Session};
+
+    #[test]
+    fn intersect_candidate_refuses_a_changed_base_without_replicating() {
+        let dir = std::env::temp_dir().join(format!("tenon-intersection-candidate-{}", rand_id(12)));
+        let eng = Engine::new(dir.clone());
+        let d = eng.new_doc("Shared blank", None).unwrap();
+        let builder = Session::new("builder");
+        let collaborator = Session::new("collaborator");
+        let r = tools::call(&eng, &builder, "feature_add", &json!({"doc":d.id,"type":"box","params":{"size":[10,10,10]}})).unwrap();
+        let face = format!("{}.top", r.value["id"].as_str().unwrap());
+        tools::call(&eng, &builder, "params_set", &json!({"doc":d.id,"set":{"lift":0}})).unwrap();
+        let id = "f_guard_race";
+        let hits = Arc::new(AtomicU64::new(0));
+        let out = hits.clone();
+        eng.listen(move |e| {
+            if let Event::Ops(_, ops) = e {
+                if ops.iter().any(|o| o.o == id) {
+                    out.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        let r = eng.edit_intersection(&d, "add guarded feature", "builder", ROOT, false, |_, _| {
+            // Deterministically change the live model after the staged copy was taken.
+            // The old stock overlaps; the new inputs would put the prism entirely above it.
+            tools::call(&eng, &collaborator, "params_set", &json!({"doc":d.id,"set":{"lift":10}}))?;
+            let ops = [
+                ("kind", json!("feature")), ("component", json!(ROOT)), ("name", json!("racing overlap")), ("type", json!("extrude")),
+                ("pos", json!("zz")), ("p.op", json!("intersect")), ("p.profile", json!(face)), ("p.start", json!("lift")),
+                ("p.distance", json!(-5)), ("p.require_overlap", json!(true)),
+            ].map(|(k, v)| (id.into(), k.into(), v)).into();
+            Ok((ops, (), id.into()))
+        });
+        assert!(matches!(r, Err(ref e) if e.contains("changed while checking")));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        let snap = d.snap();
+        assert_eq!(snap.view.comp(ROOT).unwrap().features.len(), 1);
+        assert_eq!(snap.scope.vals["lift"], Ok(10.0));
+        assert_eq!(eng.undo_depth(&d, "builder"), 2);
+        // Best-effort cleanup; the engine's background task holds only a weak reference.
+        drop(eng);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

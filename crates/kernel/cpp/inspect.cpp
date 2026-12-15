@@ -403,6 +403,67 @@ char* tn_topology(const TnShape* t, int with_edges) {
   TN_CATCH(nullptr)
 }
 
+// The fast quadrature can badly undercount a trimmed spline face, even on a valid solid.
+static bool has_spline_faces(const TopoDS_Shape& solid) {
+  bool spline = false;
+  for (TopExp_Explorer ex(solid, TopAbs_FACE); ex.More(); ex.Next()) {
+    const auto face = TopoDS::Face(ex.Current());
+    TopLoc_Location loc;
+    // The span-aware integrator skips mesh-only faces altogether; do not use partial results.
+    if (BRep_Tool::Surface(face, loc).IsNull()) return false;
+    const auto type = BRepAdaptor_Surface(face, false).GetType();
+    spline = spline || type == GeomAbs_BSplineSurface || type == GeomAbs_BezierSurface;
+  }
+  return spline;
+}
+
+static bool spline_volume_properties(const TopoDS_Shape& solid, GProp_GProps& out) {
+  try {
+    if (!has_spline_faces(solid)) return false;
+    GProp_GProps precise;
+    // Use spline knot spans, and compute the centroid and inertia together with signed volume.
+    const double err = BRepGProp::VolumePropertiesGK(solid, precise, 1e-6, false, true, true, true);
+    if (err < 0.0 || !std::isfinite(err) || !std::isfinite(precise.Mass()) || precise.Mass() == 0.0)
+      return false;
+    const auto center = precise.CentreOfMass();
+    const auto inertia = precise.MatrixOfInertia();
+    bool finite = std::isfinite(center.X()) && std::isfinite(center.Y()) && std::isfinite(center.Z());
+    for (int i = 1; i <= 3; i++)
+      for (int j = 1; j <= 3; j++) finite = finite && std::isfinite(inertia(i, j));
+    if (!finite) return false;
+    out = precise;
+    return true;
+  } catch (const Standard_Failure&) {
+    // A solid the span-aware method cannot integrate still gets the original estimate.
+    return false;
+  }
+}
+
+int tn_mass_props(const TnShape* t, double out[13]) {
+  TN_TRY
+  GProp_GProps v;
+  TopExp_Explorer solids(t->s, TopAbs_SOLID);
+  if (!solids.More()) return 0;
+  if (t->s.ShapeType() == TopAbs_SOLID) {
+    if (!spline_volume_properties(t->s, v)) return 0;
+  } else {
+    // Compute each solid locally before composing mass and tensor. Free faces add no volume.
+    for (; solids.More(); solids.Next()) {
+      GProp_GProps part;
+      if (!spline_volume_properties(solids.Current(), part))
+        BRepGProp::VolumeProperties(solids.Current(), part);
+      v.Add(part);
+    }
+  }
+  out[0] = v.Mass();
+  auto c = v.Mass() != 0 ? v.CentreOfMass() : gp_Pnt(0, 0, 0);
+  out[1] = c.X(); out[2] = c.Y(); out[3] = c.Z();
+  auto inertia = v.MatrixOfInertia();
+  for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) out[4 + i * 3 + j] = inertia(i + 1, j + 1);
+  return 1;
+  TN_CATCH(0)
+}
+
 int tn_props(const TnShape* t, double out[20]) {
   TN_TRY
   GProp_GProps v, s;

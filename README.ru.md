@@ -22,7 +22,9 @@
 
 ## Установка
 
-Сборки для macOS, Linux и Windows делает GitHub Actions (`.github/workflows/release.yml`), как только у версии появляется тег. Пока
+Сборки для macOS, Linux и Windows публикует GitHub Actions (`.github/workflows/release.yml`) по тегу версии.
+Для публикации Mac-сборка должна быть подписана Developer ID и пройти нотаризацию. До тега можно запустить
+workflow с параметром `verify_mac_signing` и проверить подпись без публикации. Пока
 их нет, соберите сами. На Маке понадобятся инструменты командной строки Xcode, [Rust](https://rustup.rs), [Node.js](https://nodejs.org)
 20 или новее и CMake:
 

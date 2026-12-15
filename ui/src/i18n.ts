@@ -4,6 +4,15 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Fix the failed operations before exporting a 3D model.": "Исправьте ошибки операций, прежде чем экспортировать 3D-модель.",
+  "Require solid overlap": "Требовать пересечения объёмов",
+  "the extrusion does not overlap a target solid. Change the direction, distance, start or target bodies": "Выдавливание не пересекает объём выбранных тел. Проверьте направление, расстояние, начало или список тел.",
+  "Create Sketch": "Создать эскиз",
+  "Technical details": "Технические подробности",
+  "Draw a closed outline in a sketch first, then use Extrude.": "Сначала нарисуйте замкнутый контур в эскизе, затем выдавите его.",
+  "There is no outline to extrude. Draw a closed shape in this sketch.": "Нет контура для выдавливания. Нарисуйте в эскизе замкнутую фигуру.",
+  "No closed area to extrude. Edit the sketch and connect the marked ends.": "Нет замкнутой области для выдавливания. Откройте эскиз и соедините отмеченные концы.",
+  "No closed area to extrude. Check the sketch for crossing or incomplete curves.": "Нет замкнутой области для выдавливания. Проверьте, где линии пересекаются или обрываются.",
   "First operation": "Первая операция", "Previous operation": "Предыдущая операция", "Next operation": "Следующая операция", "Latest operation": "Последняя операция",
 
   Browser: "Браузер", "Browser options": "Действия браузера", "Named Views": "Именованные виды", Units: "Единицы", Decimals: "Знаков после запятой", Done: "Готово", "Active component": "Активный компонент",

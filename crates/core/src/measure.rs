@@ -126,7 +126,7 @@ fn anchor(st: &State, e: &El) -> V3 {
         El::Point(p) => *p,
         El::Edge(a) => st.topo(a.body).edges[a.idx].mid,
         El::Face(a) => st.topo(a.body).faces[a.idx].center,
-        El::Body(b) => st.bodies[*b].shape.props().com,
+        El::Body(b) => st.bodies[*b].shape.mass_props().com,
     }
 }
 
@@ -260,7 +260,7 @@ pub fn compute(st: &State, kind: &str, of: &[Value]) -> Result<Reading, Fail> {
             }
             let (mut sum, mut com, mut w) = (0.0, V3::ZERO, 0.0);
             for b in &bodies {
-                let p = st.bodies[*b].shape.props();
+                let p = st.bodies[*b].shape.mass_props();
                 sum += if k == "area" { p.area } else { p.volume };
                 com += p.com * p.volume;
                 w += p.volume;
@@ -269,7 +269,7 @@ pub fn compute(st: &State, kind: &str, of: &[Value]) -> Result<Reading, Fail> {
                 match (k, e) {
                     ("area", El::Face(a)) => sum += st.topo(a.body).faces[a.idx].area,
                     (_, El::Body(b)) => {
-                        let p = st.bodies[*b].shape.props();
+                        let p = st.bodies[*b].shape.mass_props();
                         sum += if k == "area" { p.area } else { p.volume };
                         com += p.com * p.volume;
                         w += p.volume;

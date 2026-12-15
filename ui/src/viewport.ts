@@ -12,6 +12,10 @@ import type { BodyInfo, Comp, Doc, Frame, Sel, V3 } from "./store";
 const V = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 export const camTick = signal(0);
 
+export interface CameraView {
+  q: THREE.Quaternion; target: THREE.Vector3; half: number; persp: boolean;
+}
+
 export interface Geo {
   geo: THREE.BufferGeometry; edges: THREE.BufferGeometry; faceStart: Uint32Array; epos: Float32Array; edgeStart: Uint32Array;
   topo: Promise<any>; names: any | null; fat?: LineSegmentsGeometry;
@@ -159,6 +163,20 @@ export class Viewport {
     if (smooth) this.anim = { t: performance.now(), q0: this.q.clone(), q1, p0: this.target.clone(), p1, h0: this.half, h1, ms };
     else { this.q.copy(q1); this.target.copy(p1); this.half = h1; this.anim = null; }
     this.invalidate();
+  }
+  resetPlacement() {
+    ++this.gen; // Ignore late meshes from the document that just left the viewport.
+    this.anim = null;
+    this.seen = this.placed = false;
+  }
+  /** A pending view-cube turn should return to its destination, not a frame halfway through. */
+  captureView(): CameraView {
+    const a = this.anim;
+    return { q: (a?.q1 ?? this.q).clone(), target: (a?.p1 ?? this.target).clone(), half: a?.h1 ?? this.half, persp: this.persp };
+  }
+  restoreView(view: CameraView, smooth = false) {
+    this.persp = view.persp;
+    this.to(view.q, view.target, view.half, smooth);
   }
   static quat(dir: V3, up: V3) {
     const z = V(dir).normalize(), x = V(up).cross(z).normalize(), y = z.clone().cross(x);

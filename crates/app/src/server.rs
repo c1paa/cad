@@ -212,6 +212,7 @@ fn feature_from(view: &tenon_core::doc::View, comp: &str, v: &Value) -> Result<F
         p.insert(k, x);
     }
     tenon_core::spec::validate(&ty, &p, false)?;
+    tools::guard_extrude_intersection(&ty, &mut p);
     Ok(Feature { id: old.as_ref().map_or("preview".into(), |f| f.id.clone()), comp: comp.into(), ty, name: "preview".into(), suppressed: false, pos: String::new(), p, ents: old.as_ref().map(|f| f.ents.clone()).unwrap_or_default(), cons: old.map(|f| f.cons.clone()).unwrap_or_default(), by: String::new() })
 }
 
@@ -225,7 +226,7 @@ async fn preview(State(a): S, body: Bytes) -> Response {
         let f = feature_from(&s.view, &comp, &v)?;
         let id = f.id.clone();
         let r = a.e.preview(&d, &comp, f, v["after"].as_str())?;
-        let mut o = view::result(&s, &comp, &r);
+        let mut o = view::result(&s, &comp, &r, false);
         o["feature"] = json!(r.status.iter().find(|s| s.id == id));
         Ok(o)
     })
@@ -251,7 +252,7 @@ async fn state_at(State(a): S, body: Bytes) -> Response {
                 x.pop_front();
             }
         }
-        Ok(view::result(&d.snap(), comp, &r))
+        Ok(view::result(&d.snap(), comp, &r, false))
     })
     .await;
     match r {

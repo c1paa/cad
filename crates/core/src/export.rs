@@ -61,7 +61,7 @@ pub fn bom_rows(snap: &Snap, top: &str) -> Vec<BomRow> {
         if bodies == 0 || !snap.view.comps.contains_key(&o.comp) {
             continue;
         }
-        let volume: f64 = snap.results.get(&o.comp).map_or(0.0, |r| r.state.bodies.iter().map(|b| b.shape.props().volume).sum());
+        let volume: f64 = snap.results.get(&o.comp).map_or(0.0, |r| r.state.bodies.iter().map(|b| b.shape.mass_props().volume).sum());
         let m = &snap.view.comps[&o.comp].material;
         let mass = material_density(m).filter(|_| !m.is_empty()).map(|d| volume / 1000.0 * d);
         rows.push(BomRow { item: rows.len() + 1, comp: o.comp, quantity: 1, volume, mass });
@@ -145,9 +145,31 @@ fn weld(s: &Soup) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     (pos, tris)
 }
 
+/// A failed feature leaves the last calculable bodies in the snapshot; they are not the finished part.
+fn verify_model(snap: &Snap, top: &str) -> R<()> {
+    let mut checked = std::collections::HashSet::new();
+    for o in asm::occurrences(&snap.view, &snap.results, top, &snap.placed) {
+        if !checked.insert(o.comp.clone()) {
+            continue;
+        }
+        let comp = snap.view.comp(&o.comp)?;
+        let r = snap.results.get(&o.comp).filter(|_| !snap.busy.contains(&o.comp))
+            .ok_or_else(|| format!("cannot export '{}': wait for the model to finish computing and try again", comp.name))?;
+        if let Some(bad) = r.status.iter().find(|f| f.state == "error") {
+            let name = comp.features.iter().find(|f| f.id == bad.id).map_or(bad.id.as_str(), |f| f.name.as_str());
+            let why = bad.messages.first().map_or("", String::as_str);
+            return Err(format!("cannot export incomplete geometry in '{}': '{}' failed ({why}). Fix the error and export again", comp.name, name));
+        }
+    }
+    Ok(())
+}
+
 /// Exports by file extension. Returns what was written.
 pub fn export(snap: &Snap, top: &str, path: &Path, opts: &Value) -> R<Value> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "step" | "stp" | "iges" | "igs" | "brep" | "stl" | "obj" | "3mf" | "glb") {
+        verify_model(snap, top)?;
+    }
     if let Some(p) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
@@ -381,10 +403,10 @@ pub fn placed_props(v: &Vis) -> R<tenon_kernel::Props> {
     let m = &v.xf.0;
     let turned = [(0, 1.0), (1, 0.0), (2, 0.0), (4, 0.0), (5, 1.0), (6, 0.0), (8, 0.0), (9, 0.0), (10, 1.0)].iter().any(|(i, x)| (m[*i] - x).abs() > 1e-12);
     if turned {
-        return Ok(v.body.shape.transform(&v.xf)?.props());
+        return Ok(v.body.shape.transform(&v.xf)?.mass_props());
     }
     let t = DVec3::new(m[3], m[7], m[11]);
-    let mut p = v.body.shape.props();
+    let mut p = v.body.shape.mass_props();
     p.com += t;
     p.min += t;
     p.max += t;

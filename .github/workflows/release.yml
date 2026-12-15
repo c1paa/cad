@@ -1,12 +1,18 @@
 # Builds Tenon for macOS, Linux and Windows. A tag v* publishes a release with the three downloads.
 # OpenCASCADE takes 30-60 minutes to build the first time; it is cached per system afterwards.
-# For a signed and notarized Mac build add the secrets MACOS_CERT (p12, base64), MACOS_CERT_PASSWORD,
+# Official releases require a signed and notarized Mac build. Set MACOS_CERT (p12, base64), MACOS_CERT_PASSWORD,
 # CODESIGN_IDENTITY ("Developer ID Application: ..."), NOTARY_KEY (App Store Connect .p8, base64), NOTARY_KEY_ID, NOTARY_ISSUER.
 name: release
 on:
   push:
+    branches: ["tenon/release-candidate/**"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      verify_mac_signing:
+        description: Require and verify official Mac signing without publishing a release
+        type: boolean
+        default: false
 env:
   OCCT_TAG: V8_0_2
 jobs:
@@ -23,8 +29,20 @@ jobs:
     env:
       TENON_OCCT_DIR: ${{ github.workspace }}/.occt
       HAS_MAC_CERT: ${{ secrets.MACOS_CERT != '' }}
+      RELEASE_PREFLIGHT: ${{ startsWith(github.ref, 'refs/heads/tenon/release-candidate/') }}
+      REQUIRE_MAC_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/tenon/release-candidate/') || inputs.verify_mac_signing == true }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require macOS signing credentials
+        if: matrix.name == 'mac' && env.REQUIRE_MAC_SIGNING == 'true'
+        env:
+          HAS_NOTARY_CREDENTIALS: ${{ secrets.NOTARY_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER != '' }}
+          HAS_DEVELOPER_ID: ${{ secrets.CODESIGN_IDENTITY != '' }}
+        run: |
+          if [ "$HAS_MAC_CERT" != "true" ] || [ "$HAS_NOTARY_CREDENTIALS" != "true" ] || [ "$HAS_DEVELOPER_ID" != "true" ]; then
+            echo "::error::Set the Apple Developer ID certificate and notarization secrets before publishing. The Mac download cannot be ad-hoc signed."
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - uses: dtolnay/rust-toolchain@1.98.1
@@ -57,10 +75,11 @@ jobs:
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY }}
         run: |
-          echo "$MACOS_CERT" | base64 --decode > cert.p12
+          echo "$MACOS_CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p ci build.keychain && security default-keychain -s build.keychain
           security unlock-keychain -p ci build.keychain
-          security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/cert.p12" -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
           echo "$NOTARY_KEY_B64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
           echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
@@ -71,6 +90,18 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: scripts/package-mac.sh
+      - name: Verify the Mac signature and notarization
+        if: matrix.name == 'mac' && env.REQUIRE_MAC_SIGNING == 'true'
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict dist/Tenon.app
+          signature=$(codesign --display --verbose=4 dist/Tenon.app 2>&1)
+          grep -q '^Authority=Developer ID Application:' <<< "$signature"
+          for dmg in dist/*.dmg; do
+            test -f "$dmg"
+            codesign --verify --strict "$dmg"
+            xcrun stapler validate "$dmg"
+          done
       - name: Linux
         if: matrix.name == 'linux'
         run: scripts/package-linux.sh
@@ -82,6 +113,7 @@ jobs:
         if: matrix.name != 'windows'
         run: cargo test --release --workspace
       - uses: actions/upload-artifact@v4
+        if: env.RELEASE_PREFLIGHT == 'false'
         with:
           name: tenon-${{ matrix.name }}
           path: |

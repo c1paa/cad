@@ -96,6 +96,7 @@ pub static SPECS: &[Spec] = &[
             p("reverse", Ty::Bool, "Reverse", "false", "go the other way"),
             p("taper", Ty::Angle, "Taper", "0", "draft angle: positive widens along the way, negative narrows"),
             p("start", Ty::Length, "Start offset", "0", "gap between the sketch plane and the start"),
+            p("require_overlap", Ty::Bool, "Require solid overlap", "false", "set for new and edited intersections; legacy extrusions without this parameter keep their original result"),
             OP, TARGETS,
         ],
         example: r#"{"profile":"f1","distance":"height","op":"join"}"#,

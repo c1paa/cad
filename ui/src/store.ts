@@ -76,7 +76,10 @@ export const people = signal<Record<string, any>>({});
 export const agents = signal<Record<string, number>>({});
 /** running command: a feature dialog, sketch mode, joint, measure... */
 export const cmd = signal<any>(null);
-export const sketching = signal<{ id: string; tool: string; construction: boolean } | null>(null);
+export const sketching = signal<{
+  id: string; tool: string; construction: boolean;
+  returnTo: { tab: string; view?: import("./viewport").CameraView };
+} | null>(null);
 /** replaces the computed state of one component while something is edited */
 export const override = signal<{ comp: string; state: any; hot?: string } | null>(null);
 /** the history marker: the model is shown as it was right after this feature; null shows all */
@@ -222,17 +225,24 @@ export async function saveAs() {
   const p = await api.pickSave(t("Save as"), (doc.value?.name ?? "model") + ".tenon", ["tenon"]);
   if (p) { const r = await run("doc_save", { path: p, overwrite: true, name: p.split("/").pop()!.replace(/\.tenon$/, "") }); if (r) { toast(r.file); loadState(); } }
 }
+const solidExportFormats = new Set(["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf", "glb"]);
 export async function exportAs(ext: string, args: any = {}) {
-  const c = comp.value;
+  const c = comp.value, id = docId.value;
+  if (!c || !id) return;
+  const name = c.id === "root" ? doc.value?.name : c.name;
   // operations that failed leave the geometry as it stood before them: say so before a file is written
-  const bad = (c?.status ?? []).filter(x => x.state === "error").map(x => `${c!.features.find(f => f.id === x.id)?.name ?? x.id}${x.messages?.[0] ? ` (${x.messages[0]})` : ""}`);
+  const bad = c.status.filter(x => x.state === "error").map(x => `${c!.features.find(f => f.id === x.id)?.name ?? x.id}${x.messages?.[0] ? ` (${x.messages[0]})` : ""}`);
   if (bad.length) {
+    if (solidExportFormats.has(ext.toLowerCase())) {
+      toast(t("Fix the failed operations before exporting a 3D model.") + " " + bad.join("; "), "error");
+      return;
+    }
     const ru = lang.value === "ru";
     const text = ru ? `Модель перестроилась частично. Не прошли: ${bad.join("; ")}. В файл попадёт текущая геометрия, а не то, что задаёт история.` : `The model rebuilt only partly. Failed: ${bad.join("; ")}. The file will hold the current geometry, not what the history describes.`;
     if (!(await confirmAsk(text, ru ? "Экспорт при ошибках истории" : "Export with errors in the history", ru ? "Экспортировать всё равно" : "Export anyway"))) return;
   }
-  const p = await api.pickSave(t("Export"), `${c?.id === "root" ? doc.value?.name : c?.name}.${ext}`, [ext]);
-  if (p) { const r = await run("export_file", { component: active.value.comp, path: p, ...args }); if (r) toast(r.path); }
+  const p = await api.pickSave(t("Export"), `${name ?? "model"}.${ext}`, [ext]);
+  if (p) { const r = await run("export_file", { ...args, doc: id, component: c.id, path: p }); if (r) toast(r.path); }
 }
 export const toggleHidden = (key: string) => { hiddenItems.value = { ...hiddenItems.value, [key]: !hiddenItems.value[key] }; };
 export function removeSelected() {
