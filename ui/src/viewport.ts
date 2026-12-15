@@ -164,6 +164,11 @@ export class Viewport {
     else { this.q.copy(q1); this.target.copy(p1); this.half = h1; this.anim = null; }
     this.invalidate();
   }
+  resetPlacement() {
+    ++this.gen; // Ignore late meshes from the document that just left the viewport.
+    this.anim = null;
+    this.seen = this.placed = false;
+  }
   /** A pending view-cube turn should return to its destination, not a frame halfway through. */
   captureView(): CameraView {
     const a = this.anim;
