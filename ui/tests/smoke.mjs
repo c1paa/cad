@@ -110,8 +110,10 @@ await step("zebra and curvature draw without shader errors", async () => {
 await step("the drawing dialog shows a sheet with a roughness note", async () => {
   await page.evaluate(() => (window.__tenon.S.dialog.value = { kind: "drawing" }));
   await page.locator(".drw-sheet svg").waitFor({ timeout: 15000 });
-  await page.locator(".drw-opts input[placeholder='3.2']").fill("1.6");
-  await page.locator(".drw-opts input[placeholder='3.2']").press("Tab");
+  // Ra is the same in both languages; the placeholder is only a localized example.
+  const roughness = page.locator(".drw-opts .fld").filter({ has: page.locator("label", { hasText: /, Ra$/ }) }).locator("input");
+  await roughness.fill("1.6");
+  await roughness.press("Tab");
   await page.locator(".drw-sheet svg text", { hasText: "Ra 1.6" }).waitFor({ timeout: 15000 });
   await page.evaluate(() => (window.__tenon.S.dialog.value = null));
 });
