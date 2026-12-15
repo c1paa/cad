@@ -78,6 +78,11 @@ export async function startFeature(type: string, editing?: S.Feature, preset: an
   }
   S.sel.value = [];
   c.field = spec.params.find((p: any) => isPick(p) && p.required && c.values[p.name] == null)?.name ?? (type.startsWith("pattern") || type === "mirror" ? (c.values.features || c.values.bodies ? null : "features") : null);
+  // Finish Sketch preselects the whole sketch. Keep that default preview, but let the
+  // first click narrow it to a region without first clicking the filled Profile field.
+  if (!editing && type === "extrude" && !c.field && typeof values.profile === "string" && !values.regions?.length) {
+    if ((S.doc.value?.components[comp]?.sketches[values.profile]?.regions?.length ?? 0) > 1) c.field = "profile";
+  }
   if (editing) {
     const r = await api.post("/api/state_at", { doc: S.docId.value, component: comp, feature: editing.id, before: true });
     c.base = r;
