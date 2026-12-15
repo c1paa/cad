@@ -23,7 +23,7 @@ const SELECTED = "#ff8a1f", HOVER = "#5aa9ff", MUTED = "#8b94a3";
 const muted = signal<Sel | null>(null);
 const selBox = signal<[number, number, number, number] | null>(null);
 import type { Sel, V3 } from "./store";
-import { camTick, THREE, vec, Viewport } from "./viewport";
+import { camTick, type CameraView, THREE, vec, Viewport } from "./viewport";
 
 if (api.isNative) document.documentElement.classList.add("native");
 P.applyScale();
@@ -41,14 +41,43 @@ function Canvas() {
     const v = new Viewport(gl.current!);
     C.vp.value = v;
     (window as any).__view = v;
+    // One viewport, one framing per open tab. Projection remains a global preference.
+    const views = new Map<string, { view: Omit<CameraView, "persp">; seen: boolean }>();
+    let displayed: string | null = null, editing: ReturnType<typeof S.sketching.peek> = null;
     const stops = [
+      effect(() => {
+        const open = S.docs.value;
+        for (const id of views.keys()) if (!open.some(x => x.id === id)) views.delete(id);
+      }),
       effect(() => {
         const d = S.doc.value, o = S.opts.value, s = S.section.value, dk = dark();
         document.documentElement.classList.toggle("dark", dk);
         v.setDark(dk); v.persp = o.persp; v.grid.visible = o.grid;
         v.setClip(s ? { ...s.f, o: [0, 1, 2].map(i => s.f.o[i] + s.f.z[i] * s.off) as V3 } : null, s?.flip);
-        if (!d) { v.seen = false; v.placed = false; v.bodies.clear(); v.flats.clear(); v.datums.clear(); v.items = []; v.fl = []; v.box.makeEmpty(); v.pose(null); v.mark(v.marks, [], SELECTED, 0.55, 5); v.mark(v.hov, [], HOVER, 0.3, 3.4); v.dimension(null); v.toolpaths(null); v.showField(null); v.invalidate(); return; }
-        v.update(d, { active: S.active.value, override: S.override.value, hidden: S.hiddenItems.value, opts: o, sketch: S.sketching.value?.id ?? null, wantRegions: C.wantRegions(), wantOrigin: C.wantOrigin() }).then(marks);
+        if (!d) {
+          // show() clears the sketch and document together. Never save a temporary sketch-plane view.
+          if (displayed && v.placed && S.docs.peek().some(x => x.id === displayed)) {
+            const camera = editing ? editing.returnTo.view : v.captureView();
+            if (camera) {
+              const { q, target, half } = camera;
+              views.set(displayed, { view: { q, target, half }, seen: v.seen });
+            }
+          }
+          displayed = null; editing = null;
+          v.resetPlacement();
+          v.bodies.clear(); v.flats.clear(); v.datums.clear(); v.items = []; v.fl = []; v.box.makeEmpty(); v.pose(null); v.mark(v.marks, [], SELECTED, 0.55, 5); v.mark(v.hov, [], HOVER, 0.3, 3.4); v.dimension(null); v.toolpaths(null); v.showField(null); v.invalidate(); return;
+        }
+        if (displayed !== d.id) {
+          displayed = d.id;
+          const saved = views.get(d.id);
+          if (saved) {
+            views.delete(d.id);
+            v.restoreView({ ...saved.view, persp: o.persp });
+            v.placed = true; v.seen = saved.seen;
+          }
+        }
+        editing = S.sketching.value;
+        v.update(d, { active: S.active.value, override: S.override.value, hidden: S.hiddenItems.value, opts: o, sketch: editing?.id ?? null, wantRegions: C.wantRegions(), wantOrigin: C.wantOrigin() }).then(marks);
       }),
       effect(marks),
       // the dimension line of the kept measurement picked in the browser, in the coordinates of the open component
