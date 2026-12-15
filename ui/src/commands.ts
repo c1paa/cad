@@ -1,5 +1,5 @@
 // Running commands: feature dialogs with live preview, joints, measuring, choosing a sketch plane.
-import { effect, signal } from "@preact/signals";
+import { batch, effect, signal } from "@preact/signals";
 import * as api from "./api";
 import { t } from "./i18n";
 import * as S from "./store";
@@ -164,7 +164,9 @@ export async function accept() {
     if (r) { await S.refresh(); endCommand(); }
   } else endCommand();
 }
+let sketchRequest = 0;
 export async function endCommand() {
+  ++sketchRequest; // A late state_at must not start a sketch over the next command.
   clearTimeout(timer); ctl?.abort();
   if (S.cmd.value?.kind === "motion") { S.cmd.value.play = false; vp.value?.pose(null); }
   S.cmd.value = null; S.override.value = null; hint.value = ""; S.measured.value = null;
@@ -179,24 +181,32 @@ export async function startSketch() {
   hint.value = t("Select a plane or a flat face");
 }
 export async function newSketch(s: Sel) {
-  const r = await S.run("sketch", { component: S.active.value.comp, plane: S.asRef(s), shapes: [] });
-  await endCommand();
-  if (r) { await S.refresh(); editSketch(r.id); }
+  const active = S.active.value, request = sketchRequest;
+  const r = await S.run("sketch", { component: active.comp, plane: S.asRef(s), shapes: [] });
+  if (active !== S.active.value || request !== sketchRequest) return;
+  endCommand();
+  if (!r) return;
+  const pending = sketchRequest;
+  await S.refresh();
+  if (active === S.active.value && pending === sketchRequest) await editSketch(r.id, true);
 }
-let tabBeforeSketch: string | null = null;
-export async function editSketch(id: string) {
-  await endCommand();
-  const c = S.comp.value, i = c?.features.findIndex(f => f.id === id) ?? -1;
+export async function editSketch(id: string, fresh = false) {
+  endCommand();
+  const active = S.active.value, request = sketchRequest, c = S.comp.value;
+  const i = c?.features.findIndex(f => f.id === id) ?? -1;
   if (!c || i < 0) return;
-  if (i < c.features.length - 1) {
-    const r = await api.post("/api/state_at", { doc: S.docId.value, component: c.id, feature: id, before: false });
-    S.override.value = { comp: c.id, state: r };
-  }
-  S.sel.value = [];
-  // Finish Sketch goes back to the workspace the sketch was started from (Solid, Surfaces, Sheet Metal…)
-  if (!S.sketching.value) tabBeforeSketch = S.tab.value;
-  S.sketching.value = { id, tool: c.features[i].entities?.length ? "select" : "line", construction: false };
-  S.tab.value = "Sketch";
+  const state = i < c.features.length - 1
+    ? await api.post("/api/state_at", { doc: S.docId.value, component: c.id, feature: id, before: false })
+    : null;
+  // Switching documents also replaces active, even if both have a "root" component.
+  if (active !== S.active.value || request !== sketchRequest) return;
+  const returnTo = S.sketching.value?.returnTo ?? { tab: S.tab.value, view: fresh ? undefined : vp.value?.captureView() };
+  batch(() => {
+    S.override.value = state ? { comp: c.id, state } : null;
+    S.sel.value = [];
+    S.sketching.value = { id, tool: c.features[i].entities?.length ? "select" : "line", construction: false, returnTo };
+    S.tab.value = "Sketch";
+  });
 }
 /** N: look straight at the plane of the open sketch, or at the selected plane, flat face or sketch. */
 export function lookNormal() {
@@ -219,10 +229,19 @@ export function sketchBox(v: Viewport, id: string) {
   return b.isEmpty() ? undefined : b;
 }
 export function finishSketch() {
-  const k = S.sketching.value;
-  S.sketching.value = null; S.override.value = null; S.tab.value = tabBeforeSketch && tabBeforeSketch !== "Sketch" ? tabBeforeSketch : "Solid"; tabBeforeSketch = null; hint.value = "";
-  const v = vp.value;
-  if (v && k) { v.lookFit([1, -1, 0.8], [0, 0, 1], true, sketchBox(v, k.id)); S.sel.value = [{ kind: "sketch", ref: k.id, comp: S.active.value.comp, path: S.active.value.path }]; }
+  ++sketchRequest;
+  const k = S.sketching.value, v = vp.value;
+  if (!k) return;
+  const { tab, view } = k.returnTo;
+  batch(() => {
+    S.sketching.value = null; S.override.value = null; hint.value = "";
+    S.tab.value = tab !== "Sketch" ? tab : "Solid";
+    if (view && S.opts.value.persp !== view.persp) S.opts.value = { ...S.opts.value, persp: view.persp };
+    S.sel.value = [{ kind: "sketch", ref: k.id, comp: S.active.value.comp, path: S.active.value.path }];
+  });
+  if (!v) return;
+  if (view) v.restoreView(view, !matchMedia("(prefers-reduced-motion: reduce)").matches);
+  else v.lookFit([1, -1, 0.8], [0, 0, 1], true, sketchBox(v, k.id));
 }
 export function startMeasure() { endCommand(); S.cmd.value = { kind: "measure", picks: [] }; hint.value = t("Select") + "…"; measure(S.sel.value); }
 export async function measure(l: Sel[]) {
@@ -266,7 +285,9 @@ export function direct(path: string): string {
   return rest.split("/")[0];
 }
 export function activate(comp: string, path: string) {
-  endCommand(); S.sketching.value = null;
+  if (S.sketching.value?.returnTo.view) finishSketch();
+  else S.sketching.value = null;
+  endCommand();
   S.active.value = { comp, path }; S.sel.value = [];
 }
 

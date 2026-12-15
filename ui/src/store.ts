@@ -76,7 +76,10 @@ export const people = signal<Record<string, any>>({});
 export const agents = signal<Record<string, number>>({});
 /** running command: a feature dialog, sketch mode, joint, measure... */
 export const cmd = signal<any>(null);
-export const sketching = signal<{ id: string; tool: string; construction: boolean } | null>(null);
+export const sketching = signal<{
+  id: string; tool: string; construction: boolean;
+  returnTo: { tab: string; view?: import("./viewport").CameraView };
+} | null>(null);
 /** replaces the computed state of one component while something is edited */
 export const override = signal<{ comp: string; state: any; hot?: string } | null>(null);
 /** the history marker: the model is shown as it was right after this feature; null shows all */
