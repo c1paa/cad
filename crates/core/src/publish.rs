@@ -84,7 +84,7 @@ pub fn scene(snap: &Snap, top: &str, by: &str) -> Result<Scene, String> {
             }
             let (h, d) = &packed[&b.shape.uid()];
             meshes.insert(h.clone(), d.clone());
-            let p = b.shape.props();
+            let p = b.shape.mass_props();
             let col = body_color(snap, &o.comp, &b.id);
             mass += p.volume * material_density(&c.material).unwrap_or(0.0) / 1000.0;
             let s = p.max - p.min;

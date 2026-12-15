@@ -34,6 +34,7 @@ extern "C" {
     pub fn tn_shape_kind(a0: *const TnShape) -> c_int;
     pub fn tn_count(a0: *const TnShape, kind: c_int) -> c_int;
     pub fn tn_props(a0: *const TnShape, out: *mut f64) -> c_int;
+    pub fn tn_mass_props(a0: *const TnShape, out: *mut f64) -> c_int;
     pub fn tn_check(a0: *const TnShape, report: *mut *mut c_char) -> c_int;
     pub fn tn_heal(a0: *const TnShape) -> *mut TnShape;
     pub fn tn_mesh(a0: *const TnShape, lin: f64, ang: f64) -> *mut TnMesh;

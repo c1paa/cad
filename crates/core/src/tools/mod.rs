@@ -215,7 +215,7 @@ pub fn v3(v: glam::DVec3) -> Value {
 }
 
 pub fn body_info(c: &Component, b: &Body) -> Value {
-    let p = b.shape.props();
+    let p = b.shape.mass_props();
     let m = c.bodies.get(&b.id);
     let mut v = json!({
         "id": b.id,

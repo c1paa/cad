@@ -511,6 +511,7 @@ struct Inner {
     uid: u64,
     topo: OnceLock<Arc<Topology>>,
     props: OnceLock<Props>,
+    mass_props: OnceLock<Props>,
     mesh: Mutex<Option<(u64, Arc<Mesh>)>>,
 }
 // The kernel never changes a shape after construction, except for the triangulation cached inside
@@ -575,7 +576,7 @@ impl Shape {
         }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let uid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(Shape(Arc::new(Inner { p, uid, topo: OnceLock::new(), props: OnceLock::new(), mesh: Mutex::new(None) })))
+        Ok(Shape(Arc::new(Inner { p, uid, topo: OnceLock::new(), props: OnceLock::new(), mass_props: OnceLock::new(), mesh: Mutex::new(None) })))
     }
     fn p(&self) -> *const ffi::TnShape {
         self.0.p
@@ -595,6 +596,7 @@ impl Shape {
             })
             .clone()
     }
+    /// Fast bounds and geometric estimates for intermediate modeling and interactive previews.
     pub fn props(&self) -> Props {
         *self.0.props.get_or_init(|| {
             let mut o = [0f64; 20];
@@ -609,6 +611,20 @@ impl Shape {
                 min: DVec3::new(o[14], o[15], o[16]),
                 max: DVec3::new(o[17], o[18], o[19]),
             }
+        })
+    }
+    /// Mass, volume and centroid for inspection of finished bodies. Expensive spline integration is
+    /// cached separately so a preview or a boolean's geometric checks never have to request it.
+    pub fn mass_props(&self) -> Props {
+        *self.0.mass_props.get_or_init(|| {
+            let mut p = self.props();
+            let mut out = [0.; 13];
+            if unsafe { ffi::tn_mass_props(self.p(), out.as_mut_ptr()) } == 1 {
+                p.volume = out[0];
+                p.com = DVec3::new(out[1], out[2], out[3]);
+                p.inertia.copy_from_slice(&out[4..]);
+            }
+            p
         })
     }
     /// None when valid, otherwise what is wrong.

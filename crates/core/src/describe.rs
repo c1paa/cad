@@ -216,7 +216,7 @@ fn mirrored(t: &Topology, c: DVec3, ax: usize, tol: f64) -> bool {
 
 fn body(o: &mut String, b: &Body, full: bool) {
     let t = b.shape.topo();
-    let p = b.shape.props();
+    let p = b.shape.mass_props();
     // flat faces by direction, the largest first
     let mut flat: BTreeMap<String, Vec<(f64, f64, String)>> = BTreeMap::new();
     for f in t.faces.iter().filter(|f| f.kind == "plane") {
@@ -352,7 +352,7 @@ pub fn component(snap: &Snap, id: &str, full: bool) -> R<String> {
     let l: Vec<_> = visible(snap, id).into_iter().filter(|v| !v.hidden).collect();
     let (mut lo, mut hi, mut vol, mut mass, mut known) = (DVec3::INFINITY, DVec3::NEG_INFINITY, 0.0, 0.0, !l.is_empty());
     for v in &l {
-        let p = if v.xf.is_identity() { v.body.shape.props() } else { v.body.shape.transform(&v.xf)?.props() };
+        let p = crate::export::placed_props(v)?;
         (lo, hi) = (lo.min(p.min), hi.max(p.max));
         vol += p.volume;
         let m = &snap.view.comps[&v.comp].material;
@@ -380,7 +380,7 @@ pub fn component(snap: &Snap, id: &str, full: bool) -> R<String> {
     }
     if let Some(r) = snap.results.get(id) {
         for b in r.state.bodies.iter().take(12) {
-            let p = b.shape.props();
+            let p = b.shape.mass_props();
             let _ = writeln!(o, "body {} {}: {}, {} faces{}", b.id, c.bodies.get(&b.id).and_then(|m| m["name"].as_str()).unwrap_or(&b.name), size(p.max - p.min), b.shape.face_count(), if b.mesh { ", a mesh" } else if b.surface { ", a surface" } else { "" });
             if !b.mesh {
                 body(&mut o, b, full);

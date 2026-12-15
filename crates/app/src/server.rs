@@ -226,7 +226,7 @@ async fn preview(State(a): S, body: Bytes) -> Response {
         let f = feature_from(&s.view, &comp, &v)?;
         let id = f.id.clone();
         let r = a.e.preview(&d, &comp, f, v["after"].as_str())?;
-        let mut o = view::result(&s, &comp, &r);
+        let mut o = view::result(&s, &comp, &r, false);
         o["feature"] = json!(r.status.iter().find(|s| s.id == id));
         Ok(o)
     })
@@ -252,7 +252,7 @@ async fn state_at(State(a): S, body: Bytes) -> Response {
                 x.pop_front();
             }
         }
-        Ok(view::result(&d.snap(), comp, &r))
+        Ok(view::result(&d.snap(), comp, &r, false))
     })
     .await;
     match r {
