@@ -145,9 +145,31 @@ fn weld(s: &Soup) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     (pos, tris)
 }
 
+/// A failed feature leaves the last calculable bodies in the snapshot; they are not the finished part.
+fn verify_model(snap: &Snap, top: &str) -> R<()> {
+    let mut checked = std::collections::HashSet::new();
+    for o in asm::occurrences(&snap.view, &snap.results, top, &snap.placed) {
+        if !checked.insert(o.comp.clone()) {
+            continue;
+        }
+        let comp = snap.view.comp(&o.comp)?;
+        let r = snap.results.get(&o.comp).filter(|_| !snap.busy.contains(&o.comp))
+            .ok_or_else(|| format!("cannot export '{}': wait for the model to finish computing and try again", comp.name))?;
+        if let Some(bad) = r.status.iter().find(|f| f.state == "error") {
+            let name = comp.features.iter().find(|f| f.id == bad.id).map_or(bad.id.as_str(), |f| f.name.as_str());
+            let why = bad.messages.first().map_or("", String::as_str);
+            return Err(format!("cannot export incomplete geometry in '{}': '{}' failed ({why}). Fix the error and export again", comp.name, name));
+        }
+    }
+    Ok(())
+}
+
 /// Exports by file extension. Returns what was written.
 pub fn export(snap: &Snap, top: &str, path: &Path, opts: &Value) -> R<Value> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "step" | "stp" | "iges" | "igs" | "brep" | "stl" | "obj" | "3mf" | "glb") {
+        verify_model(snap, top)?;
+    }
     if let Some(p) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }

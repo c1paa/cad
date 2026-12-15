@@ -52,6 +52,79 @@ fn schemas_are_valid() {
 }
 
 #[test]
+fn export_refuses_incomplete_solid_but_saves_editable_history() {
+    let a = A::new("export-incomplete");
+    let d = a.ok("doc_new", json!({"name": "Pocket test"}));
+    let d = &d["doc"];
+    a.ok("params_set", json!({"set": {"depth": 3}}));
+    let base = a.ok("feature_add", json!({"type": "box", "params": {"size": [70, 40, 18]}}));
+    let sketch = a.ok("sketch", json!({"name": "Pocket", "plane": format!("{}.top", base["id"].as_str().unwrap()), "shapes": [{"type": "circle", "center": [0, 0], "d": 20}]}));
+    a.ok("feature_add", json!({"name": "Bore", "type": "extrude", "params": {"op": "cut", "profile": sketch["id"], "distance": "depth"}}));
+    let step = a.dir.join("healthy.step");
+    let r = a.ok("export_file", json!({"path": step}));
+    assert_eq!(r["bodies"], 1, "{r}");
+    let old = std::fs::read(&step).unwrap();
+    let captured = a.e.doc(d.as_str().unwrap()).unwrap().snap();
+
+    let r = a.ok("params_set", json!({"set": {"depth": 0}}));
+    assert_eq!(r["features_with_errors"].as_array().unwrap().len(), 1, "{r}");
+    let e = a.err("export_file", json!({"path": step}));
+    assert!(e.contains("incomplete geometry") && e.contains("Bore") && e.contains("distance is zero"), "{e}");
+    assert_eq!(std::fs::read(&step).unwrap(), old);
+    // The guard follows the exact snapshot passed to the writer, never later live state.
+    let captured_file = a.dir.join("captured.step");
+    tenon_core::export::export(&captured, "root", &captured_file, &json!({})).unwrap();
+    let r = a.ok("import_file", json!({"path": captured_file, "new_doc": true}));
+    near(&r["components"][0]["volume"], 50_400.0 - 300.0 * std::f64::consts::PI);
+    let absent = a.dir.join("not-created");
+    for ext in ["step", "stl", "3mf"] {
+        let path = absent.join(format!("pocket.{ext}"));
+        let e = a.err("export_file", json!({"doc": d, "path": path}));
+        assert!(e.contains("incomplete geometry"), "{e}");
+        assert!(!path.exists());
+    }
+    assert!(!absent.exists());
+    // An explicitly requested outline can be exported while its unrelated solid operation is broken.
+    a.ok("export_file", json!({"doc": d, "path": a.dir.join("pocket-outline.dxf"), "sketch": sketch["id"]}));
+
+    let native = a.dir.join("broken-pocket.tenon");
+    a.ok("doc_save", json!({"doc": d, "path": native}));
+    a.ok("doc_close", json!({"doc": d}));
+    let reopened = a.ok("doc_open", json!({"path": native}));
+    assert_eq!(&reopened["doc"], d);
+    assert_eq!(reopened["components"][0]["errors_in"].as_array().unwrap().len(), 1, "{reopened}");
+    near(&reopened["components"][0]["bodies"][0]["volume"], 50_400.0);
+    a.ok("params_set", json!({"set": {"depth": 3}}));
+    a.ok("export_file", json!({"path": step}));
+    let r = a.ok("import_file", json!({"path": step, "new_doc": true}));
+    near(&r["components"][0]["volume"], 50_400.0 - 300.0 * std::f64::consts::PI);
+}
+
+#[test]
+fn export_checks_only_the_requested_visible_subassembly() {
+    let a = A::new("export-scope");
+    a.ok("doc_new", json!({"name": "Test assembly"}));
+    a.ok("component_add", json!({"name": "Good"}));
+    a.ok("feature_add", json!({"component": "Good", "type": "box", "params": {"size": [11, 12, 13]}}));
+    // A warning-only feature is still exportable.
+    let r = a.ok("feature_add", json!({"component": "Good", "type": "box", "params": {"at": [50, 0, 0], "size": [1, 2, 3], "op": "join"}}));
+    assert_eq!(r["bodies"].as_array().unwrap().len(), 2);
+    assert_eq!(r["state"], "warning", "{r}");
+    let bad = a.ok("component_add", json!({"name": "Bad"}));
+    // A visible failed child can have zero bodies, but must still block the whole assembly export.
+    a.ok("feature_add", json!({"component": "Bad", "type": "box", "name": "Broken solid", "force": true, "params": {"size": [10, 10, "missing_height"]}}));
+    let entire = a.dir.join("assembly.step");
+    let e = a.err("export_file", json!({"path": entire}));
+    assert!(e.contains("Bad") && e.contains("Broken solid"), "{e}");
+    assert!(!entire.exists());
+    let r = a.ok("export_file", json!({"component": "Good", "path": a.dir.join("good.step")}));
+    assert_eq!(r["bodies"], 2, "{r}");
+    a.ok("instance_edit", json!({"instance": bad["instance"], "hidden": true}));
+    let r = a.ok("export_file", json!({"path": entire}));
+    assert_eq!(r["bodies"], 2, "{r}");
+}
+
+#[test]
 fn bracket_from_start_to_files() {
     let a = A::new("bracket");
     a.ok("doc_new", json!({"name": "Bracket"}));
