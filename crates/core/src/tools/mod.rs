@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-pub use model::{feature_input, sketch_info, solve_for};
+pub use model::{feature_input, guard_extrude_intersection, sketch_info, solve_for};
 
 pub type R<T> = Result<T, String>;
 

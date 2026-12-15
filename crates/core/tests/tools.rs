@@ -124,6 +124,103 @@ fn export_checks_only_the_requested_visible_subassembly() {
     assert_eq!(r["bodies"], 2, "{r}");
 }
 
+fn intersect_stock(a: &A) -> (String, String) {
+    let doc = a.ok("doc_new", json!({"name": "Stock"}))["doc"].as_str().unwrap().to_string();
+    let f = a.ok("feature_add", json!({"type": "box", "params": {"size": [10, 10, 10]}}));
+    (doc, format!("{}.top", f["id"].as_str().unwrap()))
+}
+
+#[test]
+fn extrude_intersect_requires_real_common_volume() {
+    let a = A::new("intersection-overlap");
+    let (doc, face) = intersect_stock(&a);
+    let events = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = events.clone();
+    a.e.listen(move |e| {
+        if matches!(e, tenon_core::engine::Event::Ops(..)) {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    let args = |start, distance| json!({"type": "extrude", "params": {"profile": face, "op": "intersect", "start": start, "distance": distance}});
+    for start in [0, 3] {
+        let e = a.err("feature_add", args(start, 5));
+        assert!(e.contains("does not overlap a target solid"), "{e}");
+        let v = a.ok("doc_overview", json!({}));
+        assert_eq!(v["components"][0]["features"], 1, "{v}");
+        near(&v["components"][0]["bodies"][0]["volume"], 1000.0);
+    }
+    assert_eq!(events.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(a.e.undo_depth(&a.e.doc(&doc).unwrap(), "tester"), 1);
+
+    let e = a.ok("feature_add", args(0, -5));
+    let f = &e["id"];
+    near(&e["bodies"][0]["volume"], 500.0);
+    let before = events.load(std::sync::atomic::Ordering::SeqCst);
+    let e = a.err("feature_edit", json!({"feature": f, "params": {"distance": 8}}));
+    assert!(e.contains("does not overlap a target solid"), "{e}");
+    assert_eq!(events.load(std::sync::atomic::Ordering::SeqCst), before);
+    let v = a.ok("doc_overview", json!({"full": true}));
+    near(&v["components"][0]["bodies"][0]["volume"], 500.0);
+    assert_eq!(v["components"][0]["features"][1]["params"]["distance"], -5, "{v}");
+    a.ok("export_file", json!({"path": a.dir.join("intersection.step")}));
+    let u = a.ok("undo", json!({}));
+    assert_eq!(u["undone"], json!(["add extrude"]));
+    let v = a.ok("doc_overview", json!({}));
+    near(&v["components"][0]["bodies"][0]["volume"], 1000.0);
+
+    let r = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": face, "op": "cut", "distance": 3}}));
+    near(&r["bodies"][0]["volume"], 700.0);
+    a.ok("undo", json!({}));
+    let r = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": face, "op": "join", "distance": 3}}));
+    near(&r["bodies"][0]["volume"], 1300.0);
+}
+
+#[test]
+fn guarded_extrude_intersection_reports_upstream_loss_but_legacy_reopens() {
+    let a = A::new("intersection-history");
+    let (doc, face) = intersect_stock(&a);
+    a.ok("params_set", json!({"set": {"lift": 0}}));
+    let r = a.ok("feature_add", json!({"type": "extrude", "name": "Solid overlap", "params": {"profile": face, "op": "intersect", "distance": -5, "start": "lift"}}));
+    let id = r["id"].as_str().unwrap();
+    let change = a.ok("params_set", json!({"set": {"lift": 10}}));
+    assert_eq!(change["features_with_errors"][0]["feature"], id, "{change}");
+    let v = a.ok("doc_overview", json!({"full": true}));
+    let c = &v["components"][0];
+    assert_eq!(c["features"][1]["state"], "error", "{v}");
+    assert_eq!(c["features"][1]["params"]["require_overlap"], true, "{v}");
+    near(&c["bodies"][0]["volume"], 1000.0);
+    let path = a.dir.join("no-stale-stock.step");
+    let e = a.err("export_file", json!({"path": path}));
+    assert!(e.contains("Solid overlap") && e.contains("incomplete geometry") && !path.exists(), "{e}");
+    a.ok("params_set", json!({"set": {"lift": 0}}));
+    let v = a.ok("doc_overview", json!({"full": true}));
+    near(&v["components"][0]["bodies"][0]["volume"], 500.0);
+    a.ok("export_file", json!({"path": path}));
+
+    // Emulate a file written before the new guard, not a way to create an unsafe new intersection.
+    let model = a.e.doc(&doc).unwrap();
+    a.e.edit(&model, "stage old-format history", "fixture", |_, _| {
+        Ok((vec![(id.into(), "p.require_overlap".into(), Value::Null)], ()))
+    }).unwrap();
+    a.ok("params_set", json!({"set": {"lift": 10}}));
+    let legacy = a.dir.join("legacy.tenon");
+    a.ok("doc_save", json!({"path": legacy}));
+    a.ok("doc_close", json!({}));
+    let opened = a.ok("doc_open", json!({"path": legacy}));
+    let c = &opened["components"][0];
+    assert!(c["errors_in"].is_null() && c["bodies"].as_array().unwrap().is_empty(), "{opened}");
+    let ov = a.ok("doc_overview", json!({"full": true}));
+    assert_eq!(ov["components"][0]["features"][1]["state"], "warning");
+    assert!(ov["components"][0]["features"][1]["params"].get("require_overlap").is_none());
+    // If the user now deliberately edits this old operation, the proposed result is checked.
+    let e = a.err("feature_edit", json!({"feature": id, "params": {"distance": -4}}));
+    assert!(e.contains("does not overlap"), "{e}");
+    a.ok("feature_edit", json!({"feature": id, "params": {"start": 0}}));
+    let v = a.ok("doc_overview", json!({"full": true}));
+    assert_eq!(v["components"][0]["features"][1]["params"]["require_overlap"], true);
+    near(&v["components"][0]["bodies"][0]["volume"], 500.0);
+}
+
 #[test]
 fn bracket_from_start_to_files() {
     let a = A::new("bracket");

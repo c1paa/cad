@@ -920,7 +920,7 @@ export function CommandPanel() {
   if (!c) return null;
   const head = (n: string, icon: string) => <div class="hd"><Icon n={icon} size={17} /><span>{n}</span><span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Cancel")} onClick={C.endCommand}><Icon n="close" size={13} /></button></div>;
   if (c.kind === "feature") {
-    const show = (p: any) => { if (p.type === "regions" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
+    const show = (p: any) => { if (p.type === "regions" || p.name === "require_overlap" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
     return (
       <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
@@ -930,7 +930,7 @@ export function CommandPanel() {
           {c.type === "extrude" && <><button type="button" class="advanced-fields" aria-expanded={more.value} onClick={() => (more.value = !more.value)}><Icon n="chev" size={14} />{t("Advanced")}</button>
             {more.value && c.spec.params.filter((p: any) => show(p) && ["reverse", "start", "taper", "targets"].includes(p.name)).map((p: any) => <Field key={p.name} p={p} c={c} />)}
           </>}
-          {extrudeHelp(c) ?? (c.error && <div class="msg">{c.error}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>)}
+          {extrudeHelp(c) ?? (c.error && <div class="msg">{t(c.error)}{(() => { const m = /try (\w+) = (-?[\d.]+)/.exec(c.error); return m && c.spec.params.some((p: any) => p.name === m[1]) && <div><button class="btn pri" style={{ marginTop: "6px" }} onClick={() => C.change({ [m[1]]: +m[2] })}>{t("Apply")} {m[1]} = {m[2]}</button></div>; })()}</div>)}
           {c.warn?.map((w: string) => <div class="msg w">{w}</div>)}
         </div>
         <div class="foot"><button class="btn pri" disabled={!C.ready(c) || !!c.error} onClick={C.accept}>{t("OK")}</button><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button></div>

@@ -311,8 +311,14 @@ fn replace_body(st: &mut State, i: usize, shape: &Shape, id: &str) -> R<()> {
     Ok(())
 }
 
+pub(crate) const NO_INTERSECTION_SOLID: &str = "the extrusion does not overlap a target solid. Change the direction, distance, start or target bodies";
+
 /// Adds tool shapes to the model: as new bodies, or joined with, cut from, intersected with existing ones.
 fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, targets: &Value, warn: &mut Vec<String>) -> R<()> {
+    apply_solid(st, id, tools, op, targets, warn, false)
+}
+
+fn apply_solid(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, targets: &Value, warn: &mut Vec<String>, require_overlap: bool) -> R<()> {
     if tools.is_empty() {
         return Err("the feature makes no solid".into());
     }
@@ -386,6 +392,7 @@ fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, target
             let tg = if op == BoolOp::Intersect || explicit { cand } else { touching };
             let mut changed = false;
             let mut work: Vec<(usize, Shape)> = vec![];
+            let mut common_solid = false;
             for i in tg {
                 let s = &st.bodies[i].shape;
                 let v0 = s.props().volume;
@@ -396,10 +403,17 @@ fn apply(st: &mut State, id: &str, tools: Vec<Shape>, op: Option<BoolOp>, target
                     Shape::boolean(op, &[s.clone()], &[t], false)?
                 }
                 .with_names(id);
-                if (r.props().volume - v0).abs() > v0.abs() * 1e-9 + 1e-9 {
+                let v1 = r.props().volume;
+                if require_overlap && op == BoolOp::Intersect && v1 > 0.0 && r.solid_count() > 0 {
+                    common_solid = true;
+                }
+                if (v1 - v0).abs() > v0.abs() * 1e-9 + 1e-9 {
                     changed = true;
                     work.push((i, r));
                 }
+            }
+            if require_overlap && op == BoolOp::Intersect && !common_solid {
+                return Err(NO_INTERSECTION_SOLID.into());
             }
             if !changed {
                 return Err(if op == BoolOp::Cut { "the cut removes nothing: the tool does not reach any body. Check the direction ('reverse') and the plane, and whether the same cut was already made".into() } else { "the intersection changes nothing".into() });
@@ -872,7 +886,7 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                     keep
                 }
             };
-            apply(st, id, tools, op, &targets, &mut warn)?;
+            apply_solid(st, id, tools, op, &targets, &mut warn, p.flag("require_overlap"))?;
         }
         "revolve" => {
             let pr = profile(st, &p.raw("profile"), &p.raw("regions"), cx.scope, id)?;

@@ -212,6 +212,7 @@ fn feature_from(view: &tenon_core::doc::View, comp: &str, v: &Value) -> Result<F
         p.insert(k, x);
     }
     tenon_core::spec::validate(&ty, &p, false)?;
+    tools::guard_extrude_intersection(&ty, &mut p);
     Ok(Feature { id: old.as_ref().map_or("preview".into(), |f| f.id.clone()), comp: comp.into(), ty, name: "preview".into(), suppressed: false, pos: String::new(), p, ents: old.as_ref().map(|f| f.ents.clone()).unwrap_or_default(), cons: old.map(|f| f.cons.clone()).unwrap_or_default(), by: String::new() })
 }
 
