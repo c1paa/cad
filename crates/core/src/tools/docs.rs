@@ -527,7 +527,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "export_file", group: "documents",
-        doc: "Exports by extension: step iges brep stl 3mf obj glb; html (one-page viewer); svg pdf dxf (drawing sheet; with 'sketch' or 'face' the bare outline at real size). 3D geometry export is refused if the requested model is still computing or has a failed feature. Use doc_save to keep editable work.",
+        doc: "STEP IGES BREP STL 3MF OBJ GLB (blocks incomplete 3D). HTML viewer. SVG PDF DXF: drawings or true-size sketch/face outlines. Edit: doc_save.",
         props: r#"{"doc":null,"component":null,"path":{"type":"string","description":"output file"},"bodies":{"type":"array","items":{"type":"string"},"description":"only these bodies"},"quality":{"type":"number","description":"mesh fineness, default 2"},"hidden":{"type":"boolean","description":"include hidden bodies"},"sketch":{"type":"string","description":"sketch to export as outline"},"face":{"description":"flat face to export as outline"},"size":{"type":"string","description":"sheet size A4..A1"},"projection":{"type":"string","enum":["first","third"],"description":"drawing projection"},"note":{"type":"string","description":"text on the drawing"}}"#,
         required: &["path"], read: true, run: export_file,
     },
