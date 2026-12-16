@@ -55,6 +55,18 @@ void tn_jstr(std::string& o, const std::string& v) {
   }
   o += '"';
 }
+// An edge that lies inside one face and divides nothing: where a cylinder touches a flat face, joining leaves the line of
+// contact as a slit in that face. It is real geometry, but like a seam it is not an edge of the part, so it is not drawn.
+static bool lies_inside(const TopoDS_Edge& e, const TopoDS_Face& f) {
+  int n = 0;
+  for (TopExp_Explorer x(f, TopAbs_EDGE); x.More(); x.Next()) {
+    if (!x.Current().IsSame(e)) continue;
+    if (x.Current().Orientation() == TopAbs_INTERNAL || x.Current().Orientation() == TopAbs_EXTERNAL) return true;
+    n++;
+  }
+  return n > 1;
+}
+
 static void jvec(std::string& o, const gp_XYZ& p) {
   o += '['; tn_jnum(o, p.X()); o += ','; tn_jnum(o, p.Y()); o += ','; tn_jnum(o, p.Z()); o += ']';
 }
@@ -308,7 +320,7 @@ char* tn_topology(const TnShape* t, int with_edges) {
         if (dup) { seam = fs.size() == 1; continue; }
         fs.push_back(TopoDS::Face(it.Value()));
       }
-      if (fs.size() == 1 && BRep_Tool::IsClosed(e, fs[0])) seam = true;
+      if (fs.size() == 1 && (BRep_Tool::IsClosed(e, fs[0]) || lies_inside(e, fs[0]))) seam = true;
       const char* ty = "curve";
       if (c.GetType() == GeomAbs_Line) ty = "line";
       else if (c.GetType() == GeomAbs_Circle) ty = std::fabs(std::fabs(u1 - u0) - 2 * M_PI) < 1e-6 ? "circle" : "arc";
@@ -568,7 +580,7 @@ TnMesh* tn_mesh(const TnShape* t, double lin, double ang) {
       const ShapeList& l = anc.FindFromKey(e);
       if (!l.IsEmpty()) {
         const TopoDS_Face& f = TopoDS::Face(l.First());
-        if (BRep_Tool::IsClosed(e, f) && l.Extent() >= 1) {
+        if ((BRep_Tool::IsClosed(e, f) || lies_inside(e, f)) && l.Extent() >= 1) {
           bool one = true;
           for (ShapeList::Iterator it(l); it.More(); it.Next()) one &= it.Value().IsSame(f);
           if (one) done = true; // seam: not drawn

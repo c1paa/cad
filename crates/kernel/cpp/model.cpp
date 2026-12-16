@@ -16,6 +16,7 @@
 #include <BRepBuilderAPI_GTransform.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -842,6 +843,91 @@ TnShape* tn_fillet(const TnShape* t, const int* ei, const double* r1, const doub
   TN_CATCH(nullptr)
 }
 
+// A chamfer that runs over a hole of one of its faces: MakeChamfer cannot trim the hole, so the wedge is built as a prism
+// and joined (inner corner) or cut away (outer corner). Only for straight edges between flat faces, where the chamfer
+// stays inside the outer outline of both and a hole is what stands in the way. Null when the case is anything else.
+static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, double d1, double d2, const std::string& px) {
+  ShapeMap m; TopExp::MapShapes(in.s, TopAbs_EDGE, m);
+  AncMap anc; TopExp::MapShapesAndAncestors(in.s, TopAbs_EDGE, TopAbs_FACE, anc);
+  NameMap en; tn_edge_names(in, en);
+  struct Wedge { TopoDS_Shape s; TopoDS_Face slant; bool add; std::string name; };
+  std::vector<Wedge> wedges;
+  bool holed = false;
+  for (int i = 0; i < n; i++) {
+    const TopoDS_Edge& e = TopoDS::Edge(m(ei[i] + 1));
+    BRepAdaptor_Curve c(e);
+    const ShapeList& fl = anc.FindFromKey(e);
+    if (c.GetType() != GeomAbs_Line || fl.Extent() != 2) return nullptr;
+    gp_Pnt a = c.Value(c.FirstParameter()), b = c.Value(c.LastParameter()), mid((a.XYZ() + b.XYZ()) / 2);
+    gp_Vec t(a, b);
+    TopoDS_Face f[2] = { TopoDS::Face(fl.First()), TopoDS::Face(fl.Last()) };
+    gp_Vec nrm[2], u[2];
+    double d[2] = { d1, d2 > 0 ? d2 : d1 };
+    for (int k = 0; k < 2; k++) {
+      BRepAdaptor_Surface sf(f[k]);
+      if (sf.GetType() != GeomAbs_Plane) return nullptr;
+      gp_Pln pl = sf.Plane();
+      nrm[k] = gp_Vec(pl.XAxis().Direction().Crossed(pl.YAxis().Direction()));
+      if (f[k].Orientation() == TopAbs_REVERSED) nrm[k].Reverse();
+      u[k] = nrm[k].Crossed(t).Normalized();
+      BRepClass_FaceClassifier in_face(f[k], mid.Translated(u[k] * 1e-4), 1e-7);
+      if (in_face.State() != TopAbs_IN) u[k].Reverse();
+      TopoDS_Wire outer = BRepTools::OuterWire(f[k]);
+      double room = 0;
+      for (TopExp_Explorer w(f[k], TopAbs_WIRE); w.More(); w.Next())
+        for (TopExp_Explorer x(w.Current(), TopAbs_EDGE); x.More(); x.Next()) {
+          BRepAdaptor_Curve q(TopoDS::Edge(x.Current()));
+          for (int j = 0; j <= 32; j++) {
+            double h = gp_Vec(a, q.Value(q.FirstParameter() + (q.LastParameter() - q.FirstParameter()) * j / 32)).Dot(u[k]);
+            if (w.Current().IsSame(outer)) room = std::max(room, h);
+            else if (h < d[k] - 1e-7) holed = true;
+          }
+        }
+      if (room < d[k] - 1e-7) return nullptr;
+    }
+    gp_Pnt p1 = a.Translated(u[0] * d[0]), p2 = a.Translated(u[1] * d[1]);
+    BRepBuilderAPI_MakePolygon tri(a, p1, p2, true);
+    BRepPrimAPI_MakePrism prism(BRepBuilderAPI_MakeFace(tri.Wire(), true).Face(), t);
+    Wedge w;
+    w.s = prism.Shape();
+    w.add = u[1].Dot(nrm[0]) > 0;
+    w.name = en.IsBound(e) ? en.Find(e) : "?";
+    // the sloping face is the one whose normal is square to neither leg
+    for (TopExp_Explorer x(w.s, TopAbs_FACE); x.More(); x.Next()) {
+      BRepAdaptor_Surface sf(TopoDS::Face(x.Current()));
+      gp_Vec v(sf.Plane().Axis().Direction());
+      if (std::fabs(v.Dot(t.Normalized())) < 1e-6 && std::fabs(v.Dot(u[0])) > 1e-6 && std::fabs(v.Dot(u[1])) > 1e-6) w.slant = TopoDS::Face(x.Current());
+    }
+    if (w.slant.IsNull()) return nullptr;
+    wedges.push_back(w);
+  }
+  if (!holed) return nullptr;
+  std::unique_ptr<TnShape> r(new TnShape(in));
+  for (bool add : { true, false }) {
+    ShapeList la, lt;
+    la.Append(r->s);
+    for (auto& w : wedges) if (w.add == add) lt.Append(w.s);
+    if (lt.IsEmpty()) continue;
+    std::unique_ptr<BRepAlgoAPI_BooleanOperation> mk;
+    if (add) mk.reset(new BRepAlgoAPI_Fuse); else mk.reset(new BRepAlgoAPI_Cut);
+    mk->SetArguments(la); mk->SetTools(lt); mk->SetNonDestructive(true);
+    mk->Build();
+    if (!mk->IsDone() || mk->HasErrors()) return nullptr;
+    std::unique_ptr<TnShape> next(new TnShape);
+    next->s = mk->Shape();
+    ShapeMap al = alive_of(next->s);
+    carry(*r, *mk, al, next->names);
+    for (auto& w : wedges) {
+      if (w.add != add) continue;
+      const ShapeList& l = mk->Modified(w.slant);
+      if (l.IsEmpty() && al.Contains(w.slant)) bind_once(next->names, w.slant, px + ".c(" + w.name + ")");
+      for (ShapeList::Iterator it(l); it.More(); it.Next()) if (al.Contains(it.Value())) bind_once(next->names, it.Value(), px + ".c(" + w.name + ")");
+    }
+    r = std::move(next);
+  }
+  return unify(r.release(), true);
+}
+
 TnShape* tn_chamfer(const TnShape* t, const int* ei, int n, double d1, double d2, double angle, const char* prefix) {
   TN_TRY
   ShapeMap m; TopExp::MapShapes(t->s, TopAbs_EDGE, m);
@@ -856,8 +942,12 @@ TnShape* tn_chamfer(const TnShape* t, const int* ei, int n, double d1, double d2
     else if (d2 > 0 && std::fabs(d1 - d2) > 1e-12) mk.Add(d1, d2, e, f);
     else mk.Add(d1, e);
   }
-  mk.Build();
-  if (!mk.IsDone()) TN_FAIL("chamfer failed: the distance is too large for the neighbouring faces");
+  try { mk.Build(); } catch (const Standard_Failure&) {}
+  if (!mk.IsDone()) {
+    if (angle <= 0)
+      if (TnShape* w = chamfer_over_holes(*t, ei, n, d1, d2, prefix)) return finish(w, prefix);
+    TN_FAIL("chamfer failed: the distance is too large for the neighbouring faces");
+  }
   TnShape* r = new TnShape; r->s = mk.Shape();
   name_blend(mk, *t, *r, prefix, "c");
   return finish(r, prefix);
