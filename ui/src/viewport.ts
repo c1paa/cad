@@ -23,9 +23,16 @@ export interface Geo {
 interface Item { key: string; slot: string; comp: string; path: string; body: BodyInfo; xf: THREE.Matrix4; g: Geo; mesh: THREE.Mesh; back: THREE.Mesh | null; lines: THREE.Object3D; base: number; ebase: number }
 interface Flat { id: string; comp: string; path: string; sketch: any; group: THREE.Group; base: number; count: number; kind: "ent" | "region"; list: any[] }
 
-const PICK_V = `attribute float fid; uniform float base; varying vec3 vC;
-void main(){ float i = base + fid; vC = vec3(mod(i,256.), mod(floor(i/256.),256.), mod(floor(i/65536.),256.))/255.; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
-const PICK_F = `varying vec3 vC; void main(){ gl_FragColor = vec4(vC,1.); }`;
+// The clipping chunks are what lets a section cut the picking buffer too: without them hidden walls are picked.
+const PICK_V = `#include <clipping_planes_pars_vertex>
+attribute float fid; uniform float base; varying vec3 vC;
+void main(){ float i = base + fid; vC = vec3(mod(i,256.), mod(floor(i/256.),256.), mod(floor(i/65536.),256.))/255.; vec4 mvPosition = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*mvPosition;
+#include <clipping_planes_vertex>
+}`;
+const PICK_F = `#include <clipping_planes_pars_fragment>
+varying vec3 vC; void main(){
+#include <clipping_planes_fragment>
+  gl_FragColor = vec4(vC,1.); }`;
 
 const GRID_F = `varying vec2 p; uniform float step; uniform vec3 col; uniform float alpha; uniform vec2 c; uniform float rad;
 float g(float s){ vec2 q = p/s; vec2 d = fwidth(q); vec2 a = abs(fract(q-.5)-.5)/max(d,vec2(1e-6)); return 1.-min(min(a.x,a.y),1.); }
@@ -443,7 +450,7 @@ export class Viewport {
       const nf = g.faceStart.length - 1, ne = g.edgeStart.length - 1;
       const it: Item = { key: w.slot + w.body.mesh, slot: w.slot, comp: w.comp, path: w.path, body: w.body, xf: w.xf, g, mesh, back, lines, base, ebase: base + nf };
       if (w.pick) {
-        const pm = (b: number, off: boolean) => new THREE.ShaderMaterial({ vertexShader: PICK_V, fragmentShader: PICK_F, uniforms: { base: { value: b } }, side: THREE.DoubleSide, polygonOffset: off, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
+        const pm = (b: number, off: boolean) => new THREE.ShaderMaterial({ vertexShader: PICK_V, fragmentShader: PICK_F, uniforms: { base: { value: b } }, side: THREE.DoubleSide, clipping: true, polygonOffset: off, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
         if (!o.opts.wire) add(new THREE.Mesh(g.geo, pm(it.base, true)), this.pickScene);
         add(new THREE.LineSegments(g.edges, pm(it.ebase, false)), this.pickScene);
       }
@@ -684,7 +691,8 @@ export class Viewport {
         if (!i || i.t === "seam") return [];
         const r: Sel[] = [{ kind: "edge", ref: i.n, at: i.m, idx: e, info: i, ...b }, { kind: "body", ref: it.body.id, info: it.body, ...b }];
         for (const p of [i.a, i.b] as V3[]) {
-          const q = this.project(V(p).applyMatrix4(it.xf));
+          const at = V(p).applyMatrix4(it.xf), q = this.project(at);
+          if (this.clip && this.clip.distanceToPoint(at) < 0) continue;
           if (Math.hypot(q[0] - x, q[1] - y) < 8) {
             const v = t.verts.findIndex((v: any) => Math.hypot(v.p[0] - p[0], v.p[1] - p[1], v.p[2] - p[2]) < 1e-5);
             if (v >= 0 && t.verts[v].n) r.unshift({ kind: "vertex", ref: t.verts[v].n, at: t.verts[v].p, idx: v, info: t.verts[v], ...b });
@@ -709,7 +717,7 @@ export class Viewport {
 
   /** Whether all of a selected thing shows inside a screen rectangle: window selection keeps only these. */
   insideBox(s: Sel, x0: number, y0: number, x1: number, y1: number): boolean {
-    const v = new THREE.Vector3(), ok = (m: THREE.Matrix4, x: number, y: number, z: number) => { const [px, py] = this.project(v.set(x, y, z).applyMatrix4(m)); return px >= x0 && px <= x1 && py >= y0 && py <= y1; };
+    const v = new THREE.Vector3(), cut = s.kind !== "sketch" && s.kind !== "sketch_ent" && s.kind !== "region" ? this.clip : null, ok = (m: THREE.Matrix4, x: number, y: number, z: number) => { v.set(x, y, z).applyMatrix4(m); if (cut && cut.distanceToPoint(v) < 0) return true; const [px, py] = this.project(v); return px >= x0 && px <= x1 && py >= y0 && py <= y1; };
     const all = (m: THREE.Matrix4, p: ArrayLike<number>, from = 0, to = p.length / 3, step = 1) => { for (let i = from; i < to; i += step) if (!ok(m, p[3 * i], p[3 * i + 1], p[3 * i + 2])) return false; return true; };
     if (s.kind === "sketch" || s.kind === "sketch_ent" || s.kind === "region") {
       for (const f of this.fl.filter(f => f.id === s.ref.split(".")[0] && f.path === s.path)) {
@@ -783,7 +791,7 @@ export class Viewport {
     }
     this.invalidate();
   }
-  private hi(color: string, opacity: number) { return new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -0.5, side: THREE.DoubleSide, clippingPlanes: this.clip ? [this.clip] : [] }); }
+  private hi(color: string, opacity: number) { return new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -0.5, side: THREE.DoubleSide }); }
   private line(into: THREE.Group, p: number[], m: THREE.Matrix4, color: string, width: number) {
     if (p.length < 6) return;
     const g = new LineGeometry(); g.setPositions(p);
@@ -818,6 +826,8 @@ export class Viewport {
 
   setClip(f: Frame | null, flip = false) {
     this.clip = f ? new THREE.Plane(V(f.z).multiplyScalar(flip ? 1 : -1), V(f.o).dot(V(f.z)) * (flip ? -1 : 1)) : null;
+    // a face lying exactly in the plane would be cut pixel by pixel and show as noise: keep it whole
+    if (this.clip) this.clip.constant += 0.005;
     this.mats.clear();
   }
   setDark(d: boolean) { this.dark = d; this.mats.clear(); (this.grid.material as THREE.ShaderMaterial).uniforms.col.value.set(d ? 0x77808f : 0x7d8796); (this.grid.material as THREE.ShaderMaterial).uniforms.alpha.value = d ? 0.42 : 0.5; }
