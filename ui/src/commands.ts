@@ -58,10 +58,17 @@ function add(cur: any, p: any, s: Sel): any {
   return n.length ? n : null;
 }
 
+/** A feature lives in one part: geometry picked on another one takes the work there, as if it were activated first. */
+const GEOMETRY: Sel["kind"][] = ["face", "edge", "vertex", "body", "region", "sketch", "sketch_ent"];
+const elsewhere = (s: Sel | undefined, comp: string) => !!s && GEOMETRY.includes(s.kind) && s.comp !== comp;
+const enter = (s: Sel) => { S.active.value = { comp: s.comp, path: s.path }; };
+
 let stamp = 0;
 export async function startFeature(type: string, editing?: S.Feature, preset: any = {}) {
   await endCommand();
   const spec = S.app.value.feature_types.find((f: any) => f.type === type);
+  const held = S.sel.value.filter(s => GEOMETRY.includes(s.kind));
+  if (!editing && elsewhere(held[0], S.active.value.comp) && held.every(s => s.comp === held[0].comp && s.path === held[0].path)) enter(held[0]);
   const comp = editing?.component ?? S.active.value.comp;
   const values: any = { ...preset };
   if (editing) Object.assign(values, structuredClone(editing.params));
@@ -174,7 +181,8 @@ export async function endCommand() {
 
 // --- other commands
 export async function startSketch() {
-  const s = S.sel.value.find(s => frameOf(s) && s.comp === S.active.value.comp);
+  const s = S.sel.value.find(s => frameOf(s));
+  if (s && elsewhere(s, S.active.value.comp)) enter(s);
   await endCommand();
   if (s) return newSketch(s);
   S.cmd.value = { kind: "sketchplane", comp: S.active.value.comp };
@@ -296,7 +304,7 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
   const c = S.cmd.value;
   if (!c) return false;
   if (!s) return c.kind !== "measure" ? true : false;
-  if (c.kind === "sketchplane") { if (frameOf(s) && (s.comp === c.comp)) newSketch(s); return true; }
+  if (c.kind === "sketchplane") { if (frameOf(s)) { if (elsewhere(s, c.comp)) enter(s); if (s.comp === S.active.value.comp) newSketch(s); } return true; }
   if (c.kind === "measure") { const l = c.picks.some((p: Sel) => S.same(p, s)) ? c.picks.filter((p: Sel) => !S.same(p, s)) : [...c.picks.slice(-1), s]; measure(l); return true; }
   if (c.kind === "study") {
     if (s.kind !== "face" || !c.field) return true;
@@ -315,6 +323,11 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
     return true;
   }
   if (c.kind === "feature") {
+    if (elsewhere(s, c.comp)) {
+      if (c.editing || c.spec.params.some((p: any) => isPick(p) && c.values[p.name] != null)) { S.toast(t("That belongs to another part: a feature works inside one part")); return true; }
+      enter(s);
+      c.comp = s.comp; c.path = s.path; delete c.values.op; defaults(c);
+    }
     // a click on a region of a sketch always chooses the profile, even when no field is active (the whole sketch was filled in)
     const p = c.spec.params.find((p: any) => p.name === c.field) ?? (s.kind === "region" ? c.spec.params.find((p: any) => p.type === "profile") : undefined);
     if (p && p.name !== c.field && s.kind === "region") c.field = p.name;
