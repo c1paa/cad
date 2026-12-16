@@ -87,6 +87,8 @@ export const rollAt = signal<string | null>(null);
 export const hiddenItems = signal<Record<string, boolean>>({});
 export const opts = signal({ look: "", edges: true, wire: false, persp: false, grid: true, theme: localStorage.getItem("theme") || "dark", ctxbar: localStorage.getItem("ctxbar") !== "off" });
 export const section = signal<any>(null);
+/** the section cuts the view with its window closed as well, so that work goes on in the cut view */
+export const sectionPanel = signal(false);
 /** how far the parts of the assembly are pulled apart in the view; 0 is assembled */
 export const explode = signal(0);
 /** a kept exploded view being played: its name and how many steps in, fractions part way */

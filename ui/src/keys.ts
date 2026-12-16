@@ -19,15 +19,15 @@ const LAYOUTS: Record<Layout, Record<string, string>> = {
 // --- the mouse: which button turns, moves and zooms the view, as in the program people come from
 export type Mouse = "tenon" | "fusion" | "onshape" | "solidworks";
 export const mouse = signal<Mouse>(load("mouse", "tenon"));
-/** two fingers on a trackpad turn the view instead of moving it (Shift swaps) */
-export const padOrbit = signal<boolean>(load("pad.orbit", true));
+/** two fingers on a trackpad turn the view instead of moving it (Shift swaps); the key changed with the default (decisions/0067) */
+export const padOrbit = signal<boolean>(load("pad.turn", false));
 export function setMouse(m: Mouse) { mouse.value = m; localStorage.setItem("mouse", JSON.stringify(m)); }
-export function setPadOrbit(on: boolean) { padOrbit.value = on; localStorage.setItem("pad.orbit", JSON.stringify(on)); }
+export function setPadOrbit(on: boolean) { padOrbit.value = on; localStorage.setItem("pad.turn", JSON.stringify(on)); }
 /** select: a part under the pointer is dragged along its joints, empty space draws a selection box */
 export type Drag = "orbit" | "pan" | "zoom" | "box" | "select" | null;
 /** How to turn and move the view with the current mouse scheme, for a hint to people who drag with the left button. */
 export function navHint(m: Mouse): string {
-  return { tenon: "Turn the view with the right mouse button, move it with the middle one or two fingers on a trackpad. Change this in Settings.",
+  return { tenon: "Turn the view with the right mouse button or Shift and two fingers on a trackpad, move it with the middle button or two fingers. Change this in Settings.",
     onshape: "Turn the view with the right mouse button, move it with Ctrl + right or the middle one. Change this in Settings.",
     fusion: "Turn the view with Shift + middle mouse button, move it with the middle one. Change this in Settings.",
     solidworks: "Turn the view with the middle mouse button, move it with Ctrl + middle. Change this in Settings." }[m];
@@ -47,7 +47,7 @@ export function dragMode(m: Mouse, button: number, k: { shift: boolean; ctrl: bo
   }
 }
 export const MOUSE_HELP: Record<Mouse, [string, string][]> = {
-  tenon: [["Right drag, two fingers", "Turn"], ["Middle drag, Shift+right", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
+  tenon: [["Right drag, Shift+two fingers", "Turn"], ["Middle drag, Shift+right, two fingers", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
   fusion: [["Shift+middle drag", "Turn"], ["Middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
   onshape: [["Right drag", "Turn"], ["Ctrl+right, middle drag", "Move view"], ["Wheel, pinch", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
   solidworks: [["Middle drag", "Turn"], ["Ctrl+middle drag", "Move view"], ["Shift+middle drag, wheel", "Zoom"], ["Left drag", "Select in a box"], ["Left drag on a part", "Move it along its joints"], ["Middle double-click", "Centre the view there"]],
