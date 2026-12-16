@@ -269,11 +269,40 @@ export function linkedPath(file: string): string {
   for (const x of file.split("/")) x === ".." ? parts.pop() : x !== "." && parts.push(x);
   return parts.join("/");
 }
-/** Take a component out into its own document, open it there. */
+/** Take a component out into its own document, open it there. The part's file goes next to the assembly, so the
+ * assembly has to be saved first (decisions/0065). */
 export async function separate(comp: string) {
+  if (!doc.value?.file) {
+    if (!(await confirmAsk(t("The part gets a file of its own next to the assembly. Save the assembly first."), t("Open as separate part"), t("Save as")))) return;
+    await saveAs();
+    await refresh();
+    if (!doc.value?.file) return;
+  }
   const r = await run("component_link", { action: "extract", component: comp });
   if (!r) return;
   await loadState();
   show(r.document);
   toast(t("The part is a document of its own now; the assembly follows its changes"));
+}
+/** The document of a linked part, in its own tab: the open one, or opened from its file. */
+export async function openLinked(l: { file: string; doc: string }) {
+  if (docs.value.some(d => d.id === l.doc)) show(l.doc);
+  else await openPath(linkedPath(l.file));
+}
+/** Bodies built in a component go into a new part with their history (decisions/0064). Without bodies: all of them. */
+export async function splitBodies(comp: string, bodies?: string[]) {
+  const r = await run("component_split", { component: comp, ...(bodies?.length ? { bodies } : {}) });
+  if (!r) return;
+  await refresh();
+  sel.value = [{ kind: "instance", ref: r.instance, comp: r.component, path: r.instance }];
+  const notes = [...(r.fixed_planes ?? []), ...(r.notes ?? [])];
+  toast(t("Moved to part") + " " + r.name + (notes.length ? ". " + notes.join("; ") : ""));
+}
+
+/** The colour picker of the window: swatches, a code and the system picker (decisions/0066). */
+export const colorPick = signal<{ x: number; y: number; cur: string; set: (v: string) => void } | null>(null);
+let lastXY = { x: 240, y: 200 };
+if (typeof window !== "undefined") window.addEventListener("pointerdown", e => { lastXY = { x: e.clientX, y: e.clientY }; }, true);
+export function pickColor(cur: string, set: (v: string) => void) {
+  colorPick.value = { x: lastXY.x, y: lastXY.y, cur: cur || "#8899aa", set };
 }

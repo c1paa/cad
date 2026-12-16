@@ -456,3 +456,15 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 @media (max-width: 600px) {
   #sidebar-model.browser, .browser.rail-panel { width: min(230px, calc(100% - 12px)); }
 }
+/* the colour picker of the window (decisions/0066) */
+.colourpop { padding: 8px; width: 232px; min-width: 0; }
+.colourpop .swatches { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+.colourpop .swatches .sw { width: 18px; height: 18px; padding: 0; border-radius: 4px; border: 1px solid var(--line); }
+.colourpop .swatches .sw.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.colourpop .swatches .sw:hover { transform: scale(1.12); background-blend-mode: normal; }
+.colourpop .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.colourpop .row button { width: auto; height: 26px; padding: 0 10px; }
+.colourpop input[type=color] { width: 30px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; flex: none; }
+.colourpop input.code { flex: 1; min-width: 0; height: 26px; font: 12px ui-monospace, monospace; }
+.colourpop .auto { margin-top: 6px; height: 26px; color: var(--dim); }
+.linkbar { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 6px 8px 6px 14px; z-index: 6; white-space: nowrap; }
