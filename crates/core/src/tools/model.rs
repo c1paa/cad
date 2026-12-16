@@ -157,6 +157,10 @@ fn next_pos(c: &Component, after: Option<&str>) -> R<String> {
 }
 
 fn new_feature(s: &crate::doc::Store, c: &Component, ty: &str, a: &Value, by: &str) -> R<(String, Sets)> {
+    if c.link.is_object() {
+        // its features come from the other document: one added here would never show
+        return Err(format!("'{}' lives in its own document ({}): add the feature there with doc '{}', or bring the part back with component_link {{action: embed}}", c.name, c.link["file"].as_str().unwrap_or(""), c.link["doc"].as_str().unwrap_or("")));
+    }
     let id = s.new_id("f", &[]);
     let taken: Vec<&str> = c.features.iter().map(|f| f.name.as_str()).collect();
     let name = match a["name"].as_str().filter(|n| !n.is_empty()) {
