@@ -467,7 +467,7 @@ fn split(c: &Cx, a: &Value) -> R<Reply> {
 
 pub static TOOLS: &[Tool] = &[Tool {
     name: "component_split", group: "assembly",
-    doc: "Takes bodies built in a component (default: right in the document) into a new part, with the sketches and features that make them, so that the part has its own editable history. The part is placed and grounded where the bodies were; joints and measurements that used them follow. A sketch or plane that what stays still needs is copied; a sketch on a face of a body on the other side keeps its place on a fixed plane. Without 'bodies', everything built there goes. One undo reverts it.",
-    props: r#"{"doc":null,"component":{"type":"string","description":"where the bodies are now; default root"},"bodies":{"type":"array","items":{"type":"string"},"description":"body ids or names to take out; default all"},"name":{"type":"string","description":"name of the new part; default the body's name"}}"#,
+    doc: "Moves bodies (default all) of a component (default root) with the features making them into a new part, grounded in place, history editable. One undo.",
+    props: r#"{"doc":null,"component":null,"bodies":{"type":"array","items":{"type":"string"},"description":"ids or names"},"name":{"type":"string","description":"of the part"}}"#,
     required: &[], read: false, run: split,
 }];

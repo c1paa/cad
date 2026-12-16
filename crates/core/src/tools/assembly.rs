@@ -878,7 +878,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "component_edit", group: "assembly", doc: "Renames a component, sets colour, material or note, names or hides its bodies, or deletes it with all its instances.",
-        props: r##"{"doc":null,"component":null,"name":{"type":"string","description":"new name"},"color":{"type":"string","description":"#rrggbb for all its bodies (clears their own colours), empty for automatic"},"material":{"type":"string","description":"material or density"},"note":{"type":"string","description":"purpose or requirements"},"bodies":{"type":"object","description":"{body id: {name, color, hidden}}","additionalProperties":true},"delete":{"type":"boolean","description":"delete the component"}}"##,
+        props: r##"{"doc":null,"component":null,"name":{"type":"string","description":"new name"},"color":{"type":"string","description":"#rrggbb, also over body colours; empty for automatic"},"material":{"type":"string","description":"material or density"},"note":{"type":"string","description":"purpose or requirements"},"bodies":{"type":"object","description":"{body id: {name, color, hidden}}","additionalProperties":true},"delete":{"type":"boolean","description":"delete the component"}}"##,
         required: &[], read: false, run: component_edit,
     },
     Tool {

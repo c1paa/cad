@@ -14,7 +14,7 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 /// Tool groups. A client asks for some of them with a profile; the others stay one step away behind `more`.
 pub const PROFILES: &[(&str, &[&str])] = &[
     ("model", &["guide", "doc_list", "doc_new", "doc_open", "params_set", "describe", "sketch", "feature_types", "feature_add", "feature_edit", "feature_delete", "find_geometry", "measure", "check", "require", "query", "undo", "batch", "script", "export_file"]),
-    ("assembly", &["component_add", "component_edit", "component_claim", "component_link", "instance_add", "instance_edit", "instance_drag", "joint_add", "joint_edit", "configure", "variables", "reference", "bom", "doc_overview", "motion"]),
+    ("assembly", &["component_add", "component_edit", "component_claim", "component_link", "component_split", "instance_add", "instance_edit", "instance_drag", "joint_add", "joint_edit", "configure", "variables", "reference", "bom", "doc_overview", "motion"]),
     ("sketch", &["sketch_edit", "sketch_get"]),
     ("render", &["render", "animation", "explode", "media_save"]),
     ("sheet", &["flat_pattern"]),
@@ -389,6 +389,7 @@ mod tests {
         assert!(model < 17_500, "the model profile grew to {model} characters");
         let both = size(&["model", "assembly"]);
         assert!(both < 35_000, "model and assembly grew to {both} characters");
-        let n = serde_json::to_string(&all_tools()).unwrap().len(); assert!(n < 60_000, "all tools: {n}");
+        // 61 000 since component_split (decisions/0064)
+        let n = serde_json::to_string(&all_tools()).unwrap().len(); assert!(n < 61_000, "all tools: {n}");
     }
 }
