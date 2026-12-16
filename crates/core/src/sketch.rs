@@ -1073,6 +1073,30 @@ fn measure(b: &B, v: &Value, o: &[String]) -> Option<f64> {
     }
 }
 
+/// A negative distance typed into a dimension means "on the other side". The size is stored positive, as everywhere, and
+/// marked so that this one solution puts the geometry across; the mark is not stored (`drop_flips`).
+pub fn turn_negative(cons: &mut Items, ids: &[String], scope: &Scope) {
+    for (id, c) in cons.iter_mut() {
+        if !ids.contains(id) || !matches!(c["type"].as_str(), Some("distance" | "distance_x" | "distance_y")) || c["driven"] == true {
+            continue;
+        }
+        let Some(d) = scope.num(&c["value"]).ok().filter(|d| *d < 0.0) else { continue };
+        c["value"] = match c["value"].as_str() {
+            None => json!(-d),
+            // "-7" and "-gap" lose their minus; anything else is negated as a whole
+            Some(x) => match x.trim().strip_prefix('-').map(str::trim).filter(|r| scope.num(&json!(r)).is_ok_and(|v| (v + d).abs() < 1e-9)) {
+                Some(r) => json!(r),
+                None => json!(format!("-({})", x.trim())),
+            },
+        };
+        c["flip"] = json!(true);
+    }
+}
+
+pub fn drop_flips(cons: &mut Items) {
+    cons.iter_mut().for_each(|(_, c)| drop(c.as_object_mut().and_then(|o| o.shift_remove("flip"))));
+}
+
 /// Adds the equations of one constraint. Returns the angle branch when it had to be chosen.
 fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt, String)], val: &mut Option<f64>) -> Result<Option<i64>, String> {
     let ty = v["type"].as_str().ok_or("the constraint has no type")?;
@@ -1097,6 +1121,9 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                 Ok((b.pt(&o[0])?, b.pt(&o[1])?))
             }
         };
+        // a negative value was just typed (`turn_negative`): solve for the other side of where the geometry is now
+        let flip = v["flip"] == true;
+        let side_sign = if flip { -1.0 } else { 1.0 };
         match ty {
             "distance" => {
                 if d < 0.0 {
@@ -1110,11 +1137,15 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
                         _ => (b.pt(&o[0])?, b.line(&o[1])?),
                     };
                     let s = sg(side(b, p, l));
-                    b.s.add(Res::DistLine(p, l.0, l.1, s * d), i);
+                    b.s.add(Res::DistLine(p, l.0, l.1, side_sign * s * d), i);
                 } else {
                     let (p, q) = two(b)?;
                     if d < 1e-9 {
                         return Err("zero distance: use 'coincident'".into());
+                    }
+                    // a length between two points has no sign: start the solution from the mirrored point
+                    if flip {
+                        b.s.mirror(p, q);
                     }
                     b.s.add(Res::Dist(p, q, d), i);
                 }
@@ -1122,7 +1153,7 @@ fn equations(b: &mut B, v: &Value, o: &[String], i: usize, on_circle: &[(Pt, Pt,
             "distance_x" | "distance_y" => {
                 let (p, q) = two(b)?;
                 let k = (ty == "distance_y") as usize;
-                let s = sg(b.s.pt(q)[k] - b.s.pt(p)[k]);
+                let s = side_sign * sg(b.s.pt(q)[k] - b.s.pt(p)[k]);
                 b.s.add(if k == 0 { Res::DistX(p, q, s * d.abs()) } else { Res::DistY(p, q, s * d.abs()) }, i);
             }
             "radius" | "diameter" => {
