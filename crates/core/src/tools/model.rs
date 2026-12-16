@@ -4,7 +4,7 @@ use crate::doc::{between, Feature, Tx};
 use crate::engine::Sets;
 use crate::feature::{sketch_ext, sketch_frame};
 use crate::geo::State;
-use crate::sketch::{solve, Items, Maker, Solved};
+use crate::sketch::{drop_flips, solve, turn_negative, Items, Maker, Solved};
 use crate::sketch_check::{analyse, default_tol, fixes, no_region_message};
 use crate::spec;
 use tenon_kernel::Shape;
@@ -478,6 +478,9 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
             m.trim(x["entity"].as_str().unwrap_or(""), [p[0].as_f64().unwrap_or(0.0), p[1].as_f64().unwrap_or(0.0)])?;
         }
         let mut cids = add_constraints(&mut m, &a["constrain"])?;
+        let mut typed = cids.clone();
+        typed.extend(a["set"].as_object().into_iter().flatten().filter(|(_, ch)| !ch["value"].is_null()).map(|(id, _)| id.clone()));
+        turn_negative(&mut m.cons, &typed, &sc);
         // coincident for ends that almost meet, horizontal or vertical for lines almost along an axis;
         // each is kept only when the sketch still solves without new problems
         let (mut fixed, mut unfixed): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
@@ -534,6 +537,7 @@ fn sketch_edit(c: &Cx, a: &Value) -> R<Reply> {
         if !r.solved && a["force"].as_bool() != Some(true) {
             return Err(format!("the change was not made, the sketch could not be solved: {}", r.errors.join("; ")));
         }
+        drop_flips(&mut m.cons);
         for (k, _) in f.ents.iter().filter(|x| !m.ents.iter().any(|y| y.0 == x.0)) {
             sets.push(set(&f.id, &format!("e.{k}"), Value::Null));
         }

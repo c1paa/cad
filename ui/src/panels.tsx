@@ -161,7 +161,9 @@ async function recognize() {
   if (r) S.dialog.value = { kind: "text", title: t("Recognize Features"), lines: [r.summary, ...(r.notes ?? [])].filter(Boolean) };
 }
 export function toggleSection() {
-  if (S.section.value) { S.section.value = null; return; }
+  // a section left on with its window closed: the button brings the window back, a second press turns the section off
+  if (S.section.value) { if (S.sectionPanel.value) S.section.value = null; S.sectionPanel.value = !S.sectionPanel.value; return; }
+  S.sectionPanel.value = true;
   const s = S.sel.value.map(C.frameOf).find(Boolean);
   const b = C.vp.value!.box, c = b.isEmpty() ? new THREE.Vector3() : b.getCenter(new THREE.Vector3());
   S.section.value = { f: s ?? { o: [c.x, c.y, c.z], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] }, off: 0, flip: false };
@@ -1157,12 +1159,15 @@ export function JointPanel() {
 }
 export function SectionPanel() {
   const s = S.section.value;
-  if (!s || S.cmd.value) return null;
+  if (!s || !S.sectionPanel.value || S.cmd.value) return null;
+  const keep = () => (S.sectionPanel.value = false);
   const b = C.vp.value!.box, m = b.isEmpty() ? 50 : b.getSize(new THREE.Vector3()).length() / 2, set = (x: any) => (S.section.value = { ...s, ...x });
-  return <div class="pane dlg"><div class="hd"><Icon n="section" size={17} />{t("Section")}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={toggleSection}><Icon n="close" size={13} /></button></div><div class="body">
+  return <div class="pane dlg"><div class="hd"><Icon n="section" size={17} />{t("Section")}<span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Close")} onClick={keep}><Icon n="close" size={13} /></button></div><div class="body">
     <div class="row">{([["XY", [0, 0, 1], [1, 0, 0], [0, 1, 0]], ["XZ", [0, -1, 0], [1, 0, 0], [0, 0, 1]], ["YZ", [1, 0, 0], [0, 1, 0], [0, 0, 1]]] as any[]).map(([n, z, x, y]) => <button class="btn grow" onClick={() => set({ f: { ...s.f, z, x, y } })}>{n}</button>)}</div>
     <input type="range" min={-m} max={m} step={m / 200} value={s.off} onInput={e => set({ off: +e.currentTarget.value })} />
     <button class="btn" onClick={() => set({ flip: !s.flip })}>{t("Flip")}</button>
+    <button class="btn" onClick={keep}>{t("Keep and continue")}</button>
+    <button class="btn" onClick={() => (S.section.value = null)}>{t("Turn off section")}</button>
   </div></div>;
 }
 

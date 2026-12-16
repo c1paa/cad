@@ -2453,3 +2453,54 @@ fn part_colour_wins_over_body_colours() {
     let e = a.err("feature_add", json!({"doc": d, "component": "Box", "type": "box", "params": {"size": [1, 1, 1]}}));
     assert!(e.contains("lives in its own document") && e.contains(r["document"].as_str().unwrap()), "{e}");
 }
+
+#[test]
+fn a_negative_dimension_puts_the_geometry_on_the_other_side() {
+    let a = A::new("negative-dims");
+    a.ok("doc_new", json!({"name": "d"}));
+    let s = a.ok("sketch", json!({"name": "S", "plane": "XY", "shapes": [{"type": "circle", "center": [7, 7], "d": 5}]}));
+    let id = s["id"].clone();
+    let get = || a.ok("sketch_get", json!({"sketch": "S"}));
+    let dim = |ty: &str| get()["constraints"].as_object().unwrap().iter().find(|c| c.1["type"] == ty).map(|c| (c.0.clone(), c.1.clone())).unwrap();
+    let centre = || get()["entities"]["e1"]["c"].clone();
+    for (ty, k) in [("distance_x", 0), ("distance_y", 1)] {
+        let (c, _) = dim(ty);
+        a.ok("sketch_edit", json!({"sketch": id, "set": {c.clone(): {"value": "-7"}}}));
+        near(&centre()[k], -7.0);
+        let v = dim(ty).1;
+        assert!(v["value"] == "7" && v["flip"].is_null(), "{v}");
+        // the same again comes back, and an ordinary value stays on the side it is on
+        a.ok("sketch_edit", json!({"sketch": id, "set": {c.clone(): {"value": -9}}}));
+        near(&centre()[k], 9.0);
+        a.ok("sketch_edit", json!({"sketch": id, "set": {c: {"value": 3}}}));
+        near(&centre()[k], 3.0);
+    }
+    // a new dimension typed negative, and one between two points, which has no axis to take a side on
+    a.ok("sketch_edit", json!({"sketch": id, "add": [{"type": "point", "at": [13, 3]}]}));
+    let p = get()["entities"].as_object().unwrap().iter().find(|e| e.1["type"] == "point").unwrap().0.clone();
+    let pins: Vec<String> = get()["constraints"].as_object().unwrap().iter().filter(|c| c.1["of"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().starts_with(&p))).map(|c| c.0.clone()).collect();
+    a.ok("sketch_edit", json!({"sketch": id, "remove": pins, "constrain": [{"type": "distance", "of": ["e1.c", p], "value": -10}]}));
+    let at = get()["entities"][&p].clone();
+    assert!(at.to_string().contains("-7"), "the point went to the other side of the centre: {at}");
+}
+
+/// A boss standing in the corner of a shelled box, touching both outer walls, with a hole 0.5 mm from the inner ones.
+#[test]
+fn a_boss_in_a_corner_leaves_no_line_and_takes_a_chamfer_over_its_hole() {
+    let a = A::new("corner-boss");
+    let d = a.ok("doc_new", json!({"name": "d"}));
+    let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [60, 40, 30], "at": [30, 20, 0]}}));
+    let b = b["id"].as_str().unwrap();
+    a.ok("feature_add", json!({"type": "shell", "params": {"open": [format!("{b}.top")], "t": 4}}));
+    let k = a.ok("sketch", json!({"plane": "XY", "offset": 30, "shapes": [{"type": "circle", "center": [7, 7], "d": 14}, {"type": "circle", "center": [7, 7], "d": 5}]}));
+    let boss = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": k["id"], "distance": 10, "reverse": true, "op": "join"}}));
+    let boss = boss["id"].as_str().unwrap();
+    let topo = || a.e.doc(d["doc"].as_str().unwrap()).unwrap().snap().result("root").unwrap().state.topo(0);
+    let lines: Vec<_> = topo().edges.iter().filter(|e| e.faces.len() == 1 && e.kind != "seam").map(|e| (e.name.clone(), e.mid)).collect();
+    assert!(lines.is_empty(), "lines that divide nothing: {lines:?}");
+
+    let edge = topo().edges.iter().find(|e| e.name.contains("front)|") && e.name.ends_with(&format!("{boss}.end"))).unwrap().name.clone();
+    let c = a.ok("feature_add", json!({"type": "chamfer", "params": {"edges": [edge.clone()], "d": 1}}));
+    assert_eq!(c["state"], "ok", "{c}");
+    assert!(c["new_faces"].as_array().unwrap().iter().any(|f| f["ref"].as_str().unwrap().ends_with(&format!(".c({edge})"))), "{c}");
+}

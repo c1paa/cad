@@ -323,6 +323,17 @@ impl System {
         self.var(p[1]);
         i
     }
+    /// Moves the starting position of `q` to the other side of `p`, or of `p` when `q` is held.
+    pub fn mirror(&mut self, p: Pt, q: Pt) {
+        for k in 0..2 {
+            let (a, b) = (self.root(p + k), self.root(q + k));
+            if !self.fixed[b] {
+                self.x[b] = 2.0 * self.x[a] - self.x[b];
+            } else if !self.fixed[a] {
+                self.x[a] = 2.0 * self.x[b] - self.x[a];
+            }
+        }
+    }
     pub fn fix(&mut self, v: usize) {
         let r = self.root(v);
         self.fixed[r] = true;
