@@ -2336,3 +2336,120 @@ fn a_pattern_says_which_positions_cut_nothing() {
     assert!(t.contains("did not rebuild") && !t.contains("Use 'bodies' instead"), "{t}");
 }
 
+
+/// Bodies built right in the document go into a part of their own with the history that makes them (decisions/0064).
+#[test]
+fn bodies_go_into_a_part_with_their_history() {
+    let a = A::new("split");
+    let d = a.ok("doc_new", json!({"name": "Desk"}))["doc"].as_str().unwrap().to_string();
+    let vol = |c: &str| a.ok("measure", json!({"component": c}))["volume_mm3"].as_f64().unwrap();
+    let snap = || a.e.doc(&d).unwrap().snap();
+    let base = a.ok("feature_add", json!({"name": "Base", "type": "box", "params": {"size": [60, 40, 10]}}))["id"].as_str().unwrap().to_string();
+    // a peg on top of the base, as a body of its own, and a fillet on its end
+    let sk = a.ok("sketch", json!({"name": "Peg sketch", "plane": format!("{base}.top"), "shapes": [{"type": "circle", "center": [10, 5], "d": 10}]}))["id"].as_str().unwrap().to_string();
+    let peg = a.ok("feature_add", json!({"name": "Peg", "type": "extrude", "params": {"profile": sk, "distance": 20, "op": "new"}}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"name": "Round", "type": "fillet", "params": {"edges": {"of": format!("{peg}.end")}, "r": 1}}));
+    // one sketch with two holes, used by a cut through both bodies
+    let holes = a.ok("sketch", json!({"name": "Holes", "plane": "XY", "shapes": [{"type": "circle", "center": [-20, 0], "d": 4}, {"type": "circle", "center": [10, 5], "d": 2}]}))["id"].as_str().unwrap().to_string();
+    a.ok("feature_add", json!({"name": "Drill", "type": "extrude", "params": {"profile": holes, "distance": 100, "start": -50, "op": "cut"}}));
+    a.ok("component_edit", json!({"bodies": {format!("{peg}/1"): {"name": "Peg body", "color": "#ff0000"}}}));
+    a.ok("measure", json!({"keep": "peg_end", "kind": "area", "a": format!("{peg}.end")}));
+    // a cap stands on the peg's end by a joint
+    a.ok("component_add", json!({"name": "Cap"}));
+    a.ok("feature_add", json!({"component": "Cap", "type": "box", "params": {"size": [8, 8, 2]}}));
+    a.ok("joint_add", json!({"a": {"ref": format!("{peg}.end")}, "b": {"on": "Cap", "ref": "origin"}}));
+    let all = vol("");
+    let peg_vol = snap().result("root").unwrap().state.bodies.iter().find(|b| b.id == format!("{peg}/1")).unwrap().shape.props().volume;
+    let cap_at = |s: &tenon_core::engine::Snap| { let i = s.view.comps["root"].instances.iter().find(|i| i.name == "Cap").unwrap().id.clone(); s.placed["root"].xf[&i].0 };
+    let cap0 = cap_at(&snap());
+    let log0 = snap().view.comps["root"].features.len();
+
+    // something that stays needs the peg: refused, nothing changes
+    let e = a.err("component_split", json!({"bodies": ["nope"]}));
+    assert!(e.contains("no body 'nope'") && e.contains("Peg body"), "{e}");
+
+    let r = a.ok("component_split", json!({"bodies": ["Peg body"], "name": "Peg"}));
+    let part = r["component"].as_str().unwrap().to_string();
+    let s = snap();
+    let pf: Vec<&str> = s.view.comps[&part].features.iter().map(|f| f.name.as_str()).collect();
+    let rf: Vec<&str> = s.view.comps["root"].features.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(pf, ["Peg sketch", "Peg", "Round", "Holes", "Drill"], "{r}");
+    assert_eq!(rf, ["Base", "Holes", "Drill"], "{r}");
+    assert!(r["copied"].to_string().contains("Holes") && r["copied"].to_string().contains("Drill"), "{r}");
+    assert!(r["fixed_planes"].to_string().contains("Peg sketch"), "{r}");
+    // the peg is where it was, as large as it was, with its name and colour; the base lost only the peg
+    let pb = &s.result(&part).unwrap().state.bodies;
+    assert_eq!(pb.len(), 1);
+    assert!((pb[0].shape.props().volume - peg_vol).abs() < 1e-6 * peg_vol);
+    assert!((vol("") - all).abs() < 1e-6 * all, "the document holds the same material");
+    assert_eq!(s.result("root").unwrap().state.bodies.len(), 1);
+    assert_eq!(s.view.comps[&part].bodies[&pb[0].id]["name"], "Peg body");
+    assert_eq!(tenon_core::export::body_color(&s, &part, &pb[0].id), [255, 0, 0]);
+    let inst = s.view.comps["root"].instances.iter().find(|i| i.comp == part).unwrap();
+    assert!(inst.fixed && inst.at == [0.0; 3] && inst.rot == [0.0; 3]);
+    // the joint holds the peg in the part, the cap does not move; the measurement went along
+    let j = &s.view.comps["root"].joints[0];
+    assert_eq!(j.p["a"]["on"], inst.id.as_str(), "{:?}", j.p);
+    let cap1 = cap_at(&s);
+    assert!(cap0.iter().zip(cap1.iter()).all(|(x, y)| (x - y).abs() < 1e-6), "{cap0:?} {cap1:?}");
+    assert!(s.view.comps[&part].measures.iter().any(|m| m["name"] == "peg_end"));
+    // the history in the part stays editable
+    a.ok("feature_edit", json!({"feature": "Peg", "params": {"distance": 30}}));
+    assert!(snap().result(&part).unwrap().state.bodies[0].shape.props().volume > peg_vol);
+    a.ok("undo", json!({}));
+    // one undo brings everything back
+    a.ok("undo", json!({}));
+    let s = snap();
+    assert!(!s.view.comps.contains_key(&part));
+    assert_eq!(s.view.comps["root"].features.len(), log0);
+    assert_eq!(s.result("root").unwrap().state.bodies.len(), 2);
+
+    // the base goes, the peg stays: the peg's sketch keeps its place on a fixed plane
+    let r = a.ok("component_split", json!({"bodies": [format!("{base}/1")]}));
+    assert!(r["fixed_planes"].to_string().contains("Peg sketch"), "{r}");
+    let s = snap();
+    assert_eq!(s.result("root").unwrap().state.bodies.len(), 1);
+    assert!((s.result("root").unwrap().state.bodies[0].shape.props().volume - peg_vol).abs() < 1e-6 * peg_vol);
+    a.ok("feature_edit", json!({"feature": "Peg", "component": "root", "params": {"distance": 25}}));
+    assert!(snap().result("root").unwrap().status.iter().all(|x| x.state != "error"));
+    a.ok("undo", json!({}));
+    a.ok("undo", json!({}));
+    assert_eq!(snap().result("root").unwrap().state.bodies.len(), 2);
+
+    // without bodies everything built in the document goes
+    let r = a.ok("component_split", json!({}));
+    let part = r["component"].as_str().unwrap().to_string();
+    let s = snap();
+    assert!(s.view.comps["root"].features.is_empty(), "{r}");
+    assert_eq!(s.result(&part).unwrap().state.bodies.len(), 2);
+    assert!((vol("") - all).abs() < 1e-6 * all);
+    let cap2 = cap_at(&s);
+    assert!(cap0.iter().zip(cap2.iter()).all(|(x, y)| (x - y).abs() < 1e-6));
+    assert!(a.err("component_split", json!({})).contains("no bodies"));
+}
+
+/// The colour of a part shows on all its bodies; a linked part refuses features that would never show.
+#[test]
+fn part_colour_wins_over_body_colours() {
+    let a = A::new("colour");
+    let d = a.ok("doc_new", json!({"name": "Paint"}))["doc"].as_str().unwrap().to_string();
+    a.ok("component_add", json!({"name": "Box"}));
+    let f = a.ok("feature_add", json!({"component": "Box", "type": "box", "params": {"size": [10, 10, 10]}}))["id"].as_str().unwrap().to_string();
+    let b = format!("{f}/1");
+    a.ok("component_edit", json!({"component": "Box", "bodies": {&b: {"color": "#00ff00", "name": "Cube"}}}));
+    let s = a.e.doc(&d).unwrap().snap();
+    let c = s.view.comp("Box").unwrap().id.clone();
+    assert_eq!(tenon_core::export::body_color(&s, &c, &b), [0, 255, 0]);
+    a.ok("component_edit", json!({"component": "Box", "color": "#0000ff"}));
+    let s = a.e.doc(&d).unwrap().snap();
+    assert_eq!(tenon_core::export::body_color(&s, &c, &b), [0, 0, 255]);
+    assert_eq!(s.view.comps[&c].bodies[&b]["name"], "Cube", "the name stays");
+    // a body colour given in the same call stays
+    a.ok("component_edit", json!({"component": "Box", "color": "#0000ff", "bodies": {&b: {"color": "#ff0000"}}}));
+    assert_eq!(tenon_core::export::body_color(&a.e.doc(&d).unwrap().snap(), &c, &b), [255, 0, 0]);
+    // a part that lives in its own document takes features there
+    a.ok("doc_save", json!({"path": a.dir.join("paint.tenon")}));
+    let r = a.ok("component_link", json!({"action": "extract", "component": "Box"}));
+    let e = a.err("feature_add", json!({"doc": d, "component": "Box", "type": "box", "params": {"size": [1, 1, 1]}}));
+    assert!(e.contains("lives in its own document") && e.contains(r["document"].as_str().unwrap()), "{e}");
+}

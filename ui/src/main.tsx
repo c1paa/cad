@@ -214,9 +214,10 @@ function Canvas() {
       const items: any[] = [];
       if (S.cmd.value) items.push({ label: t("OK"), icon: "finish", run: C.accept }, { label: t("Cancel"), icon: "close", run: C.endCommand });
       else {
-        if (s && !S.sel.value.some(z => S.same(z, s)) && s.path === S.active.value.path) S.sel.value = [s];
+        // a part outside the one being edited is chosen whole, as a left click would
+        if (s && !S.sel.value.some(z => S.same(z, s))) { const q = s.path !== S.active.value.path && s.path ? partOf(s) : s; if (!S.sel.value.some(z => S.same(z, q))) S.sel.value = [q]; }
         const q = S.sel.value[0];
-        items.push(...selActions(q));
+        items.push(...selActions(q), ...menuOnly(q));
         if (items.length) items.push({ hr: true });
         items.push({ label: t("Measure"), icon: "measure", run: C.startMeasure }, { label: t("Fit view"), icon: "fit", run: () => v.fit() }, { label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) });
       }
@@ -254,7 +255,7 @@ function Canvas() {
       {S.doc.value ? <>
         {S.sketching.value && C.vp.value && <SketchLayer key={S.sketching.value.id} />}
         <Handle /><MoveTool />
-        <P.WorkspaceSidebar key={S.doc.value.id} /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><Studio.PhotoPanel /><Studio.AnimPanel /><P.SectionPanel /><P.Timeline /><CtxBar />
+        <P.WorkspaceSidebar key={S.doc.value.id} /><P.Cube /><P.Nav /><P.CommandPanel /><P.JointPanel /><P.StudyPanel /><P.MotionPanel /><Studio.PhotoPanel /><Studio.AnimPanel /><P.SectionPanel /><P.Timeline /><CtxBar /><LinkedBar />
         {h && <div class="pane hint">{h}</div>}
         {selBox.value && <div class={"selbox" + (selBox.value[2] < selBox.value[0] ? " cross" : "")} style={{ left: Math.min(selBox.value[0], selBox.value[2]) + "px", top: Math.min(selBox.value[1], selBox.value[3]) + "px", width: Math.abs(selBox.value[2] - selBox.value[0]) + "px", height: Math.abs(selBox.value[3] - selBox.value[1]) + "px" }} />}
       </> : S.app.value && !S.docId.value ? <P.Welcome /> : null}
@@ -354,6 +355,32 @@ function selActions(q: Sel | undefined): any[] {
   if (q.kind === "instance") return [{ label: t("Activate"), icon: "sketch", run: () => C.activate(q.comp, q.path) }, { label: t("Move"), icon: "move", run: C.startMove }, { label: t("Joint"), icon: "joint", run: () => C.startJoint() }, { label: t("Hide"), icon: "eyeoff", run: () => S.run("instance_edit", { instance: q.ref, hidden: true }) }, { label: t("Delete"), icon: "close", run: S.removeSelected }];
   return [];
 }
+/** What the right-click menu offers besides the commands of the bar next to the selection: colour, parts. */
+function menuOnly(q: Sel | undefined): any[] {
+  const d = S.doc.value;
+  if (!q || !d) return [];
+  const c = d.components[q.comp];
+  if (!c) return [];
+  if (q.kind === "instance") {
+    const l = c.link;
+    return [
+      { label: t("Colour"), icon: "shade", run: () => S.pickColor(c.color || c.bodies[0]?.color, v => S.run("component_edit", { component: c.id, color: v })) },
+      l ? { label: t("Open part"), icon: "doc", run: () => S.openLinked(l) } : { label: t("Open as separate part"), icon: "box", run: () => S.separate(c.id) },
+    ];
+  }
+  const b = q.kind === "body" ? q.ref : q.kind === "face" || q.kind === "edge" || q.kind === "vertex" ? q.body : undefined, body = b ? c.bodies.find(x => x.id === b) : undefined;
+  if (!body) return [];
+  return [
+    { label: t("Colour"), icon: "shade", run: () => S.pickColor(body.color, v => S.run("component_edit", { component: c.id, bodies: { [body.id]: { color: v } } })) },
+    ...(!c.link && !body.reference && q.path === S.active.value.path ? [{ label: t("Move to new part"), icon: "component", run: () => S.splitBodies(c.id, q.kind === "body" ? S.sel.value.filter(s => s.kind === "body" && s.comp === c.id && s.path === q.path).map(s => s.ref) : [body.id]) }] : []),
+  ];
+}
+/** A part that lives in a file of its own, opened in place: it is changed in its own tab (decisions/0065). */
+function LinkedBar() {
+  const c = S.comp.value, l = c?.link;
+  if (!c || !l || !S.active.value.path || S.sketching.value) return null;
+  return <div class="pane linkbar"><Icon n="doc" size={15} /><span>{t("This part is a file of its own: change it in its tab, the assembly follows")}</span><button class="btn" onClick={() => S.openLinked(l)}>{t("Open part")}</button></div>;
+}
 const clickAt = signal<{ x: number; y: number; selection: Sel[] } | null>(null);
 /** Next to what was clicked: the few commands that fit it, so that the toolbar is rarely needed. */
 function CtxBar() {
@@ -405,7 +432,7 @@ function App() {
   return (
     <div class="main">
       <P.TopBar /><P.Toolbar /><Canvas />
-      <P.Dialogs /><P.Menu /><P.Palette />
+      <P.Dialogs /><P.Menu /><P.ColourPop /><P.Palette />
       <datalist id="params">{(S.doc.value?.params ?? []).map(p => <option value={p.name} />)}</datalist>
     </div>
   );

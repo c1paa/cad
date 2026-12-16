@@ -353,7 +353,7 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
   return (
     <>
       <div class="tree-indent" style={{ "--tree-depth": pad ?? d }}>
-        <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} data-row={icon} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
+        <div class={"ti" + (on ? " on" : "") + (act ? " act" : "") + (dim ? " dim" : "")} data-row={icon} onClick={onClick} onDblClick={onDbl} onContextMenu={e => { if (menu) { e.preventDefault(); if (!on) onClick?.(e); S.menu.value = { x: e.clientX, y: e.clientY, items: [...(rename ? [{ label: t("Rename"), icon: "text", run: () => (ed.value = true) }] : []), ...menu()] }; } }}>
           {sub ? <button type="button" class={"tw" + (isOpen ? " open" : "")} aria-expanded={isOpen} aria-label={name} onClick={e => { e.stopPropagation(); open.set(k, !isOpen); tick.value++; }}><Icon n="chev" size={11} /></button> : <span class="tw" aria-hidden="true" />}
           {/* the eye keeps its column on every row, so names line up */}
           {!onEye && <span class="ey" aria-hidden="true" />}
@@ -391,7 +391,9 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
             { label: t(b.hidden ? "Show" : "Hide"), icon: "eye", run: () => S.run("component_edit", { component: c.id, bodies: { [b.id]: { hidden: !b.hidden } } }) },
             ...(c.bodies.length > 1 ? [{ label: t("Isolate"), icon: "eye", run: () => S.run("component_edit", { component: c.id, bodies: Object.fromEntries(c.bodies.map(x => [x.id, { hidden: x.id !== b.id }])) }) }] : []),
             { label: t("Properties"), icon: "properties", run: () => { S.sel.value = [{ kind: "body", ref: b.id, comp: c.id, path, body: b.id }]; S.dialog.value = { kind: "props" }; } },
-            { label: t("Colour"), icon: "shade", run: () => color(b.color, v => S.run("component_edit", { component: c.id, bodies: { [b.id]: { color: v } } })) }, { label: t("Remove Body"), icon: "delete_body", run: () => S.run("feature_add", { component: c.id, type: "delete_body", params: { bodies: [b.id] } }) }]} />
+            { label: t("Colour"), icon: "shade", run: () => color(b.color, v => S.run("component_edit", { component: c.id, bodies: { [b.id]: { color: v } } })) },
+             ...(!c.link && !b.reference ? [{ label: t("Move to new part"), icon: "component", run: () => S.splitBodies(c.id, chosenBodies(c.id, path, b.id)) }] : []),
+             { label: t("Remove Body"), icon: "delete_body", run: () => S.run("feature_add", { component: c.id, type: "delete_body", params: { bodies: [b.id] } }) }]} />
       ))} />}
       {Object.keys(c.sketches).length > 0 && <Row d={d + 1} k={path + c.id + "s"} icon="folder" name={t("Sketches")} sub={() => c.features.filter(f => f.type === "sketch").map(f => <Row d={d + 2} k={f.id} icon="sketch" name={f.name} on={isSel("sketch", f.id, path)} eye={!(h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id))} onEye={() => { const cur = h["s:" + f.id] ?? JSON.stringify(c.features.filter(x => x.type !== "sketch").map(x => x.params)).includes(f.id); S.hiddenItems.value = { ...h, ["s:" + f.id]: !cur }; }} onClick={pickRow({ kind: "sketch", ref: f.id, comp: c.id, path })} onDbl={() => { if (act) C.editSketch(f.id); }} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
       {Object.keys(c.datums).length > 0 && <Row d={d + 1} k={path + c.id + "d"} icon="folder" name={t("Planes")} sub={() => c.features.filter(f => c.datums[f.id]).map(f => <Row d={d + 2} k={f.id} icon={f.type} name={f.name} on={isSel("plane", f.id, path)} eye={!h["s:" + f.id]} onEye={() => S.toggleHidden("s:" + f.id)} onClick={pickRow({ kind: "plane", ref: f.id, comp: c.id, path, info: c.datums[f.id] })} rename={(v: string) => S.run("feature_edit", { feature: f.id, name: v })} menu={() => featureMenu(f)} />)} />}
@@ -418,7 +420,7 @@ function CompRows({ c, path, d, inst }: { c: Comp; path: string; d: number; inst
           { label: t("Isolate"), icon: "eye", run: () => isolate(path) },
           // while editing another part in place: copy this one in as something to build against
           ...(a.comp !== "root" && a.path && a.path !== path && !a.path.startsWith(path + "/") && !path.startsWith(a.path + "/") ? [{ label: t("Use as reference"), icon: "reference", run: () => S.run("reference", { component: a.comp, at: a.path, from: path }) }] : []),
-        ] : [{ label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) }]),
+        ] : [{ label: t("Show all"), icon: "eye", run: () => (S.hiddenItems.value = {}) }, ...(!c.link && c.bodies.some(b => !b.reference) ? [{ label: t("Move all bodies to new part"), icon: "component", run: () => S.splitBodies(c.id) }] : [])]),
         { label: t("Colour"), icon: "shade", run: () => color(c.color || c.bodies[0]?.color, v => S.run("component_edit", { component: c.id, color: v })) },
         { label: t("Material") + "…", icon: "properties", run: async () => { const v = await S.ask(t("Material") + " (steel, aluminium, PLA, PETG, oak…)", c.material, t("Material")); if (v != null) S.run("component_edit", { component: c.id, material: v }); } },
         { label: t("Export") + "…", icon: "export", run: () => { C.activate(c.id, path); S.dialog.value = { kind: "export" }; } },
@@ -431,7 +433,7 @@ function linkMenu(c: Comp): any[] {
   const l = c.link;
   if (!l) return [{ label: t("Open as separate part"), icon: "box", run: () => S.separate(c.id) }];
   return [
-    { label: t("Open part"), icon: "doc", run: () => S.openPath(S.linkedPath(l.file)) },
+    { label: t("Open part"), icon: "doc", run: () => S.openLinked(l) },
     { label: t("Configuration") + "…", icon: "properties", run: async () => {
       const r = await api.tool("configure", { doc: l.doc }).catch(() => null);
       const names = r?.configurations?.map((x: any) => x.name) ?? [];
@@ -447,10 +449,31 @@ function isolate(path: string) {
   for (const i of S.doc.value!.components.root.instances) if (i.id !== top) h["c:" + i.id] = true;
   S.hiddenItems.value = { ...h };
 }
-function color(cur: string, set: (v: string) => void) {
-  const i = document.createElement("input");
-  i.type = "color"; i.value = cur || "#8899aa"; i.style.cssText = "position:fixed;left:300px;top:200px;opacity:0";
-  document.body.appendChild(i); i.onchange = () => { set(i.value); i.remove(); }; i.click();
+/** The bodies a menu acts on: those selected in the same component with this one, or this one alone. */
+function chosenBodies(comp: string, path: string, b: string): string[] {
+  const l = S.sel.value.filter(s => s.kind === "body" && s.comp === comp && s.path === path).map(s => s.ref);
+  return l.includes(b) ? l : [b];
+}
+// a hidden <input type=color> clicked from code opened nothing in the native window: the window has a picker of its own
+const color = (cur: string, set: (v: string) => void) => S.pickColor(cur, set);
+const SWATCHES = ["#e03131", "#f76707", "#f59f00", "#fab005", "#74b816", "#2f9e44", "#0ca678", "#1098ad", "#1c7ed6", "#4263eb", "#7048e8", "#ae3ec9", "#d6336c", "#868e96", "#495057", "#212529", "#f8f9fa", "#c9a27e", "#8899aa", "#b0b7bf"];
+export function ColourPop() {
+  const p = S.colorPick.value, r = useRef<HTMLDivElement>(null), code = useSignal("");
+  useEffect(() => { code.value = p?.cur ?? ""; }, [p]);
+  useEffect(() => { if (!p || !r.current) return; const b = r.current.getBoundingClientRect(); if (b.right > innerWidth) r.current.style.left = innerWidth - b.width - 8 + "px"; if (b.bottom > innerHeight) r.current.style.top = innerHeight - b.height - 8 + "px"; }, [p]);
+  if (!p) return null;
+  const done = (v: string) => { S.colorPick.value = null; p.set(v); };
+  const ok = /^#[0-9a-f]{6}$/i.test(code.value.trim());
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.colorPick.value = null)} onContextMenu={e => { e.preventDefault(); S.colorPick.value = null; }} />
+    <div class="menu colourpop" ref={r} role="dialog" aria-label={t("Colour")} style={{ left: p.x + "px", top: p.y + "px" }} onKeyDown={e => { if (e.key === "Escape") S.colorPick.value = null; }}>
+      <div class="swatches">{SWATCHES.map(c => <button class={"sw" + (c.toLowerCase() === p.cur.toLowerCase() ? " on" : "")} style={{ background: c }} title={c} aria-label={c} onClick={() => done(c)} />)}</div>
+      <div class="row">
+        <input type="color" value={ok ? code.value.trim() : p.cur} title={t("More colours")} aria-label={t("More colours")} onInput={e => (code.value = e.currentTarget.value)} onChange={e => done(e.currentTarget.value)} />
+        <input class="code" value={code.value} aria-label={t("Colour")} spellcheck={false} onInput={e => (code.value = e.currentTarget.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter" && ok) done(code.value.trim()); if (e.key === "Escape") S.colorPick.value = null; }} />
+        <button class="btn" disabled={!ok} onClick={() => done(code.value.trim())}>{t("OK")}</button>
+      </div>
+      <button class="auto" onClick={() => done("")}>{t("Automatic colour")}</button>
+    </div></>;
 }
 
 type RailPanel = "model" | "materials" | "view";

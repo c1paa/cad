@@ -11,6 +11,7 @@ mod measures;
 mod model;
 pub mod query;
 mod scene;
+mod split;
 
 use crate::doc::{Component, View, ROOT};
 use crate::engine::{Doc, Engine, Snap};
@@ -64,7 +65,7 @@ pub struct Tool {
 }
 
 pub fn all() -> Vec<&'static Tool> {
-    [docs::TOOLS, branch::TOOLS, model::TOOLS, assembly::TOOLS, link::TOOLS, inspect::TOOLS, extend::TOOLS, catalog::TOOLS, query::TOOLS, cam::TOOLS, scene::TOOLS].into_iter().flatten().collect()
+    [docs::TOOLS, branch::TOOLS, model::TOOLS, assembly::TOOLS, link::TOOLS, inspect::TOOLS, extend::TOOLS, catalog::TOOLS, query::TOOLS, cam::TOOLS, scene::TOOLS, split::TOOLS].into_iter().flatten().collect()
 }
 
 const DOC_PROP: &str = "document; default current";

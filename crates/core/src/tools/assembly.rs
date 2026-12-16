@@ -157,6 +157,19 @@ fn component_edit(c: &Cx, a: &Value) -> R<Reply> {
                 sets.push(set(&id, k, json!(x)));
             }
         }
+        // the colour of the part shows on all its bodies: colours given to single bodies earlier give way (decisions/0066)
+        if a["color"].is_string() {
+            for (b, m) in &v.comps[&id].bodies {
+                let given = a["bodies"].get(b).is_some_and(|x| x.get("color").is_some());
+                if !given && m.get("color").is_some_and(|c| !c.is_null()) {
+                    let mut m = m.clone();
+                    if let Some(o) = m.as_object_mut() {
+                        o.remove("color");
+                    }
+                    sets.push(set(&id, &format!("b.{b}"), m));
+                }
+            }
+        }
         if let Some(m) = a["bodies"].as_object() {
             for (b, ch) in m {
                 let mut cur = v.comps[&id].bodies.get(b).cloned().unwrap_or_else(|| json!({}));
@@ -865,7 +878,7 @@ pub static TOOLS: &[Tool] = &[
     },
     Tool {
         name: "component_edit", group: "assembly", doc: "Renames a component, sets colour, material or note, names or hides its bodies, or deletes it with all its instances.",
-        props: r##"{"doc":null,"component":null,"name":{"type":"string","description":"new name"},"color":{"type":"string","description":"#rrggbb, empty for automatic"},"material":{"type":"string","description":"material or density"},"note":{"type":"string","description":"purpose or requirements"},"bodies":{"type":"object","description":"{body id: {name, color, hidden}}","additionalProperties":true},"delete":{"type":"boolean","description":"delete the component"}}"##,
+        props: r##"{"doc":null,"component":null,"name":{"type":"string","description":"new name"},"color":{"type":"string","description":"#rrggbb, also over body colours; empty for automatic"},"material":{"type":"string","description":"material or density"},"note":{"type":"string","description":"purpose or requirements"},"bodies":{"type":"object","description":"{body id: {name, color, hidden}}","additionalProperties":true},"delete":{"type":"boolean","description":"delete the component"}}"##,
         required: &[], read: false, run: component_edit,
     },
     Tool {
