@@ -865,6 +865,7 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
     TopoDS_Face f[2] = { TopoDS::Face(fl.First()), TopoDS::Face(fl.Last()) };
     gp_Vec nrm[2], u[2];
     std::vector<TopoDS_Face> gaps[2];
+    double reach[2] = {0, 0};
     double d[2] = { d1, d2 > 0 ? d2 : d1 };
     for (int k = 0; k < 2; k++) {
       BRepAdaptor_Surface sf(f[k]);
@@ -885,7 +886,8 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
             if (w.Current().IsSame(outer)) room = std::max(room, h);
           }
         }
-      if (room < d[k] - 1e-7) return nullptr;
+      reach[k] = room;
+      if (room < 1e-7) return nullptr;
       // what is missing from the strip the chamfer covers on this face: a hole inside it, or one that breaks through its edge
       BRepBuilderAPI_MakePolygon sw(a, b, b.Translated(u[k] * d[k]), a.Translated(u[k] * d[k]), true);
       TopoDS_Face strip = BRepBuilderAPI_MakeFace(sw.Wire(), true).Face();
@@ -903,6 +905,8 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
     Wedge w;
     w.s = prism.Shape();
     w.add = u[1].Dot(nrm[0]) > 0;
+    // material added in a corner is trimmed to the outline of the faces (beyond it there is nothing to rest on); a cut must fit
+    if (!w.add && (reach[0] < d[0] - 1e-7 || reach[1] < d[1] - 1e-7)) return nullptr;
     w.name = en.IsBound(e) ? en.Find(e) : "?";
     // the sloping face is the one whose normal is square to neither leg
     for (TopExp_Explorer x(w.s, TopAbs_FACE); x.More(); x.Next()) {

@@ -101,3 +101,4 @@
 | [0072](0072-pick-enters-the-part.md) | Команда переходит в деталь, по геометрии которой щёлкнули | proposed |
 | [0073](0073-chamfer-keeps-holes-open.md) | Клин фаски не закрывает отверстия, которые выходят в угол | proposed |
 | [0074](0074-chamfer-trims-wedge-by-missing-strip.md) | Клин фаски обрезается по тому, чего не хватает в полосе грани | proposed |
+| [0075](0075-chamfer-arrow-and-oversize-wedge.md) | Стрелка у фаски и скругления; клин фаски в углу больше грани | proposed |

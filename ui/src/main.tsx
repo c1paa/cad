@@ -278,7 +278,7 @@ function Handle() {
     e.stopPropagation();
     const r = v.el.getBoundingClientRect(), s = v.onAxis(o.toArray() as V3, d.toArray() as V3, e.clientX - r.left, e.clientY - r.top);
     const step = e.altKey ? 0.1 : v.half > 400 ? 5 : v.half > 40 ? 1 : 0.5, k = Math.round(((s - st.current.off) * h.sign) / step) * step;
-    if (Math.abs(k) > 1e-6) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
+    if (Math.abs(k) > 1e-6 && (k > 0 || !/^(d|r)$/.test(h.param) || S.cmd.value.type === "offset_face")) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
   };
   // the value next to the arrow: double-click to type it, expressions and parameters work
   // in the document's units: a bare number typed here means them too
