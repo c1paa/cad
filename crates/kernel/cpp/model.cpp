@@ -17,6 +17,8 @@
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -850,7 +852,7 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
   ShapeMap m; TopExp::MapShapes(in.s, TopAbs_EDGE, m);
   AncMap anc; TopExp::MapShapesAndAncestors(in.s, TopAbs_EDGE, TopAbs_FACE, anc);
   NameMap en; tn_edge_names(in, en);
-  struct Wedge { TopoDS_Shape s; TopoDS_Face slant; std::vector<TopoDS_Face> slants; bool add; std::string name; };
+  struct Wedge { TopoDS_Shape s; TopoDS_Face slant; std::vector<TopoDS_Face> slants; bool add; std::string name; std::vector<TopoDS_Face> gaps[2]; };
   std::vector<Wedge> wedges;
   bool holed = false;
   for (int i = 0; i < n; i++) {
@@ -862,6 +864,7 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
     gp_Vec t(a, b);
     TopoDS_Face f[2] = { TopoDS::Face(fl.First()), TopoDS::Face(fl.Last()) };
     gp_Vec nrm[2], u[2];
+    std::vector<TopoDS_Face> gaps[2];
     double d[2] = { d1, d2 > 0 ? d2 : d1 };
     for (int k = 0; k < 2; k++) {
       BRepAdaptor_Surface sf(f[k]);
@@ -880,10 +883,19 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
           for (int j = 0; j <= 32; j++) {
             double h = gp_Vec(a, q.Value(q.FirstParameter() + (q.LastParameter() - q.FirstParameter()) * j / 32)).Dot(u[k]);
             if (w.Current().IsSame(outer)) room = std::max(room, h);
-            else if (h < d[k] - 1e-7) holed = true;
           }
         }
       if (room < d[k] - 1e-7) return nullptr;
+      // what is missing from the strip the chamfer covers on this face: a hole inside it, or one that breaks through its edge
+      BRepBuilderAPI_MakePolygon sw(a, b, b.Translated(u[k] * d[k]), a.Translated(u[k] * d[k]), true);
+      TopoDS_Face strip = BRepBuilderAPI_MakeFace(sw.Wire(), true).Face();
+      ShapeList sa, st; sa.Append(strip); st.Append(f[k]);
+      BRepAlgoAPI_Cut gap; gap.SetArguments(sa); gap.SetTools(st); gap.SetNonDestructive(true); gap.Build();
+      if (!gap.IsDone() || gap.HasErrors()) return nullptr;
+      for (TopExp_Explorer x(gap.Shape(), TopAbs_FACE); x.More(); x.Next()) {
+        GProp_GProps g; BRepGProp::SurfaceProperties(x.Current(), g);
+        if (g.Mass() > 1e-6) { gaps[k].push_back(TopoDS::Face(x.Current())); holed = true; }
+      }
     }
     gp_Pnt p1 = a.Translated(u[0] * d[0]), p2 = a.Translated(u[1] * d[1]);
     BRepBuilderAPI_MakePolygon tri(a, p1, p2, true);
@@ -903,15 +915,8 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
     w.slants.push_back(w.slant);
     if (w.add) {
       ShapeList holes;
-      for (int k = 0; k < 2; k++) {
-        TopoDS_Wire outer = BRepTools::OuterWire(f[k]);
-        for (TopExp_Explorer x(f[k], TopAbs_WIRE); x.More(); x.Next()) {
-          if (x.Current().IsSame(outer)) continue;
-          BRepBuilderAPI_MakeFace hf(TopoDS::Wire(x.Current()), true);
-          if (!hf.IsDone()) continue;
-          holes.Append(BRepPrimAPI_MakePrism(hf.Face(), nrm[k].Normalized() * (d[0] + d[1] + 1.0)).Shape());
-        }
-      }
+      for (int k = 0; k < 2; k++)
+        for (const TopoDS_Face& g : gaps[k]) holes.Append(BRepPrimAPI_MakePrism(g, nrm[k].Normalized() * (d[0] + d[1] + 1.0)).Shape());
       if (!holes.IsEmpty()) {
         ShapeList la; la.Append(w.s);
         BRepAlgoAPI_Cut cut; cut.SetArguments(la); cut.SetTools(holes); cut.SetNonDestructive(true); cut.Build();
