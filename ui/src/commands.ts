@@ -404,6 +404,19 @@ export function handle(): { o: V3; d: V3; param: string; value: number; sign: nu
     const v = num(c.values.d), r = c.values.faces[0], s = vp.value?.items.flatMap(i => i.g.names?.faces.filter((f: any) => f.n === refOf(r)) ?? [])[0];
     if (v != null && s) return { o: s.c, d: s.d, param: "d", value: v, sign: 1 };
   }
+  if ((c.type === "chamfer" || c.type === "fillet") && Array.isArray(c.values.edges) && c.values.edges.length) {
+    // along the first face of the first edge, away from the edge: the length is the distance on that face
+    const param = c.type === "chamfer" ? "d" : "r", v = num(c.values[param]), nm = refOf(c.values.edges[0]);
+    const g = vp.value?.items.map(i => i.g.names).find((t: any) => t?.edges.some((e: any) => e.n === nm));
+    const e = g?.edges.find((e: any) => e.n === nm), f = e && g.faces[e.f?.[0]];
+    if (v != null && e && f && e.a && e.b) {
+      const t = [0, 1, 2].map(i => e.b[i] - e.a[i]), n = f.d as V3;
+      const x = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]], l = Math.hypot(...x) || 1;
+      let u = x.map(q => q / l);
+      if ([0, 1, 2].reduce((a, i) => a + u[i] * (f.c[i] - e.m[i]), 0) < 0) u = u.map(x => -x);
+      return { o: e.m as V3, d: u as V3, param, value: v, sign: 1 };
+    }
+  }
   if (c.type === "plane" && c.values.base) {
     const v = num(c.values.offset), f = ORIGIN[refOf(c.values.base)];
     if (v != null && f) return { o: f.o, d: f.z, param: "offset", value: v, sign: 1 };

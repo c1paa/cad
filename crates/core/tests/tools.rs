@@ -2514,7 +2514,7 @@ fn a_boss_in_a_corner_leaves_no_line_and_takes_a_chamfer_over_its_hole() {
 /// inside the strip or breaking through the edge and cutting it in two.
 #[test]
 fn a_chamfer_over_two_neighbouring_edges_by_a_hole() {
-    for (n, (hole, dd)) in [(2.5, 1.0), (3.2, 1.0), (3.6, 1.0), (4.0, 1.0), (2.5, 3.0), (3.2, 0.4)].into_iter().enumerate() {
+    for (n, (hole, dd)) in [(2.5, 1.0), (3.2, 1.0), (3.6, 1.0), (4.0, 1.0), (2.5, 3.0), (3.2, 0.4), (2.5, 6.0), (2.5, 9.0)].into_iter().enumerate() {
         let a = A::new(&format!("corner-boss2-{n}"));
         let d = a.ok("doc_new", json!({"name": "d"}));
         let b = a.ok("feature_add", json!({"type": "box", "params": {"size": [60, 40, 30], "at": [30, 20, 0]}}));
@@ -2527,8 +2527,7 @@ fn a_chamfer_over_two_neighbouring_edges_by_a_hole() {
             .filter(|e| e.name.contains(".in(") && e.name.contains(&format!("{boss}.end"))).map(|e| e.name.clone()).collect();
         if edges.len() < 2 { continue; }
         let c = a.t("feature_add", json!({"type": "chamfer", "params": {"edges": edges, "d": dd}}));
-        // a hole that leaves only a sliver of the edge (r 4) really cannot take 1 mm; every other one must
-        if hole == 4.0 { assert!(c.is_err() || c.as_ref().unwrap()["state"] != "ok"); continue; }
+        // material added in a corner may be larger than the face it rests on: it is trimmed to the face's outline
         let c = c.unwrap_or_else(|e| panic!("hole r{hole} d{dd}: {e}"));
         assert_eq!(c["state"], "ok", "hole r{hole} d{dd}: {c}");
     }
