@@ -2494,13 +2494,18 @@ fn a_boss_in_a_corner_leaves_no_line_and_takes_a_chamfer_over_its_hole() {
     a.ok("feature_add", json!({"type": "shell", "params": {"open": [format!("{b}.top")], "t": 4}}));
     let k = a.ok("sketch", json!({"plane": "XY", "offset": 30, "shapes": [{"type": "circle", "center": [7, 7], "d": 14}, {"type": "circle", "center": [7, 7], "d": 5}]}));
     let boss = a.ok("feature_add", json!({"type": "extrude", "params": {"profile": k["id"], "distance": 10, "reverse": true, "op": "join"}}));
+    let boss_volume = boss["bodies"][0]["volume"].as_f64().unwrap();
     let boss = boss["id"].as_str().unwrap();
     let topo = || a.e.doc(d["doc"].as_str().unwrap()).unwrap().snap().result("root").unwrap().state.topo(0);
     let lines: Vec<_> = topo().edges.iter().filter(|e| e.faces.len() == 1 && e.kind != "seam").map(|e| (e.name.clone(), e.mid)).collect();
     assert!(lines.is_empty(), "lines that divide nothing: {lines:?}");
 
     let edge = topo().edges.iter().find(|e| e.name.contains("front)|") && e.name.ends_with(&format!("{boss}.end"))).unwrap().name.clone();
+    let before = boss_volume;
     let c = a.ok("feature_add", json!({"type": "chamfer", "params": {"edges": [edge.clone()], "d": 1}}));
     assert_eq!(c["state"], "ok", "{c}");
+    // the hole goes on through the wedge: it adds less than the whole wedge (4.66 mm³ with the hole filled)
+    let grew = c["bodies"][0]["volume"].as_f64().unwrap() - before;
+    assert!(grew > 3.0 && grew < 4.6, "the wedge must leave the hole open: it grew by {grew}");
     assert!(c["new_faces"].as_array().unwrap().iter().any(|f| f["ref"].as_str().unwrap().ends_with(&format!(".c({edge})"))), "{c}");
 }

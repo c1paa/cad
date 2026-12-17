@@ -850,7 +850,7 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
   ShapeMap m; TopExp::MapShapes(in.s, TopAbs_EDGE, m);
   AncMap anc; TopExp::MapShapesAndAncestors(in.s, TopAbs_EDGE, TopAbs_FACE, anc);
   NameMap en; tn_edge_names(in, en);
-  struct Wedge { TopoDS_Shape s; TopoDS_Face slant; bool add; std::string name; };
+  struct Wedge { TopoDS_Shape s; TopoDS_Face slant; std::vector<TopoDS_Face> slants; bool add; std::string name; };
   std::vector<Wedge> wedges;
   bool holed = false;
   for (int i = 0; i < n; i++) {
@@ -899,6 +899,30 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
       if (std::fabs(v.Dot(t.Normalized())) < 1e-6 && std::fabs(v.Dot(u[0])) > 1e-6 && std::fabs(v.Dot(u[1])) > 1e-6) w.slant = TopoDS::Face(x.Current());
     }
     if (w.slant.IsNull()) return nullptr;
+    // material added in a corner must not close a hole that opens there: the hole goes on through it, as in Fusion
+    w.slants.push_back(w.slant);
+    if (w.add) {
+      ShapeList holes;
+      for (int k = 0; k < 2; k++) {
+        TopoDS_Wire outer = BRepTools::OuterWire(f[k]);
+        for (TopExp_Explorer x(f[k], TopAbs_WIRE); x.More(); x.Next()) {
+          if (x.Current().IsSame(outer)) continue;
+          BRepBuilderAPI_MakeFace hf(TopoDS::Wire(x.Current()), true);
+          if (!hf.IsDone()) continue;
+          holes.Append(BRepPrimAPI_MakePrism(hf.Face(), nrm[k].Normalized() * (d[0] + d[1] + 1.0)).Shape());
+        }
+      }
+      if (!holes.IsEmpty()) {
+        ShapeList la; la.Append(w.s);
+        BRepAlgoAPI_Cut cut; cut.SetArguments(la); cut.SetTools(holes); cut.SetNonDestructive(true); cut.Build();
+        if (!cut.IsDone() || cut.HasErrors()) return nullptr;
+        w.s = cut.Shape();
+        w.slants.clear();
+        const ShapeList& ml = cut.Modified(w.slant);
+        for (ShapeList::Iterator it(ml); it.More(); it.Next()) w.slants.push_back(TopoDS::Face(it.Value()));
+        if (ml.IsEmpty()) w.slants.push_back(w.slant);
+      }
+    }
     wedges.push_back(w);
   }
   if (!holed) return nullptr;
@@ -919,9 +943,11 @@ static TnShape* chamfer_over_holes(const TnShape& in, const int* ei, int n, doub
     carry(*r, *mk, al, next->names);
     for (auto& w : wedges) {
       if (w.add != add) continue;
-      const ShapeList& l = mk->Modified(w.slant);
-      if (l.IsEmpty() && al.Contains(w.slant)) bind_once(next->names, w.slant, px + ".c(" + w.name + ")");
-      for (ShapeList::Iterator it(l); it.More(); it.Next()) if (al.Contains(it.Value())) bind_once(next->names, it.Value(), px + ".c(" + w.name + ")");
+      for (const TopoDS_Face& sl : w.slants) {
+        const ShapeList& l = mk->Modified(sl);
+        if (l.IsEmpty() && al.Contains(sl)) bind_once(next->names, sl, px + ".c(" + w.name + ")");
+        for (ShapeList::Iterator it(l); it.More(); it.Next()) if (al.Contains(it.Value())) bind_once(next->names, it.Value(), px + ".c(" + w.name + ")");
+      }
     }
     r = std::move(next);
   }
