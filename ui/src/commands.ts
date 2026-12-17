@@ -386,7 +386,7 @@ export const wantOrigin = () => {
 };
 
 /** An arrow in the view that sets the main distance. */
-export function handle(): { o: V3; d: V3; param: string; value: number; sign: number } | null {
+export function handle(): { o: V3; d: V3; param: string; value: number; sign: number; scale?: number } | null {
   const c = S.cmd.value, k = c && S.doc.value?.components[c.comp];
   if (c?.kind !== "feature" || !k) return null;
   const num = (v: any) => (typeof v === "number" ? v : /^-?[\d.]+( ?mm)?$/.test(String(v ?? "").trim()) ? parseFloat(v) : null);
@@ -405,16 +405,27 @@ export function handle(): { o: V3; d: V3; param: string; value: number; sign: nu
     if (v != null && s) return { o: s.c, d: s.d, param: "d", value: v, sign: 1 };
   }
   if ((c.type === "chamfer" || c.type === "fillet") && Array.isArray(c.values.edges) && c.values.edges.length) {
-    // along the first face of the first edge, away from the edge: the length is the distance on that face
+    // a chamfer: square to its sloping face, so it starts at 45 degrees and follows the two distances; a fillet: along the first face
     const param = c.type === "chamfer" ? "d" : "r", v = num(c.values[param]), nm = refOf(c.values.edges[0]);
     const g = vp.value?.items.map(i => i.g.names).find((t: any) => t?.edges.some((e: any) => e.n === nm));
-    const e = g?.edges.find((e: any) => e.n === nm), f = e && g.faces[e.f?.[0]];
-    if (v != null && e && f && e.a && e.b) {
-      const t = [0, 1, 2].map(i => e.b[i] - e.a[i]), n = f.d as V3;
-      const x = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]], l = Math.hypot(...x) || 1;
-      let u = x.map(q => q / l);
-      if ([0, 1, 2].reduce((a, i) => a + u[i] * (f.c[i] - e.m[i]), 0) < 0) u = u.map(x => -x);
-      return { o: e.m as V3, d: u as V3, param, value: v, sign: 1 };
+    const e = g?.edges.find((e: any) => e.n === nm), fs = e && [0, 1].map(k => g.faces[e.f?.[k]]);
+    if (v != null && e && fs[0] && e.a && e.b) {
+      const t = [0, 1, 2].map(i => e.b[i] - e.a[i]);
+      const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const unit = (a: number[]) => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); };
+      const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      // into the face, square to the edge
+      const into = (f: any) => { const u = unit(cross(f.d, t)); return dot(u, [0, 1, 2].map(i => f.c[i] - e.m[i])) < 0 ? u.map(x => -x) : u; };
+      const u0 = into(fs[0]);
+      let dir = u0, scale = 1;
+      const d2 = c.type === "chamfer" ? num(c.values.d2) : null;
+      if (c.type === "chamfer" && fs[1] && !(c.values.angle > 0)) {
+        const u1 = into(fs[1]), d1 = d2 ?? v;
+        const nn = unit(cross(t, [0, 1, 2].map(i => u1[i] * d1 - u0[i] * v)));
+        const k = dot(nn, u0);
+        if (Math.abs(k) > 1e-6) { dir = k < 0 ? nn.map(x => -x) : nn; scale = Math.abs(k); }
+      }
+      return { o: e.m as V3, d: dir as V3, param, value: v, sign: 1, scale };
     }
   }
   if (c.type === "plane" && c.values.base) {

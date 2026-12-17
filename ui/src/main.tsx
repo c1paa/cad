@@ -270,14 +270,14 @@ function Handle() {
   const h = C.handle(), v = C.vp.value, st = useRef<any>(null), typing = useSignal<string | null>(null);
   if (!h || !v) return null;
   const xf = v.xfOf(S.active.value.path), o = vec(h.o).applyMatrix4(xf), d = vec(h.d).transformDirection(xf);
-  const len = h.value * h.sign, tip = o.clone().addScaledVector(d, len), a = v.project(o), b = v.project(tip), q = v.project(tip.clone().addScaledVector(d, v.scale * 34 * Math.sign(len || 1)));
+  const sc = h.scale ?? 1, len = h.value * h.sign * sc, tip = o.clone().addScaledVector(d, len), a = v.project(o), b = v.project(tip), q = v.project(tip.clone().addScaledVector(d, v.scale * 34 * Math.sign(len || 1)));
   const ang = (Math.atan2(q[1] - b[1], q[0] - b[0]) * 180) / Math.PI, flat = Math.hypot(q[0] - b[0], q[1] - b[1]) < 5;
   if (flat) return null;
   const move = (e: PointerEvent) => {
     if (!st.current) return;
     e.stopPropagation();
     const r = v.el.getBoundingClientRect(), s = v.onAxis(o.toArray() as V3, d.toArray() as V3, e.clientX - r.left, e.clientY - r.top);
-    const step = e.altKey ? 0.1 : v.half > 400 ? 5 : v.half > 40 ? 1 : 0.5, k = Math.round(((s - st.current.off) * h.sign) / step) * step;
+    const step = e.altKey ? 0.1 : v.half > 400 ? 5 : v.half > 40 ? 1 : 0.5, k = Math.round(((s - st.current.off) * h.sign) / sc / step) * step;
     if (Math.abs(k) > 1e-6 && (k > 0 || !/^(d|r)$/.test(h.param) || S.cmd.value.type === "offset_face")) C.change({ [h.param]: +(S.cmd.value.values.extent === "symmetric" ? 2 * k : k).toFixed(3) });
   };
   // the value next to the arrow: double-click to type it, expressions and parameters work
