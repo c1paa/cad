@@ -105,3 +105,4 @@
 | [0076](0076-chamfer-arrow-square-to-slope.md) | Стрелка фаски перпендикулярна её наклонной грани | proposed |
 | [0077](0077-cam-require-a-clear-bore.md) | Проверяем замкнутость и вертикальный доступ отверстия CAM | proposed |
 | [0078](0078-qa-chamfer-and-dimensional-display.md) | Три режима фаски, габариты и измерения в единицах документа | proposed |
+| [0079](0079-drag-with-joint-freedoms.md) | Перетаскиваем сборку по доступному соединению; движение записывается при отпускании | proposed |

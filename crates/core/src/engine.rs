@@ -525,6 +525,16 @@ impl Engine {
     /// The only way to change a document. `f` turns the current state into field assignments.
     /// Returns the document state after recomputation of what the edit touched.
     pub fn edit<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>, Option<Tx>)> {
+        self.edit_inner(d, label, by, true, f)
+    }
+
+    /// The caller previews without writing, then commits the whole gesture.
+    /// Two separate grabs must never coalesce merely because they were quick.
+    pub fn edit_separate<T>(&self, d: &Arc<Doc>, label: &str, by: &str, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>, Option<Tx>)> {
+        self.edit_inner(d, label, by, false, f)
+    }
+
+    fn edit_inner<T>(&self, d: &Arc<Doc>, label: &str, by: &str, coalesce: bool, f: impl FnOnce(&mut Store, &View) -> R<(Sets, T)>) -> R<(T, Arc<Snap>, Option<Tx>)> {
         let mut renamed: Vec<crate::refs::Rename> = vec![];
         let (tx, t) = {
             let mut s = d.store.lock();
@@ -551,7 +561,7 @@ impl Engine {
         objects.dedup();
         // dragging sends many small changes of the same fields: together they are one step
         let key = |t: &Tx| { let mut k: Vec<(String, String)> = t.ops.iter().map(|o| (o.o.clone(), o.k.clone())).collect(); k.sort(); k };
-        let joined = d.undo.lock().get(by).and_then(|e| e.0.last()).is_some_and(|l| l.label == label && tx.time.saturating_sub(l.time) < 1500 && tx.ops.iter().all(|o| o.k != "kind" && o.k != "_del") && key(l) == key(&tx));
+        let joined = coalesce && d.undo.lock().get(by).and_then(|e| e.0.last()).is_some_and(|l| l.label == label && tx.time.saturating_sub(l.time) < 1500 && tx.ops.iter().all(|o| o.k != "kind" && o.k != "_del") && key(l) == key(&tx));
         {
             let mut l = d.log.lock();
             if !joined {

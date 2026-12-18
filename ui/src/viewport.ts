@@ -520,6 +520,20 @@ export class Viewport {
     }
     this.invalidate();
   }
+  /** Local solved placements for direct children of the open assembly. */
+  poseAssembly(path: string, local: Record<string, number[]>) {
+    const prefix = path ? path + "/" : "", parent = this.xfOf(path), poses: Record<string, number[]> = {};
+    for (const it of this.items) {
+      if (!it.path.startsWith(prefix) || it.path === path || poses[it.path]) continue;
+      const id = it.path.slice(prefix.length).split("/")[0], x = local[id];
+      if (!Array.isArray(x)) continue;
+      const child = prefix + id, world = new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1);
+      const m = parent.clone().multiply(world).multiply(this.xfOf(child).clone().invert().multiply(it.xf)).elements;
+      poses[it.path] = [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]];
+    }
+    this.pose(poses);
+  }
+
   exploded = 0;
   /** Pulls the parts of an assembly apart: each part under the top moves away from the middle by k times its distance. 0 puts them back. */
   explode(k: number) {

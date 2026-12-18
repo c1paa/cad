@@ -106,9 +106,26 @@ function Canvas() {
     const dom = el.current!;
     let drag: any = null, last = 0, mid: { t: number; x: number; y: number } | null = null, padTurn = 0;
     const pos = (e: MouseEvent): [number, number] => { const r = dom.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    let finishingPart = false;
+    const dragRay = (g: any, x: number, y: number) => {
+      const r = v.ray(x, y), o = r.origin.clone().applyMatrix4(g.inv), d = r.direction.clone().transformDirection(g.inv);
+      return { o: o.toArray(), d: d.toArray() };
+    };
+    const partArgs = (g: any, ray: any) => ({ doc: g.doc, instance: g.inst, from: g.from, ray, revision: g.revision });
+    const cancelPointer = () => {
+      const g = drag; drag = null;
+      if (g?.mode === "orbit") v.endOrbit();
+      if (g?.mode === "part") { g.dead = true; v.pose(null); dom.classList.remove("part-dragging"); }
+      if (g?.mode === "box") selBox.value = null;
+    };
+    const cancelDragKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && drag?.mode === "part") { cancelPointer(); e.stopImmediatePropagation(); }
+    };
+    window.addEventListener("keydown", cancelDragKey, true);
     const down = (e: PointerEvent) => {
       // buttons and fields over the view keep their clicks: capturing the pointer would send the click to the view
       if ((e.target as Element).closest(".pane, .cube, .dimin, .handle, .empty .in, .lesson, .toasts, button, input, select, textarea, a")) return;
+      if (finishingPart) return;
       (document.activeElement as HTMLElement)?.blur?.();
       const [x, y] = pos(e);
       drag = { x: e.clientX, y: e.clientY, sx: x, sy: y, b: e.button, moved: false, mode: Keys.dragMode(Keys.mouse.value, e.button, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, inCommand: !!S.cmd.value }) };
@@ -116,7 +133,7 @@ function Canvas() {
         // on a part of the open assembly the drag moves it the way its joints let it, elsewhere it draws a box
         const s = S.doc.value && !S.sketching.value ? v.pick(x, y, C.allowed()) : null, a = S.active.value;
         const inst = s && s.path && s.path !== a.path ? S.comp.value?.instances.find(i => i.id === C.direct(s.path)) : null, hit = inst && !inst.fixed ? v.hitPoint(x, y) : null;
-        if (inst && hit) { const inv = v.xfOf(a.path).clone().invert(); drag = { ...drag, mode: "part", inst: inst.id, name: inst.name, from: hit.applyMatrix4(inv).toArray(), inv }; }
+        if (inst && hit) { const inv = v.xfOf(a.path).clone().invert(); drag = { ...drag, mode: "part", inst: inst.id, name: inst.name, doc: S.docId.value, revision: S.doc.value?.rev, path: a.path, from: hit.applyMatrix4(inv).toArray(), inv }; }
         else drag.mode = "box";
       }
       dom.setPointerCapture(e.pointerId);
@@ -130,11 +147,23 @@ function Canvas() {
         if (S.sketching.value && drag.b === 0) return;
         if (drag.mode === "box") { selBox.value = [drag.sx, drag.sy, x, y]; return; }
         if (drag.mode === "part") {
-          const r = v.ray(x, y), o = r.origin.clone().applyMatrix4(drag.inv), d = r.direction.clone().transformDirection(drag.inv), g = drag;
-          g.next = { o: o.toArray(), d: d.toArray() };
+          const g = drag;
+          if (!dom.classList.contains("part-dragging")) { dom.classList.add("part-dragging"); S.sel.value = []; }
+          g.next = dragRay(g, x, y);
           if (!g.on && !g.dead) {
             g.on = true;
-            (async () => { while (g.next && !g.dead) { const ray = g.next; g.next = null; const q = await S.run("instance_drag", { instance: g.inst, from: g.from, ray, label: `${t("Move")}: ${g.name}` }); if (q?.at) g.from = q.at; else g.dead = true; } g.on = false; })();
+            (async () => {
+              try {
+                while (g.next && !g.dead) {
+                  const ray = g.next; g.next = null;
+                  const q = await api.tool("instance_drag", { ...partArgs(g, ray), preview: true });
+                  if (g.dead || g.doc !== S.docId.value || g.path !== S.active.value.path) break;
+                  g.revision = q.revision;
+                  if (q.poses) v.poseAssembly(g.path, q.poses);
+                }
+              } catch { g.dead = true; if (drag === g) v.pose(null); }
+              finally { g.on = false; }
+            })();
           }
           return;
         }
@@ -155,6 +184,20 @@ function Canvas() {
     };
     const up = (e: PointerEvent) => {
       const d = drag; drag = null;
+      if (d?.mode === "part" && d.moved) {
+        const failed = d.dead;
+        d.dead = true; d.next = null; dom.classList.remove("part-dragging");
+        if (failed || d.doc !== S.docId.value || d.path !== S.active.value.path) { v.pose(null); return; }
+        finishingPart = true;
+        const [x, y] = pos(e);
+        (async () => {
+          try {
+            await S.run("instance_drag", { ...partArgs(d, dragRay(d, x, y)), label: `${t("Move")}: ${d.name}` });
+            await S.refresh();
+          } finally { finishingPart = false; v.pose(null); }
+        })();
+        return;
+      }
       if (d?.mode === "orbit") v.endOrbit();
       // middle button twice in the same place: the model there comes to the middle of the view
       if (d && d.b === 1 && !d.moved) {
@@ -243,9 +286,9 @@ function Canvas() {
     let g0 = 1;
     const gs = (e: any) => { e.preventDefault(); g0 = 1; }, gc = (e: any) => { e.preventDefault(); const [x, y] = pos(e); v.zoom(g0 / e.scale, x, y); g0 = e.scale; };
     const stop = (e: Event) => e.preventDefault();
-    dom.addEventListener("pointerdown", down); dom.addEventListener("pointermove", move); dom.addEventListener("pointerup", up); dom.addEventListener("pointercancel", () => { if (drag?.mode === "orbit") v.endOrbit(); drag = null; }); dom.addEventListener("dblclick", dbl); dom.addEventListener("wheel", wheel, { passive: false }); dom.addEventListener("contextmenu", stop);
+    dom.addEventListener("pointerdown", down); dom.addEventListener("pointermove", move); dom.addEventListener("pointerup", up); dom.addEventListener("pointercancel", cancelPointer); dom.addEventListener("dblclick", dbl); dom.addEventListener("wheel", wheel, { passive: false }); dom.addEventListener("contextmenu", stop);
     dom.addEventListener("gesturestart", gs as any); dom.addEventListener("gesturechange", gc as any);
-    return () => { stops.forEach(f => f()); };
+    return () => { cancelPointer(); window.removeEventListener("keydown", cancelDragKey, true); stops.forEach(f => f()); };
   }, []);
   const h = C.hint.value;
   return (

@@ -390,6 +390,7 @@ pub struct Axis {
     pub a: Option<String>,
     pub b: Option<String>,
     pub frame: Frame,
+    pub motion_origin: DVec3,
     pub free: &'static [&'static str],
     pub values: BTreeMap<String, f64>,
 }
@@ -403,7 +404,9 @@ pub fn joint_axis(view: &View, results: &Results, placed: &Placed, asm_id: &str,
     if let Some(s) = placed.values.get(&joint.id) {
         values.extend(s.iter().map(|(k, v)| (k.clone(), *v)));
     }
-    Ok(Axis { a, b, frame: xa.frame_xf(&j.fa), free: j.free, values })
+    let frame = xa.frame_xf(&j.fa);
+    let motion_origin = frame.o + frame.x * j.offset.x + frame.y * j.offset.y;
+    Ok(Axis { a, b, frame, motion_origin, free: j.free, values })
 }
 
 fn build<'a>(j: &'a Joint, a: Option<String>, b: Option<String>, fa: Frame, fb: Frame, scope: &Scope) -> Result<J<'a>, String> {

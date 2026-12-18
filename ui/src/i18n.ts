@@ -115,6 +115,18 @@ Object.assign(RU, {
   "chamfer: the angle must be greater than 0° and less than 180°": "Угол фаски должен быть больше 0° и меньше 180°",
   "chamfer failed: this distance and angle do not fit the neighbouring faces; try a different angle or a smaller distance": "Такая фаска не помещается на соседних гранях: измените угол или уменьшите расстояние",
 });
+Object.assign(RU, {
+  "Rigid joint": "Жёсткое соединение", "Revolute joint": "Вращательный шарнир", "Slider joint": "Ползун", "Cylindrical joint": "Цилиндрическое соединение", "Pin-slot joint": "Палец в пазу", "Planar joint": "Плоское соединение", "Ball joint": "Шаровой шарнир",
+  "Joint type": "Тип соединения", "Motion limits": "Пределы движения",
+  "Rotation about Z": "Вращение вокруг Z", "Travel along Z": "Ход вдоль Z", "Angle offset": "Начальный угол",
+  "Min": "Мин.", "Max": "Макс.", "Unlimited": "Без предела",
+  "Keeps both parts fixed to each other.": "Детали неподвижны друг относительно друга.",
+  "Turns only about the first side’s axis.": "Вращение только вокруг оси первой стороны.",
+  "Slides only along the first side’s axis.": "Скольжение только вдоль оси первой стороны.",
+  "Turns and slides on the first side’s axis.": "Вращение и скольжение по оси первой стороны.",
+  "Select a face, an edge or a plane for the axis, or click a part in the tree to use its origin.": "Выберите грань, ребро или плоскость для оси. Чтобы взять начало координат детали, щёлкните её в дереве.",
+  "The minimum motion limit must not exceed the maximum.": "Нижний предел движения не должен превышать верхний.",
+});
 export function t(s: string): string {
   return lang.value === "ru" ? RU[s] ?? s : s;
 }

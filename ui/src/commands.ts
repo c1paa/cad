@@ -172,7 +172,10 @@ export async function accept() {
   } else if (c.kind === "joint") {
     const v = c.values;
     if (!v.a || !v.b) return;
-    const args = { ...clean(v) };
+    const limits = Object.fromEntries(jointMotions(v.type)
+      .map(k => [k, (v.limits?.[k] ?? [null, null]).map((x: any) => x === "" ? null : x)])
+      .filter(([, pair]) => pair.some((x: any) => x != null)));
+    const args = { ...clean(v), limits, ...(c.editing ? { offset: v.offset || null, angle: v.angle || null } : {}) };
     const r = c.editing ? await S.run("joint_edit", { joint: c.editing, ...args, flip: !!v.flip }) : await S.run("joint_add", { assembly: c.comp, ...args });
     if (r) { await S.refresh(); endCommand(); }
   } else endCommand();
@@ -281,10 +284,14 @@ export function startMotion() {
   const kept = (d as any).motions?.[0]?.p;
   S.cmd.value = { kind: "motion", comp, joint: kept?.joint ?? js[0].id, from: kept?.from ?? "", to: kept?.to ?? "", steps: kept?.steps ?? 24, result: null, k: 0, play: false };
 }
+export const jointMotions = (type: string): string[] => ({
+  revolute: ["rot"], slider: ["z"], cylindrical: ["rot", "z"], pin_slot: ["rot", "x"],
+  planar: ["rot", "x", "y"], ball: ["rx", "ry", "rot"],
+} as Record<string, string[]>)[type] ?? [];
 export function startJoint(editing?: S.Joint) {
   endCommand();
   const p = editing?.params ?? {};
-  S.cmd.value = { kind: "joint", comp: S.active.value.comp, editing: editing?.id, field: editing ? null : "a", values: { type: editing?.type ?? "rigid", a: p.a ?? null, b: p.b ?? null, offset: p.offset ?? null, angle: p.angle ?? null, flip: p.flip ?? false } };
+  S.cmd.value = { kind: "joint", comp: S.active.value.comp, editing: editing?.id, field: editing ? null : "a", values: { type: editing?.type ?? "rigid", a: p.a ?? null, b: p.b ?? null, offset: p.offset ?? null, angle: p.angle ?? null, flip: p.flip ?? false, limits: structuredClone(p.limits ?? {}) } };
 }
 export function startMove() {
   const s = S.sel.value.find(s => s.path && s.path !== S.active.value.path) ?? S.sel.value.find(s => s.kind === "instance");
@@ -323,7 +330,9 @@ export function commandPick(s: Sel | null, x: number, y: number): boolean {
   }
   if (c.kind === "joint" && c.field) {
     const a = S.active.value.path, rest = a ? s.path.slice(a.length + 1) : s.path;
-    const v: any = { ref: S.asRef(s) };
+    if (a && s.path !== a && !s.path.startsWith(a + "/")) return true;
+    if (s.kind === "instance" && !rest) return true;
+    const v: any = { ref: s.kind === "instance" ? "origin" : S.asRef(s) };
     if (rest) v.on = rest;
     S.cmd.value = { ...c, values: { ...c.values, [c.field]: v }, field: c.field === "a" && !c.values.b ? "b" : null };
     return true;
@@ -363,7 +372,7 @@ export function allowed(): Allow {
   if (!c) { const a = S.active.value; void a; return k => k !== "sketch_pt" && k !== "region" && k !== "vertex"; }
   if (c.kind === "sketchplane") return k => k === "plane" || k === "face";
   if (c.kind === "measure") return k => ["face", "edge", "vertex"].includes(k);
-  if (c.kind === "joint") return k => !!c.field && ["face", "edge", "vertex"].includes(k);
+  if (c.kind === "joint") return k => !!c.field && ["face", "edge", "vertex", "plane"].includes(k);
   if (c.kind === "study") return k => !!c.field && k === "face";
   if (c.kind === "move") return () => false;
   if (c.type === "hole") return k => k === "face" || k === "sketch";

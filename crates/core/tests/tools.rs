@@ -1667,6 +1667,83 @@ fn a_part_is_dragged_the_way_its_joint_lets_it() {
 }
 
 #[test]
+fn dragging_a_rigid_tip_drives_its_slide_and_commits_one_undo() {
+    let a = A::new("drag-chain");
+    let d = a.ok("doc_new", json!({"name":"Drag chain"}))["doc"].clone();
+    for name in ["Base", "Carriage", "Tip"] {
+        a.ok("component_add", json!({"name":name}));
+        a.ok("feature_add", json!({"component":name,"type":"box","params":{"size":[8,8,2]}}));
+    }
+    a.ok("instance_edit", json!({"instance":"Base","fixed":true}));
+    let slider = a.ok("joint_add", json!({"name":"Travel","type":"slider","a":{"on":"Base","ref":"YZ"},"b":{"on":"Carriage","ref":"YZ"},"flip":true,"limits":{"z":[-3,10]}}))["id"].clone();
+    a.ok("joint_add", json!({"type":"rigid","a":{"on":"Carriage","ref":"origin"},"b":{"on":"Tip","ref":"origin"},"flip":true,"offset":[0,0,8]}));
+    let before = a.e.doc(d.as_str().unwrap()).unwrap().snap().rev;
+    let pull = json!({"instance":"Tip","from":[0,0,8],"to":[50,100,8]});
+    let mut preview = pull.clone();
+    preview["preview"] = json!(true);
+    let r = a.ok("instance_drag", preview);
+    near(&r["at"][0], 10.0);
+    near(&r["at"][1], 0.0);
+    near(&r["at"][2], 8.0);
+    assert_eq!(r["values"]["z"], json!(10.0), "{r}");
+    assert!(r["poses"].is_object(), "{r}");
+    assert_eq!(a.e.doc(d.as_str().unwrap()).unwrap().snap().rev, before, "preview wrote the document");
+    let mut commit = pull;
+    commit["revision"] = r["revision"].clone();
+    let r = a.ok("instance_drag", commit.clone());
+    near(&r["at"][0], 10.0);
+    assert!(a.err("instance_drag", commit).contains("changed during the drag"));
+    // Reversing immediately from the real limited position moves just two
+    // millimetres. Each physical grab, even a rapid one, is a separate undo.
+    let r = a.ok("instance_drag", json!({"instance":"Tip","from":r["at"],"to":[8,0,8]}));
+    near(&r["at"][0], 8.0);
+    let z = || {
+        let s = a.e.doc(d.as_str().unwrap()).unwrap().snap();
+        s.view.comps["root"].joints.iter().find(|j| Some(j.id.as_str()) == slider.as_str()).unwrap().p.get("z").and_then(Value::as_f64).unwrap_or(0.0)
+    };
+    near(&json!(z()), 8.0);
+    a.ok("undo", json!({}));
+    near(&json!(z()), 10.0);
+    a.ok("undo", json!({}));
+    near(&json!(z()), 0.0);
+    a.ok("undo", json!({"redo":true}));
+    near(&json!(z()), 10.0);
+    let path = a.dir.join("dragged.tenon");
+    a.ok("doc_save", json!({"path":path}));
+    a.ok("doc_close", json!({"doc":d}));
+    a.ok("doc_open", json!({"path":path}));
+    near(&json!(z()), 10.0);
+}
+
+#[test]
+fn cylindrical_drag_respects_independent_angle_and_travel_limits() {
+    let a = A::new("drag-cylinder");
+    a.ok("doc_new", json!({"name":"Cylindrical drag"}));
+    for name in ["Base", "Shaft"] { a.ok("component_add", json!({"name":name})); }
+    a.ok("instance_edit", json!({"instance":"Base","fixed":true}));
+    let joint = a.ok("joint_add", json!({"type":"cylindrical","a":{"on":"Base","ref":"origin"},"b":{"on":"Shaft","ref":"origin"},"flip":true,"limits":{"z":[-4,9],"rot":[-30,45]}}))["id"].clone();
+    let r = a.ok("instance_drag", json!({"instance":"Shaft","from":[12,0,2],"to":[0,12,52]}));
+    near(&r["values"]["rot"], 45.0);
+    near(&r["values"]["z"], 9.0);
+    near(&r["at"][0], 12.0 / 2.0_f64.sqrt());
+    near(&r["at"][1], 12.0 / 2.0_f64.sqrt());
+    near(&r["at"][2], 11.0);
+    let theta = 35.0_f64.to_radians();
+    let point = [12.0 * theta.cos(), 12.0 * theta.sin(), 4.0];
+    let moved = a.ok("instance_drag", json!({"instance":"Shaft","from":r["at"],"ray":{"o":[point[0]-30.0,point[1]+60.0,point[2]+100.0],"d":[0.3,-0.6,-1.0]}}));
+    near(&moved["values"]["rot"], 35.0);
+    near(&moved["values"]["z"], 2.0);
+    a.ok("joint_edit", json!({"joint":joint,"rot":45}));
+
+    assert!(a.err("joint_edit", json!({"joint":joint,"limits":{"z":[10,2]}})).contains("minimum motion limit"));
+    assert!(a.err("joint_edit", json!({"joint":joint,"limits":{"x":[1,2]}})).contains("no 'x' motion"));
+    a.ok("joint_edit", json!({"joint":joint,"type":"revolute","limits":{"rot":[null,60]}}));
+    let r = a.ok("instance_drag", json!({"instance":"Shaft","from":[8.485281374,8.485281374,2],"to":[-12,0,20]}));
+    near(&r["values"]["rot"], 60.0);
+    near(&r["at"][2], 2.0);
+}
+
+#[test]
 fn surfaces_are_offset_and_their_joins_graded() {
     let a = A::new("offsetsurf");
     a.ok("doc_new", json!({"name": "Shells"}));

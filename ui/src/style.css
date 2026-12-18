@@ -468,3 +468,5 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-we
 .colourpop input.code { flex: 1; min-width: 0; height: 26px; font: 12px ui-monospace, monospace; }
 .colourpop .auto { margin-top: 6px; height: 26px; color: var(--dim); }
 .linkbar { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 6px 8px 6px 14px; z-index: 6; white-space: nowrap; }
+
+.view.part-dragging, .view.part-dragging canvas { cursor: grabbing; }

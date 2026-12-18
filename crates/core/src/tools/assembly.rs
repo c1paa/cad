@@ -264,96 +264,190 @@ fn ray_line(o: DVec3, d: DVec3, p: DVec3, u: DVec3) -> f64 {
 fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let s = d.snap();
-    let i = s.view.instance(a["instance"].as_str().unwrap_or(""))?.clone();
+    if a["revision"].as_u64().is_some_and(|r| r != s.rev) {
+        return Err("the assembly changed during the drag; grab the part again".into());
+    }
+    let i = s.view.instance(a["instance"].as_str().unwrap_or(""))?;
+    if i.fixed { return Err(format!("'{}' is fixed", i.name)); }
     let from = DVec3::from(vec_arg(&s, &a["from"], "from")?.ok_or("'from': the grabbed point [x,y,z]")?);
-    let (ro, rd) = match (vec_arg(&s, &a["to"], "to")?, a["ray"].is_object()) {
-        (Some(t), _) => {
-            // a point is a ray that looks at it straight down the pull
-            let t = DVec3::from(t);
-            let v = t - from;
-            if v.length() < 1e-9 { return Ok(json!({"at": [from.x, from.y, from.z]}).into()); }
-            let n = if v.normalize().z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
-            let dir = v.cross(n).normalize();
-            (t - dir * 1000.0, dir)
-        }
-        (None, true) => (DVec3::from(vec_arg(&s, &a["ray"]["o"], "ray.o")?.ok_or("ray.o")?), DVec3::from(vec_arg(&s, &a["ray"]["d"], "ray.d")?.ok_or("ray.d")?).normalize()),
-        _ => return Err("say where to pull: 'to' [x,y,z] or the pointer 'ray' {o, d}".into()),
-    };
-    if i.fixed {
-        return Err(format!("'{}' is fixed", i.name));
-    }
+    let target = vec_arg(&s, &a["to"], "to")?.map(DVec3::from);
+    let ray = if target.is_none() {
+        let o = vec_arg(&s, &a["ray"]["o"], "ray.o")?.map(DVec3::from).ok_or("say where to pull: 'to' [x,y,z] or the pointer 'ray' {o, d}")?;
+        let n = vec_arg(&s, &a["ray"]["d"], "ray.d")?.map(DVec3::from).and_then(|u| u.try_normalize()).ok_or("ray.d must be a non-zero direction")?;
+        Some((o, n))
+    } else { None };
     let label = a["label"].as_str().map(String::from).unwrap_or_else(|| format!("drag {}", i.name));
-    let pl = s.placed.get(&i.parent).cloned().unwrap_or_default();
+    let pl = s.placed.get(&i.parent).ok_or("the assembly is not computed yet")?;
     let comp = &s.view.comps[&i.parent];
-    let mine = |x: &Option<String>| x.as_deref() == Some(i.id.as_str());
-    let mut axes = vec![];
-    for j in comp.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str())) {
-        if let Ok(x) = asm::joint_axis(&s.view, &s.results, &pl, &i.parent, j) {
-            if mine(&x.a) || mine(&x.b) {
-                axes.push((j, x));
-            }
-        }
-    }
-    // the side that moves: a joint where the instance is the second side first, one with freedom
-    axes.sort_by_key(|(_, x)| (x.free.is_empty(), !mine(&x.b)));
-    let Some((j, x)) = axes.into_iter().next() else {
-        // nothing holds it: it follows the pointer in the plane facing the view
-        let p = if a["to"].is_null() { ray_plane(ro, rd, from, rd).unwrap_or(from) } else { DVec3::from(vec_arg(&s, &a["to"], "to")?.unwrap()) };
-        let (at, _) = pl.xf.get(&i.id).map_or((i.at, i.rot), asm::xf_euler);
-        let by = p - from;
-        instance_edit(c, &json!({"doc": a["doc"], "instance": i.id, "at": [at[0] + by.x, at[1] + by.y, at[2] + by.z], "label": label}))?;
-        return Ok(json!({"at": [p.x, p.y, p.z], "moved": "free"}).into());
-    };
-    if x.free.is_empty() {
-        return Err(format!("'{}' is held by the rigid joint '{}'", i.name, j.name));
-    }
-    let f = x.frame;
-    let sign = if mine(&x.b) { 1.0 } else { -1.0 };
-    let has = |k: &str| x.free.contains(&k);
-    let along = rd.dot(f.z).abs();
-    let mut set = Map::new();
-    let mut moved = Xf::IDENTITY;
-    // turning: the angle the pointer sweeps about the axis, seen in the plane across it
-    if has("rot") && (along > 0.3 || !has("z")) {
-        let p = ray_plane(ro, rd, from, f.z).filter(|_| along > 0.15).or_else(|| ray_plane(ro, rd, from, rd)).unwrap_or(from);
-        let flat = |q: DVec3| { let v = q - f.o; v - f.z * v.dot(f.z) };
-        let (u, w) = (flat(from), flat(p));
-        if u.length() > 1e-6 && w.length() > 1e-6 {
-            let g = f.z.dot(u.cross(w)).atan2(u.dot(w)).to_degrees();
-            set.insert("rot".into(), json!(x.values.get("rot").copied().unwrap_or(0.0) + sign * g));
-            moved = Xf::rotate(f.o, f.z, g);
-        }
-    }
-    // sliding along the axis
-    if has("z") && along < 0.9 {
-        let t = ray_line(ro, rd, from, f.z);
-        set.insert("z".into(), json!(x.values.get("z").copied().unwrap_or(0.0) + sign * t));
-        moved = Xf::translate(f.z * t).mul(&moved);
-    }
-    // shifting in the plane of the joint
-    if has("x") || has("y") {
-        if let Some(p) = ray_plane(ro, rd, from, f.z) {
-            let v = p - from;
-            let mut by = DVec3::ZERO;
-            for (k, u) in [("x", f.x), ("y", f.y)] {
-                if has(k) {
-                    set.insert(k.into(), json!(x.values.get(k).copied().unwrap_or(0.0) + sign * v.dot(u)));
-                    by += u * v.dot(u);
+    let axes: Vec<_> = comp.joints.iter().filter(|j| !asm::COUPLINGS.contains(&j.ty.as_str()))
+        .filter_map(|j| asm::joint_axis(&s.view, &s.results, pl, &i.parent, j).ok().map(|x| (j, x))).collect();
+    // Walk the same grounded spanning tree as the assembly solver. A grab on
+    // a rigidly attached tip should find the hinge or slide further upstream.
+    let mut parent = std::collections::BTreeMap::new();
+    let mut seen: std::collections::HashSet<Option<&str>> = std::iter::once(None)
+        .chain(comp.instances.iter().filter(|j| j.fixed).map(|j| Some(j.id.as_str()))).collect();
+    let mut queue: std::collections::VecDeque<_> = std::iter::once(None)
+        .chain(comp.instances.iter().filter(|j| j.fixed).map(|j| Some(j.id.as_str()))).collect();
+    loop {
+        while let Some(prev) = queue.pop_front() {
+            for (k, (_, x)) in axes.iter().enumerate() {
+                let (next, sign) = if x.a.as_deref() == prev { (x.b.as_deref(), 1.) } else if x.b.as_deref() == prev { (x.a.as_deref(), -1.) } else { continue };
+                if seen.insert(next) {
+                    parent.insert(next, (prev, k, sign));
+                    queue.push_back(next);
                 }
             }
-            moved = Xf::translate(by).mul(&moved);
+        }
+        let Some(root) = comp.instances.iter().map(|j| Some(j.id.as_str())).find(|j| !seen.contains(j)) else { break };
+        seen.insert(root);
+        queue.push_back(root);
+    }
+
+    let mut node = Some(i.id.as_str());
+    let mut path = vec![];
+    while let Some((prev, k, sign)) = parent.get(&node) {
+        path.push((*k, *sign));
+        node = *prev;
+    }
+    let before = pl.xf.get(&i.id).copied().unwrap_or_else(|| asm::instance_xf(i));
+    let local = before.inv().pt(from);
+    let score = |p: DVec3| target.map_or_else(|| {
+        let (o, n) = ray.unwrap();
+        (p - o).cross(n).length_squared()
+    }, |t| (p - t).length_squared());
+    let base_score = score(from);
+    let mut trial = s.view.clone();
+    let mut chosen = None;
+    let mut driven = None;
+    let mut values = Map::new();
+    let mut sets = vec![];
+
+    for (k, sign) in path {
+        let (j, x) = &axes[k];
+        if j.p.get("locked").and_then(Value::as_bool) == Some(true) || follows(&s.view, j).is_some() { continue; }
+        let f = x.frame;
+        let has = |k: &str| x.free.contains(&k);
+        let across = target.or_else(|| ray.filter(|(_, n)| n.dot(f.z).abs() >= 0.15).and_then(|(o, n)| ray_plane(o, n, from, f.z)));
+        let mut next = Map::new();
+        let change = |m: &mut Map<String, Value>, k: &str, delta: f64| {
+            let from = x.values.get(k).copied().unwrap_or(0.0);
+            let mut to = from + sign * delta;
+            if let Some(l) = j.p.get("limits").and_then(|l| l.get(k)).and_then(Value::as_array).filter(|l| l.len() == 2) {
+                let scope = s.view.scope();
+                let lo = scope.num(&l[0]).ok().unwrap_or(f64::NEG_INFINITY);
+                let hi = scope.num(&l[1]).ok().unwrap_or(f64::INFINITY);
+                to = to.clamp(lo.min(hi), hi.max(lo));
+            }
+            if (to - from).abs() > 1e-7 { m.insert(k.into(), json!(to)); }
+        };
+        let mut around = from;
+        if has("rot") {
+            let flat = |p: DVec3| { let u = p - x.motion_origin; u - f.z * u.dot(f.z) };
+            let u = flat(from);
+            let cylinder = ray.filter(|_| has("z")).and_then(|(o, n)| {
+                let w = n.cross(f.z).try_normalize()?;
+                if u.length_squared() < 1e-12 { return None; }
+                // Compare perpendicular to both the sight ray and the slide
+                // axis: a slide cannot change this screen coordinate. Choose
+                // the nearer of the two rotations tracing the cylinder.
+                let a = w.dot(u);
+                let b = w.dot(f.z.cross(u));
+                let c = w.dot(o - x.motion_origin);
+                let radius = a.hypot(b);
+                if radius < 1e-6 { return None; }
+                let phase = b.atan2(a);
+                let g = (c / radius).clamp(-1., 1.).acos();
+                let wrap = |q: f64| (q + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+                let (p, q) = (wrap(phase + g), wrap(phase - g));
+                Some(if p.abs() < q.abs() { p.to_degrees() } else { q.to_degrees() })
+            });
+            let delta = cylinder.or_else(|| if let Some(p) = across {
+                let w = flat(p);
+                (u.length() > 1e-6 && w.length() > 1e-6).then(|| f.z.dot(u.cross(w)).atan2(u.dot(w)).to_degrees())
+            } else {
+                // In an edge-on view use the projected tangent, not an
+                // unstable intersection with the nearly parallel plane.
+                let (o, n) = ray.unwrap();
+                let radius = u.length();
+                (radius > 1e-6).then(|| (ray_line(o, n, from, f.z.cross(u) / radius) / radius).clamp(-1., 1.).asin().to_degrees())
+            });
+            if let Some(g) = delta {
+                change(&mut next, "rot", g);
+                if let Some(r) = next.get("rot").and_then(Value::as_f64) {
+                    let actual_delta = sign * (r - x.values.get("rot").copied().unwrap_or(0.0));
+                    around = Xf::rotate(x.motion_origin, f.z, actual_delta).pt(from);
+                }
+            }
+        }
+        if has("z") {
+            let t = target.map_or_else(|| { let (o, n) = ray.unwrap(); ray_line(o, n, around, f.z) }, |p| (p - from).dot(f.z));
+            change(&mut next, "z", t);
+        }
+        if let Some(p) = across {
+            for (k, u) in [("x", f.x), ("y", f.y)] {
+                if has(k) { change(&mut next, k, (p - from).dot(u)); }
+            }
+        }
+        if next.is_empty() { continue; }
+        let cm = trial.comps.get_mut(&i.parent).unwrap();
+        let j2 = cm.joints.iter_mut().find(|q| q.id == j.id).unwrap();
+        let original = j2.p.clone();
+        j2.p.extend(next.clone());
+        // Hold the driven coordinate while solving a loop, as joint_edit
+        // does. The lock is only in the working copy, not a document edit.
+        j2.p.insert("locked".into(), json!(true));
+        let p = asm::place(&trial, &s.results, &i.parent);
+        trial.comps.get_mut(&i.parent).unwrap().joints.iter_mut().find(|q| q.id == j.id).unwrap().p = original;
+        let solved = p.xf.get(&i.id).map(|t| t.pt(local)).unwrap_or(from);
+        if p.problems.iter().any(|(id, msg)| pl.problems.get(id) != Some(msg)) || score(solved) >= base_score - 1e-9 { continue; }
+        driven = Some(j.name.as_str());
+        values = next;
+        sets = values.iter().map(|(k, v)| set(&j.id, &format!("p.{k}"), v.clone())).collect();
+        // Keep dependent values in the same history entry. Commit never
+        // records any temporary lock or calls joint_edit a second time.
+        for (jid, vars) in &p.values {
+            if jid != &j.id {
+                sets.extend(vars.iter().map(|(k, v)| set(jid, &format!("p.{k}"), json!(v))));
+            }
+        }
+        chosen = Some(p);
+        break;
+    }
+    let mut free = false;
+    if chosen.is_none() && node.is_some_and(|id| pl.loose.iter().any(|r| r == id)) && driven.is_none() && (axes.is_empty() || parent.get(&Some(i.id.as_str())).is_none()) {
+        // A loose root can still be placed in the view plane. Its attached
+        // instances follow it through the ordinary assembly solver.
+        let root = node.unwrap();
+        let t = target.unwrap_or_else(|| { let (o, n) = ray.unwrap(); ray_plane(o, n, from, n).unwrap_or(from) });
+        let shift = t - from;
+        if shift.length_squared() > 1e-12 {
+            let r = trial.comps.get_mut(&i.parent).unwrap().instances.iter_mut().find(|j| j.id == root).unwrap();
+            (r.at, r.rot) = asm::xf_euler(&Xf::translate(shift).mul(pl.xf.get(root).unwrap_or(&asm::instance_xf(r))));
+            sets = vec![set(root, "at", json!(r.at)), set(root, "rot", json!(r.rot))];
+            chosen = Some(asm::place(&trial, &s.results, &i.parent));
+            free = true;
         }
     }
-    if set.is_empty() {
-        return Ok(json!({"at": [from.x, from.y, from.z], "joint": j.name}).into());
-    }
-    let mut args = json!({"doc": a["doc"], "joint": j.id, "label": label});
-    for (k, v) in &set {
-        args[k] = json!((v.as_f64().unwrap() * 1e4).round() / 1e4);
-    }
-    joint_edit(c, &args)?;
-    let to = moved.pt(from);
-    Ok(json!({"at": [to.x, to.y, to.z], "joint": j.name, "values": set}).into())
+
+    let preview = a["preview"] == true;
+    let placed = if let Some(p) = chosen {
+        if preview { p } else {
+            let (_, snap, _) = c.e.edit_separate(&d, &label, c.by(), |_, v| {
+                let current = v.comps.get(&i.parent).ok_or("the assembly changed during the drag; grab the part again")?;
+                if current.joints != comp.joints || current.instances != comp.instances || d.snap().rev != s.rev {
+                    return Err("the assembly changed during the drag; grab the part again".into());
+                }
+                Ok((sets, ()))
+            })?;
+            snap.placed.get(&i.parent).map(|p| p.as_ref().clone()).unwrap_or(p)
+        }
+    } else { pl.as_ref().clone() };
+    let at = placed.xf.get(&i.id).map(|x| x.pt(local)).unwrap_or(from);
+    let mut out = json!({"at": at.to_array(), "revision": s.rev});
+    if let Some(name) = driven { out["joint"] = json!(name); out["values"] = json!(values); }
+    if free { out["moved"] = json!("free"); }
+    if preview { out["poses"] = json!(placed.xf); }
+    Ok(out.into())
 }
 
 fn instance_edit(c: &Cx, a: &Value) -> R<Reply> {
@@ -519,6 +613,20 @@ fn follows<'a>(v: &'a View, j: &crate::doc::Joint) -> Option<&'a crate::doc::Joi
     v.comps.get(&j.parent)?.joints.iter().find(|c| asm::COUPLINGS.contains(&c.ty.as_str()) && c.p.get("b").and_then(|x| x.as_str()) == Some(j.id.as_str()))
 }
 
+fn validate_joint_limits(limits: &Value, ty: &str, scope: &crate::expr::Scope) -> R<()> {
+    if limits.is_null() { return Ok(()); }
+    let keys = limits.as_object().ok_or("motion limits must be an object with [minimum, maximum] pairs")?;
+    for (k, pair) in keys {
+        if !asm::freedoms(ty).contains(&k.as_str()) { return Err(format!("a {ty} joint has no '{k}' motion to limit")); }
+        let p = pair.as_array().filter(|l| l.len() == 2).ok_or_else(|| format!("{k}: a motion limit is [minimum, maximum]; use null for no limit"))?;
+        let read = |q: &Value| if q.is_null() { Ok(None) } else { scope.num(q).and_then(|v| if v.is_finite() { Ok(Some(v)) } else { Err("the limit must be finite".into()) }) };
+        if let (Some(lo), Some(hi)) = (read(&p[0])?, read(&p[1])?) {
+            if lo > hi { return Err("The minimum motion limit must not exceed the maximum.".into()); }
+        }
+    }
+    Ok(())
+}
+
 fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
     let d = c.doc(a)?;
     let ty = a["type"].as_str().unwrap_or("rigid");
@@ -529,6 +637,7 @@ fn joint_add(c: &Cx, a: &Value) -> R<Reply> {
         return Err(format!("unknown joint type '{ty}' ({}; couplings between two joints: {})", asm::JOINT_TYPES.join(", "), asm::COUPLINGS.join(", ")));
     }
     let ((id, asm_id), snap, tx) = c.e.edit(&d, &format!("{ty} joint"), c.by(), |s, v| {
+        validate_joint_limits(&a["limits"], ty, &v.scope())?;
         let asm_id = root_or(v, a["assembly"].as_str().unwrap_or(""))?;
         let (x, y) = (joint_side(v, &asm_id, &a["a"])?, joint_side(v, &asm_id, &a["b"])?);
         let id = s.new_id("j", &[]);
@@ -684,7 +793,10 @@ fn joint_edit(c: &Cx, a: &Value) -> R<Reply> {
             return Err(format!("'{}' follows {driver} through '{}'; move {driver} instead, or delete the coupling", j.name, cp.name));
         }
     }
-    let free = asm::freedoms(a["type"].as_str().unwrap_or(&j.ty));
+    let ty = a["type"].as_str().unwrap_or(&j.ty);
+    if !asm::JOINT_TYPES.contains(&ty) { return Err(format!("unknown joint type '{ty}'")); }
+    if a.get("limits").is_some() { validate_joint_limits(&a["limits"], ty, &s.view.scope())?; }
+    let free = asm::freedoms(ty);
     for k in ["rot", "x", "y", "z", "rx", "ry"] {
         if !a[k].is_null() && !free.contains(&k) {
             return Err(format!("a {} joint has no '{k}'{}", j.ty, if free.is_empty() { ": it is rigid".into() } else { format!("; it has {}", free.join(", ")) }));
@@ -896,7 +1008,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "instance_drag", group: "assembly",
         doc: "Drags an instance as a hand would: grab the point 'from' on it and pull it toward 'to' (or along the pointer 'ray' {o, d}). It moves only the way its joints let it: a revolute turns about its axis, a slider slides, a planar joint shifts in its plane; an instance with no joints moves freely, a fixed or rigidly held one does not move. Points are in the coordinates of its assembly. Returns where the grabbed point went, to continue from.",
-        props: r#"{"doc":null,"instance":{"type":"string","description":"instance id or name"},"from":{"type":"array","description":"[x,y,z] grabbed point on the instance"},"to":{"type":"array","description":"[x,y,z] where to pull it"},"ray":{"type":"object","description":"{o:[x,y,z], d:[x,y,z]}: pull toward the pointer instead of a point"},"label":{"type":"string","description":"name of this change in the history"}}"#,
+        props: r#"{"doc":null,"instance":{"type":"string","description":"instance id or name"},"from":{"type":"array","description":"[x,y,z] grabbed point on the instance"},"to":{"type":"array","description":"[x,y,z] where to pull it"},"ray":{"type":"object","description":"{o:[x,y,z], d:[x,y,z]}: pull toward the pointer instead of a point"},"label":{"type":"string","description":"name of this change in the history"},"preview":{"type":"boolean","description":"return transient solved poses without changing the document"},"revision":{"type":"integer","description":"revision from preview; a stale drag is rejected"}}"#,
         required: &["instance", "from"], read: false, run: instance_drag,
     },
     Tool {

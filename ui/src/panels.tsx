@@ -778,11 +778,11 @@ export function Nav() {
 
 // ---------------------------------------------------------------- command dialogs
 /** A field for a number or an expression. With dim, bare numbers are read and shown in the units of the document. */
-export function Expr({ v, set, bad, dim, ph }: { v: any; set: (v: any) => void; bad?: boolean; dim?: U.Dim; ph?: string }) {
+export function Expr({ v, set, bad, dim, ph, label }: { v: any; set: (v: any) => void; bad?: boolean; dim?: U.Dim; ph?: string; label?: string }) {
   const r = useRef<HTMLInputElement>(null), txt = U.shown(v, dim);
   useEffect(() => { if (r.current && document.activeElement !== r.current) r.current.value = txt; }, [txt]);
   const val = () => U.typed(r.current!.value, dim);
-  return <input ref={r} class={bad ? "bad" : ""} defaultValue={txt} placeholder={ph} list="params" onInput={() => set(val())} onBlur={() => { if (r.current) r.current.value = U.shown(v, dim); }} onKeyDown={e => {
+  return <input ref={r} aria-label={label} class={bad ? "bad" : ""} defaultValue={txt} placeholder={ph} list="params" onInput={() => set(val())} onBlur={() => { if (r.current) r.current.value = U.shown(v, dim); }} onKeyDown={e => {
     if (e.key === "Enter") { e.preventDefault(); C.accept(); }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") { const m = /^(-?[\d.]+)(.*)$/.exec(r.current!.value); if (m) { e.preventDefault(); const n = +(+m[1] + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1)).toFixed(4); r.current!.value = n + m[2]; set(val()); } }
   }} />;
@@ -966,16 +966,34 @@ export function CommandPanel() {
   }
   if (c.kind === "joint") {
     const v = c.values, set = (x: any) => (S.cmd.value = { ...c, values: { ...v, ...x } });
+    const types = { rigid: t("Rigid joint"), revolute: t("Revolute joint"), slider: t("Slider joint"), cylindrical: t("Cylindrical joint"), pin_slot: t("Pin-slot joint"), planar: t("Planar joint"), ball: t("Ball joint") };
+    const motionLabel = (k: string) => k === "rot" ? t("Rotation about Z") : k === "z" ? t("Travel along Z") : k.toUpperCase();
+    const currentLimits = v.limits ?? {};
+    const limit = (k: string, n: number, x: any) => {
+      const pair = [...(currentLimits[k] ?? [null, null])]; pair[n] = x;
+      set({ limits: { ...currentLimits, [k]: pair } });
+    };
+    const hint = ({ rigid: "Keeps both parts fixed to each other.", revolute: "Turns only about the first side’s axis.", slider: "Slides only along the first side’s axis.", cylindrical: "Turns and slides on the first side’s axis." } as Record<string, string>)[v.type];
     const sideF = (k: string, l: string) => <div class="fld"><label>{t(l)}</label><div class={"pickf" + (c.field === k ? " on" : "")} onClick={() => (S.cmd.value = { ...c, field: k })}>{v[k] ? <span class="tok"><span>{(v[k].on ? Object.values(S.doc.value!.components).flatMap(x => x.instances).find(i => i.id === v[k].on.split("/").pop())?.name + ": " : "") + names(v[k].ref)}</span></span> : t("Select") + "…"}</div></div>;
     return (
       <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
         {head(t("Joint"), "joint")}
         <div class="body">
-          <div class="fld"><label>{t("Type")}</label><select value={v.type} onChange={e => set({ type: e.currentTarget.value })}>{["rigid", "revolute", "slider", "cylindrical", "pin_slot", "planar", "ball"].map(o => <option value={o}>{t(o)}</option>)}</select></div>
+          <div class="fld"><label>{t("Type")}</label><select aria-label={t("Joint type")} value={v.type} onChange={e => set({ type: e.currentTarget.value })}>{Object.entries(types).map(([k, label]) => <option value={k}>{label}</option>)}</select></div>
+          {hint && <p class="command-tip">{t(hint)}</p>}
+          <p class="command-tip">{t("Select a face, an edge or a plane for the axis, or click a part in the tree to use its origin.")}</p>
           {sideF("a", "First side")}{sideF("b", "Second side")}
-          <div class="fld"><label>{t("Offset")}</label><Expr v={v.offset} set={x => set({ offset: x })} /></div>
-          <div class="fld"><label>{t("Angle")}</label><Expr v={v.angle} set={x => set({ angle: x })} /></div>
+          <div class="fld"><label>{t("Offset")}</label><Expr v={v.offset} dim="length" label={t("Offset")} set={x => set({ offset: x })} /></div>
+          <div class="fld"><label>{t("Angle offset")}</label><Expr v={v.angle} dim="angle" label={t("Angle offset")} set={x => set({ angle: x })} /></div>
           <div class="fld"><label>{t("Same direction")}</label><input type="checkbox" checked={v.flip} onChange={e => set({ flip: e.currentTarget.checked })} /></div>
+          {C.jointMotions(v.type).length > 0 && <div class="joint-limits">
+            <div class="hd">{t("Motion limits")}</div>
+            {C.jointMotions(v.type).map(k => <div class="fld" key={k}><label>{motionLabel(k)}</label>
+              <div class="row">{["Min", "Max"].map((cap, n) => <Expr key={cap} v={currentLimits[k]?.[n]}
+                label={motionLabel(k) + " · " + t(cap)} ph={t(cap) + " · " + t("Unlimited")}
+                dim={k.startsWith("r") ? "angle" : "length"} set={x => limit(k, n, x)} />)}</div>
+            </div>)}
+          </div>}
         </div>
         <div class="foot"><button class="btn" onClick={C.endCommand}>{t("Cancel")}</button><button class="btn pri" disabled={!v.a || !v.b} onClick={C.accept}>{t("OK")}</button></div>
       </div>
