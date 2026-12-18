@@ -326,6 +326,29 @@ pub struct Hole {
     pub bot: f64,
 }
 
+// A bend or an open slot also has an inward-facing cylindrical surface. Require
+// a full circular rim (OCCT reports trimmed circles as arcs) and a clear, axial
+// approach for the tool. A missing proof is not an invitation to drill.
+fn clear_drill_column(st: &State, o: DVec3, r: f64, bottom: f64) -> R<bool> {
+    let tol = 1e-5_f64.min(r * 0.01);
+    let solids: Vec<_> = st.bodies.iter().filter(|b| b.solid() && !b.reference).filter(|b| {
+        let p = b.shape.props();
+        p.max.z > bottom + tol && p.min.x < o.x + r && p.max.x > o.x - r
+            && p.min.y < o.y + r && p.max.y > o.y - r
+    }).collect();
+    let top = solids.iter().map(|b| b.shape.props().max.z).fold(bottom, f64::max);
+    if top - bottom <= tol { return Ok(false); }
+    // Stop just short of the bottom and wall: touching the designed boundary
+    // is intended; any overlapping solid above it (including another body) is not.
+    let base = DVec3::new(o.x, o.y, bottom + tol);
+    let probe = Shape::cylinder(&Frame::from_normal(base, DVec3::Z), r - tol, r - tol, top - bottom, "approach")?;
+    for b in solids {
+        let common = Shape::boolean(tenon_kernel::BoolOp::Intersect, std::slice::from_ref(&b.shape), std::slice::from_ref(&probe), false)?;
+        if common.solid_count() != 0 { return Ok(false); }
+    }
+    Ok(true)
+}
+
 pub fn holes(st: &State, faces: &Value) -> R<Vec<Hole>> {
     let picked: Option<Vec<(usize, usize)>> = if faces.is_null() {
         None
@@ -347,9 +370,15 @@ pub fn holes(st: &State, faces: &Value) -> R<Vec<Hole>> {
             let (Some(ax), Some(o), Some(r)) = (f.axis, f.origin, f.radius) else {
                 continue;
             };
-            if f.kind != "cylinder" || !f.inner || ax.z.abs() < 0.999 {
+            if f.kind != "cylinder" || !f.inner || ax.truncate().length() > 1e-6 {
                 continue;
             }
+            let closed_rim = f.edges.iter().map(|e| &t.edges[*e]).any(|e| {
+                e.kind == "circle" && e.radius.is_some_and(|er| (er - r).abs() < 1e-5)
+                    && e.origin.is_some_and(|c| c.truncate().distance(o.truncate()) < 1e-5)
+                    && e.dir.is_some_and(|d| d.truncate().length() < 1e-6)
+            });
+            if !closed_rim { continue; }
             let zs: Vec<f64> = f
                 .edges
                 .iter()
@@ -359,6 +388,7 @@ pub fn holes(st: &State, faces: &Value) -> R<Vec<Hole>> {
                 zs.iter().cloned().fold(f64::MIN, f64::max),
                 zs.iter().cloned().fold(f64::MAX, f64::min),
             );
+            if !clear_drill_column(st, o, r, bot)? { continue; }
             let at = DVec3::new(o.x, o.y, bot);
             // a hole made of several faces (split by a seam or a cross hole): one hole
             if let Some(h) = out.iter_mut().find(|h| {

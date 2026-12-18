@@ -1423,6 +1423,46 @@ fn a_surface_is_trimmed_and_extended() {
 }
 
 #[test]
+fn cam_rejects_open_bends_and_obstructed_bores() {
+    let a = A::new("cam-bore-wall");
+    let preview = || a.ok("cam", json!({"ops":[{"type":"drill"}],"preview":true}));
+    for r in [2, 3] {
+        a.ok("doc_new", json!({"name":format!("Open bend R{r}")}));
+        a.ok("sketch", json!({"plane":"XY","name":"Path","shapes":[{"type":"polyline","pts":[[0,30],[0,0],[40,0]]}]}));
+        a.ok("feature_add", json!({"type":"sheet_metal","params":{"profile":"Path","t":1,"r":r,"width":15}}));
+        let v = preview();
+        assert_eq!(v["ops"], json!([]), "{v}");
+        assert!(v["warnings"].to_string().contains("no vertical holes"), "{v}");
+    }
+    for (name, x, height) in [("Side breakout", 9, 20), ("Opens only downwards", 0, 8)] {
+        a.ok("doc_new", json!({"name":name}));
+        a.ok("feature_add", json!({"type":"box","params":{"size":[20,20,20]}}));
+        a.ok("feature_add", json!({"type":"cylinder","params":{"at":[x,0,0],"d":6,"h":height,"op":"cut"}}));
+        assert_eq!(preview()["ops"], json!([]), "{name}");
+    }
+    a.ok("doc_new", json!({"name":"Counterbore"}));
+    a.ok("feature_add", json!({"type":"box","params":{"size":[20,20,20]}}));
+    a.ok("feature_add", json!({"type":"hole","params":{"on":{"faces":{"normal":"Z"}},"at":[[0,0]],"kind":"counterbore","d":4,"head_d":8,"head_depth":2}}));
+    let v = preview();
+    assert_eq!(v["ops"].as_array().unwrap().len(), 2, "{v}");
+    assert!(v["ops"].as_array().unwrap().iter().all(|op| op["holes"] == 1), "{v}");
+    for (d, depth) in [(4, None), (6, Some(8))] {
+        a.ok("doc_new", json!({"name":format!("Bored block {d}")}));
+        a.ok("feature_add", json!({"type":"box","params":{"size":[20,20,20]}}));
+        assert_eq!(preview()["ops"], json!([]));
+        let mut p = json!({"on":{"faces":{"normal":"Z"}},"at":[[0,0]],"d":d});
+        if let Some(depth) = depth { p["depth"] = json!(depth); }
+        a.ok("feature_add", json!({"type":"hole","params":p}));
+        let v = preview();
+        assert_eq!(v["ops"][0]["holes"], 1, "{v}");
+        assert!(v["ops"][0]["tool"].as_str().unwrap().contains(&format!("⌀{d} mm")), "{v}");
+        a.ok("sketch", json!({"plane":"XY","offset":25,"name":"Cover","shapes":[{"type":"rect","center":[0,0],"w":6,"h":6}]}));
+        a.ok("feature_add", json!({"type":"extrude","params":{"profile":"Cover","distance":2,"op":"new"}}));
+        assert_eq!(preview()["ops"], json!([]), "a separate solid blocks the approach");
+    }
+}
+
+#[test]
 fn a_part_is_milled_into_gcode() {
     let a = A::new("cam");
     a.ok("doc_new", json!({"name": "Plate"}));
