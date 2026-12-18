@@ -408,7 +408,7 @@ pub fn holes(st: &State, faces: &Value) -> R<Vec<Hole>> {
         }
     }
     if picked.is_some() && out.is_empty() {
-        return Err("none of the faces is a vertical round hole".into());
+        return Err("none of the selected faces is a vertical round hole accessible from above".into());
     }
     out.sort_by(|a, b| a.at.y.total_cmp(&b.at.y).then(a.at.x.total_cmp(&b.at.x)));
     Ok(out)
@@ -527,7 +527,7 @@ pub fn run(st: &State, setup: &Setup, ops: &[Op]) -> R<(Vec<OpOut>, Vec<String>)
             "drill" => {
                 let all = holes(st, &op.faces).map_err(at)?;
                 if all.is_empty() {
-                    warn.push(format!("{}: there are no vertical holes", op.name));
+                    warn.push(format!("{}: there are no vertical holes with a closed rim and a clear approach from above", op.name));
                     continue;
                 }
                 let mut sizes: Vec<f64> = vec![];
