@@ -2,6 +2,7 @@
 import { batch, effect, signal } from "@preact/signals";
 import * as api from "./api";
 import { t } from "./i18n";
+import { modeOf, modeReady } from "./chamfer-mode";
 import * as S from "./store";
 import type { Frame, Sel, V3 } from "./store";
 import { accepts, filterOf, kindsOf } from "./pickfilter";
@@ -73,6 +74,11 @@ export async function startFeature(type: string, editing?: S.Feature, preset: an
   const values: any = { ...preset };
   if (editing) Object.assign(values, structuredClone(editing.params));
   const c: any = { kind: "feature", type, spec, comp, path: S.active.value.path, editing: editing?.id, values, field: null, error: null, warn: [], label: t(spec.label) };
+  if (type === "chamfer") {
+    // Older versions accepted both values and the kernel used the angle.
+    c.chamferMode = modeOf(values);
+    if (c.chamferMode === "angle") delete values.d2;
+  }
   // what is already selected goes into the first field that takes it
   const now = S.sel.value.filter(s => s.comp === comp);
   if (!editing) {
@@ -132,7 +138,7 @@ export function change(values: any, more: any = {}) {
 let timer: any, ctl: AbortController | null = null;
 function schedule(ms: number) { clearTimeout(timer); timer = setTimeout(preview, ms); }
 const clean = (v: any) => Object.fromEntries(Object.entries(v).filter(([, x]) => x != null && x !== ""));
-export const ready = (c: any) => c.spec.params.every((p: any) => !p.required || (c.values[p.name] != null && c.values[p.name] !== ""));
+export const ready = (c: any) => (c.type !== "chamfer" || modeReady(c.chamferMode, c.values)) && c.spec.params.every((p: any) => !p.required || (c.values[p.name] != null && c.values[p.name] !== ""));
 
 export async function preview() {
   const c = S.cmd.value;

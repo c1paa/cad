@@ -516,6 +516,9 @@ pub fn validate(ty: &str, p: &Map<String, Value>, partial: bool) -> Result<(), S
             _ => {}
         }
     }
+    if ty == "chamfer" && ["d2", "angle"].iter().all(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+        return Err("chamfer: choose either the second distance (d2) or the angle, not both; clear the unused parameter".into());
+    }
     if !partial {
         for q in s.params.iter().filter(|q| q.required) {
             if p.get(q.name).is_none_or(|v| v.is_null()) {

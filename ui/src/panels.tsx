@@ -4,6 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import * as api from "./api";
 import * as C from "./commands";
+import { modeFields, type ChamferMode } from "./chamfer-mode";
 import { Icon } from "./icons";
 import { lang, setLang, t, tShort } from "./i18n";
 import { closeGaps, constrain, defineSketch, mirrorSel, moveSel, offsetSel, removeRedundant, setTool, toggleConstruction } from "./sketcher";
@@ -372,10 +373,7 @@ function Row({ d, k, icon, name, on, act, dim, eye, onEye, sub, onClick, onDbl, 
   );
 }
 /** Value of a kept measurement with its unit: 12.5 mm, 30°, [1, 2, 3] mm. */
-const measureText = (m: S.Meas) => {
-  const u = m.unit === "deg" ? "°" : m.unit === "mm2" ? " mm²" : m.unit === "mm3" ? " mm³" : " " + (m.unit ?? "mm");
-  return Array.isArray(m.value) ? m.value.map(x => num(x, 2)).join(", ") + u : m.value != null ? num(m.value, 2) + u : "";
-};
+const measureText = (m: S.Meas) => U.fmtMeasurement(m.value, m.unit);
 const isSel = (k: Sel["kind"], ref: string, path: string) => S.sel.value.some(s => s.kind === k && s.ref === ref && s.path === path);
 const pickRow = (s: Sel) => (e: MouseEvent) => { const on = S.sel.value.some(x => S.same(x, s)); if (C.commandPick(s, 0, 0)) return; S.sel.value = e.shiftKey || e.metaKey ? (on ? S.sel.value.filter(x => !S.same(x, s)) : [...S.sel.value, s]) : [s]; };
 
@@ -706,7 +704,7 @@ function Stat() {
   }
   const rq = d.requirements ?? [];
   if (rq.length) { const bad = rq.filter(r => r.state === "fail").length, unk = rq.filter(r => r.state === "unknown").length; out.push(<button class="chip req" style={{ color: bad ? "var(--err)" : unk ? "var(--warn)" : "var(--ok)" }} title={rq.map(r => `${r.state === "pass" ? "✓" : r.state === "fail" ? "✗" : "?"} ${r.text || r.expr}`).join("\n")} onClick={() => (S.dialog.value = { kind: "reqs" })}>{bad ? "✗" : unk ? "?" : "✓"} {rq.length - bad - unk}/{rq.length}</button>); }
-  if (!out.length) { const b = C.vp.value?.box; camTick.value; if (b && !b.isEmpty()) { const z = b.getSize(new THREE.Vector3()); out.push(<span>{[z.x, z.y, z.z].map(x => num(U.toUnit(x), U.decimals())).join(" × ")} {U.lenUnit()}</span>); } }
+  if (!out.length) { const vp = C.vp.value, b = vp?.displayBox; camTick.value; if (b && !b.isEmpty()) { const z = b.getSize(new THREE.Vector3()); out.push(<span title={vp?.displayBoxApproximate ? t("Approximate visible bounds") : undefined}>{vp?.displayBoxApproximate ? "≈ " : ""}{[z.x, z.y, z.z].map(x => num(U.toUnit(x), U.decimals())).join(" × ")} {U.lenUnit()}</span>); } }
   return <div class="stat">{out}</div>;
 }
 
@@ -945,11 +943,15 @@ export function CommandPanel() {
   if (!c) return null;
   const head = (n: string, icon: string) => <div class="hd"><Icon n={icon} size={17} /><span>{n}</span><span class="sp" /><button class="ib" style={{ width: "22px", height: "22px" }} aria-label={t("Cancel")} onClick={C.endCommand}><Icon n="close" size={13} /></button></div>;
   if (c.kind === "feature") {
-    const show = (p: any) => { if (p.type === "regions" || p.name === "require_overlap" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
+    const show = (p: any) => { if (c.type === "chamfer" && ((p.name === "d2" && c.chamferMode !== "two") || (p.name === "angle" && c.chamferMode !== "angle"))) return false; if (p.type === "regions" || p.name === "require_overlap" || (p.name === "targets" && (c.values.op ?? "new") === "new")) return false; if (!p.when) return true; const [k, l] = p.when.split("="); return l.split(",").includes(c.values[k] ?? c.spec.params.find((q: any) => q.name === k)?.default); };
     return (
       <div class="pane dlg" onKeyDown={e => e.stopPropagation()}>
         {head(c.editing ? `${c.label}: ${S.comp.value?.features.find(f => f.id === c.editing)?.name ?? ""}` : c.label, c.type)}
         <div class="body">
+          {c.type === "chamfer" && <div class="fld"><label>{t("Chamfer mode")}<select value={c.chamferMode} onChange={e => {
+            const m = e.currentTarget.value as ChamferMode;
+            C.change(modeFields(m, c.values), { chamferMode: m });
+          }}><option value="equal">{t("Equal distances")}</option><option value="two">{t("Two distances")}</option><option value="angle">{t("Distance and angle")}</option></select></label></div>}
           {c.type === "hole" && <p class="command-tip">{t(c.values.on ? "Click again on the same face to add another hole." : "Click a flat face where you want the center of the hole.")}</p>}
           {c.spec.params.filter((p: any) => show(p) && (c.type !== "extrude" || p.required || !["reverse", "start", "taper", "targets"].includes(p.name))).map((p: any) => <Field key={p.name} p={p} c={c} />)}
           {c.type === "extrude" && <><button type="button" class="advanced-fields" aria-expanded={more.value} onClick={() => (more.value = !more.value)}><Icon n="chev" size={14} />{t("Advanced")}</button>
@@ -1518,7 +1520,13 @@ function Cam() {
     </>}
   </Win>;
 }
-const GDT = ["flatness", "straightness", "circularity", "cylindricity", "profile_line", "profile_surface", "parallelism", "perpendicularity", "angularity", "position", "concentricity", "symmetry", "runout", "total_runout"];
+const GDT_NAMES: Record<string, string> = {
+  flatness: "Flatness", straightness: "Straightness", circularity: "Circularity", cylindricity: "Cylindricity",
+  profile_line: "Profile of a line", profile_surface: "Profile of a surface", parallelism: "Parallelism",
+  perpendicularity: "Perpendicularity", angularity: "Angularity", position: "True position", concentricity: "Concentricity",
+  symmetry: "Symmetry", runout: "Circular runout", total_runout: "Total runout",
+};
+const GDT = Object.keys(GDT_NAMES);
 /** A drawing sheet with what a workshop needs on it: tolerances, fits, datums, frames, surface finish, a detail. */
 function DrawingDlg() {
   const o = useSignal<any>({ size: "", projection: "first", section: "", tolerance: "ISO 2768-m", dim_tol: "", hole_fit: "", roughness: "", note: "", author: "", balloons: false, bom_table: false, centerlines: true, ordinates: true, set: false });
@@ -1566,8 +1574,8 @@ function DrawingDlg() {
         {datums.value.map((d, i) => <div class="row"><b>{d.label}</b><span class="grow" /><button class="ib" aria-label={t("Delete")} onClick={() => (datums.value = datums.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
         <button class="lnk" onClick={() => { const f = face(); if (f) datums.value = [...datums.value, { label: next, face: f }]; }}>+ {t("Datum")} {next} {t("from selection")}</button>
         <div class="hd">{t("Tolerance frames")}</div>
-        {gdt.value.map((g, i) => <div class="row"><span class="grow">{t("gdt_" + g.symbol)} {g.value}{g.datum ? " | " + g.datum : ""}</span><button class="ib" aria-label={t("Delete")} onClick={() => (gdt.value = gdt.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
-        <div class="row"><select value={sym.value} onChange={e => (sym.value = e.currentTarget.value)}>{GDT.map(k => <option value={k}>{t("gdt_" + k)}</option>)}</select><input type="number" step="any" min="0" value={val.value} onChange={e => (val.value = +e.currentTarget.value)} style={{ width: "60px" }} /><input value={dat.value} onChange={e => (dat.value = e.currentTarget.value)} style={{ width: "36px" }} /></div>
+        {gdt.value.map((g, i) => <div class="row"><span class="grow">{t(GDT_NAMES[g.symbol] ?? g.symbol)} {g.value}{g.datum ? " | " + g.datum : ""}</span><button class="ib" aria-label={t("Delete")} onClick={() => (gdt.value = gdt.value.filter((_, k) => k !== i))}><Icon n="close" size={13} /></button></div>)}
+        <div class="row"><select value={sym.value} onChange={e => (sym.value = e.currentTarget.value)}>{GDT.map(k => <option value={k}>{t(GDT_NAMES[k])}</option>)}</select><input type="number" step="any" min="0" value={val.value} onChange={e => (val.value = +e.currentTarget.value)} style={{ width: "60px" }} /><input value={dat.value} onChange={e => (dat.value = e.currentTarget.value)} style={{ width: "36px" }} /></div>
         <button class="lnk" onClick={() => { const f = face(); if (f) gdt.value = [...gdt.value, { symbol: sym.value, value: val.value, datum: ["flatness", "straightness", "circularity", "cylindricity", "profile_line", "profile_surface"].includes(sym.value) ? undefined : dat.value || undefined, face: f }]; }}>+ {t("Frame on the selected face")}</button>
         <div class="hd">{t("Detail view")}</div>
         {detail.value ? <div class="row"><span class="grow">B, R{detail.value.radius ?? "…"}</span><button class="ib" aria-label={t("Delete")} onClick={() => (detail.value = null)}><Icon n="close" size={13} /></button></div>

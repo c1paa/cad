@@ -22,6 +22,16 @@ export const fmt = (v: number, d: Dim = "length", n = decimals()) => `${round(to
 /** A length in mm squared or cubed: area 2, volume 3. */
 export const fmtPow = (v: number, p: 2 | 3, n = decimals()) => `${round(v / factor("length") ** p, n)} ${lenUnit()}${p === 2 ? "²" : "³"}`;
 
+/** Kept measures remain in model units for expressions; only their captions change. */
+export function fmtMeasurement(value?: number | number[], source = "mm"): string {
+  if (value == null) return "";
+  const d = source === "deg" ? "angle" : "length", power = source === "mm2" ? 2 : source === "mm3" ? 3 : 1;
+  const known = ["mm", "deg", "mm2", "mm3"].includes(source);
+  const scale = known ? factor(d) ** power : 1;
+  const suffix = !known ? (source ? " " + source : "") : d === "angle" && unit(d) === "deg" ? "°" : " " + unit(d) + (power === 2 ? "²" : power === 3 ? "³" : "");
+  return (Array.isArray(value) ? value : [value]).map(x => round(x / scale)).join(", ") + suffix;
+}
+
 /** What a field shows for a stored value: numbers are mm or degrees, so they are converted; expressions stay as written. */
 export function shown(v: any, d?: Dim): string {
   if (v == null) return "";

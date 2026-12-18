@@ -104,3 +104,4 @@
 | [0075](0075-chamfer-arrow-and-oversize-wedge.md) | Стрелка у фаски и скругления; клин фаски в углу больше грани | proposed |
 | [0076](0076-chamfer-arrow-square-to-slope.md) | Стрелка фаски перпендикулярна её наклонной грани | proposed |
 | [0077](0077-cam-require-a-clear-bore.md) | Проверяем замкнутость и вертикальный доступ отверстия CAM | proposed |
+| [0078](0078-qa-chamfer-and-dimensional-display.md) | Три режима фаски, габариты и измерения в единицах документа | proposed |

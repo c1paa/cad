@@ -1423,6 +1423,29 @@ fn a_surface_is_trimmed_and_extended() {
 }
 
 #[test]
+fn chamfer_modes_are_exclusive_and_angle_errors_name_the_angle() {
+    let a = A::new("chamfer-modes");
+    a.ok("doc_new", json!({"name":"Chamfer modes"}));
+    let b = a.ok("feature_add", json!({"type":"box","params":{"size":[20,20,20]}}))["id"].as_str().unwrap().to_string();
+    let edge = format!("{b}.left|{b}.top");
+    let add = |p: Value| {
+        let mut p = p;
+        p["edges"] = json!([edge]);
+        a.t("feature_add", json!({"type":"chamfer","params":p}))
+    };
+    assert!(add(json!({"d":1,"d2":50,"angle":30})).unwrap_err().contains("not both"));
+    for ang in [0, -1, 120, 180] {
+        let error = add(json!({"d":1,"angle":ang})).unwrap_err();
+        assert!(error.contains("angle"), "{ang}: {error}");
+    }
+    let id = add(json!({"d":1,"angle":30})).unwrap()["id"].clone();
+    assert!(a.err("feature_edit", json!({"feature":id,"params":{"d2":2}})).contains("not both"));
+    a.ok("feature_edit", json!({"feature":id,"params":{"angle":null,"d2":2}}));
+    a.ok("feature_edit", json!({"feature":id,"params":{"angle":30,"d2":null}}));
+    a.ok("feature_edit", json!({"feature":id,"params":{"angle":null}}));
+}
+
+#[test]
 fn cam_rejects_open_bends_and_obstructed_bores() {
     let a = A::new("cam-bore-wall");
     let preview = || a.ok("cam", json!({"ops":[{"type":"drill"}],"preview":true}));

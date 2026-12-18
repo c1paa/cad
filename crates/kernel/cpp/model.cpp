@@ -981,6 +981,7 @@ TnShape* tn_chamfer(const TnShape* t, const int* ei, int n, double d1, double d2
   if (!mk.IsDone()) {
     if (angle <= 0)
       if (TnShape* w = chamfer_over_holes(*t, ei, n, d1, d2, prefix)) return finish(w, prefix);
+    if (angle > 0) TN_FAIL("chamfer failed: this distance and angle do not fit the neighbouring faces; try a different angle or a smaller distance");
     TN_FAIL("chamfer failed: the distance is too large for the neighbouring faces");
   }
   TnShape* r = new TnShape; r->s = mk.Shape();

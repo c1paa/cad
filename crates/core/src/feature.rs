@@ -1301,7 +1301,13 @@ fn run_inner(st: &mut State, f: &Feature, cx: &Ctx) -> R<Vec<String>> {
                         m
                     })?
                 } else {
-                    let (d, d2, ang) = (p.pos("d")?, p.opt("d2")?.unwrap_or(0.0), p.opt("angle")?.unwrap_or(0.0));
+                    let (d, ang) = (p.pos("d")?, p.opt("angle")?);
+                    if ang.is_some_and(|a| !(0.0 < a && a < 180.0)) {
+                        return Err("chamfer: the angle must be greater than 0° and less than 180°".into());
+                    }
+                    // Old documents with both parameters used the angle. New inputs are mutually exclusive.
+                    let d2 = if ang.is_none() && p.has("d2") { p.pos("d2")? } else { 0.0 };
+                    let ang = ang.unwrap_or(0.0);
                     s.chamfer(&es, d, d2, ang, id).map_err(|e| {
                         if d2 == 0.0 && ang == 0.0 {
                             if let Some(x) = largest_that_works(d, |x| s.chamfer(&es, x, 0.0, 0.0, id).is_ok_and(|q| q.check().is_none())) {

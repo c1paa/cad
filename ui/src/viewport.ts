@@ -82,6 +82,12 @@ export class Viewport {
   rt = new THREE.WebGLRenderTarget(17, 17, { depthBuffer: true });
   px = new Uint8Array(17 * 17 * 4);
   dirty = false;
+  // Bounds displayed as a measurement; unlike navigation bounds, these must
+  // not depend on tessellation density for axis-aligned body placements.
+  displayBox = new THREE.Box3();
+  displayBoxApproximate = false;
+  private rotatedBounds = new Map<string, THREE.Box3>();
+
   box = new THREE.Box3();
   clip: THREE.Plane | null = null;
   anim: any = null;
@@ -434,7 +440,7 @@ export class Viewport {
     const first = !this.seen;
     this.analysis = (o.opts as any).look ?? "";
     this.bodies.clear(); this.pickScene.clear(); this.items = [];
-    this.box.makeEmpty();
+    this.box.makeEmpty(); this.displayBox.makeEmpty(); this.displayBoxApproximate = false;
     let base = 1;
     want.forEach((w, i) => {
       const g = geos[i];
@@ -456,7 +462,32 @@ export class Viewport {
       }
       base += nf + ne;
       if (w.pick) this.items.push(it);
-      if (!w.ghost) this.box.union(g.geo.boundingBox!.clone().applyMatrix4(w.xf));
+      if (!w.ghost) {
+        const meshBox = g.geo.boundingBox!.clone().applyMatrix4(w.xf);
+        this.box.union(meshBox);
+        const m = w.xf.elements;
+        // A rotated local bounding box is exact only when its axes still align
+        // with world axes. Otherwise retain the viewport estimate and label it.
+        const aligned = [0, 4, 8].every(j => [0, 1, 2].filter(k => Math.abs(m[j + k]) > 1e-10).length === 1);
+        if (aligned && w.body.min && w.body.max) this.displayBox.union(new THREE.Box3(
+          new THREE.Vector3(...w.body.min), new THREE.Vector3(...w.body.max)).applyMatrix4(w.xf));
+        else {
+          // Rotating the *eight corners of a box* can wildly overstate a round
+          // part (a rotated cylinder would appear up to √2 wider). Measure the
+          // rendered vertices in world coordinates instead. Cache by immutable
+          // mesh ID and placement, so panning/selection never repeats the scan.
+          const key = w.body.mesh + ":" + m.join(",");
+          let box = this.rotatedBounds.get(key);
+          if (!box) {
+            box = new THREE.Box3();
+            const p = new THREE.Vector3(), pos = g.geo.getAttribute("position");
+            for (let k = 0; k < pos.count; k++) box.expandByPoint(p.fromBufferAttribute(pos, k).applyMatrix4(w.xf));
+            if (this.rotatedBounds.size >= 256) this.rotatedBounds.delete(this.rotatedBounds.keys().next().value!);
+            this.rotatedBounds.set(key, box);
+          }
+          this.displayBox.union(box); this.displayBoxApproximate = true;
+        }
+      }
     });
     this.flats.traverse(x => (x as any).geometry?.dispose());
     this.flats.clear(); this.fl = [];
