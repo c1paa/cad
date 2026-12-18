@@ -71,7 +71,7 @@ export function confirmAsk(text: string, title: string, ok: string): Promise<boo
 // in a plain browser the file dialogs ask for a path in a dialog of the window
 api.setAskPath((title, value) => ask(title, value, title));
 export const knocks = signal<any[]>([]);
-export const menu = signal<{ x: number; y: number; items: any[] } | null>(null);
+export const menu = signal<{ x: number; y: number; items: any[]; trigger?: HTMLButtonElement; keyboard?: boolean } | null>(null);
 export const people = signal<Record<string, any>>({});
 export const agents = signal<Record<string, number>>({});
 /** running command: a feature dialog, sketch mode, joint, measure... */

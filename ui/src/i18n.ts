@@ -4,6 +4,7 @@ export const setLang = (l: "en" | "ru") => { lang.value = l; localStorage.setIte
 
 // English texts are the keys
 const RU: Record<string, string> = {
+  "Unavailable in the current context.": "Недоступно в текущем режиме.",
   "Fix the failed operations before exporting a 3D model.": "Исправьте ошибки операций, прежде чем экспортировать 3D-модель.",
   "Require solid overlap": "Требовать пересечения объёмов",
   "the extrusion does not overlap a target solid. Change the direction, distance, start or target bodies": "Выдавливание не пересекает объём выбранных тел. Проверьте направление, расстояние, начало или список тел.",

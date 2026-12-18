@@ -1,7 +1,8 @@
 // Everything around the view: title bar, toolbar, browser, timeline, dialogs.
+import { toolHelpAttrs, toolHelpCatalog, toolHelpAudit, TOOL_HELP_TOP, TOOL_HELP_PALETTE } from "./tool-help";
 import { signal, useSignal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import * as api from "./api";
 import * as C from "./commands";
 import { modeFields, type ChamferMode } from "./chamfer-mode";
@@ -61,6 +62,16 @@ export function toolbar(): Record<string, [string, Act[], number][]> {
   }
   return tb;
 }
+/** QA checks the real toolbar source before custom hiding, including every Sketch form. */
+export function toolHelpCoverage() {
+  const byWorkspace = Object.fromEntries(Object.entries(bar()).map(([tab, groups]) => [
+    tab, [...new Set([...flat(groups.flatMap(g => g[1])).map(a => a.id), ...(tab === "Sketch" ? ["finish"] : [])])],
+  ]));
+  const expected = [...new Set([...Object.values(byWorkspace).flat(), ...TOOL_HELP_TOP, ...TOOL_HELP_PALETTE])].sort();
+  const available = toolHelpCatalog();
+  return { byWorkspace, expected, available, issues: toolHelpAudit(), missing: expected.filter(id => !available.includes(id)), unused: available.filter(id => !expected.includes(id)) };
+}
+
 function bar(): Record<string, [string, Act[], number][]> {
   return {
     Solid: [
@@ -170,27 +181,16 @@ export function toggleSection() {
   S.section.value = { f: s ?? { o: [c.x, c.y, c.z], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] }, off: 0, flip: false };
 }
 
-const toolHelp: Record<string, string> = {
-  newsketch: "Draw a 2D profile on a plane or flat face.",
-  extrude: "Give a profile depth in a straight line.",
-  revolve: "Spin a profile around an axis.",
-  sweep: "Carry a profile along a path.",
-  loft: "Blend between two or more profiles.",
-  hole: "Drill into a flat face. Choose the diameter and depth.",
-  thread: "Cut a real screw thread on a shaft or in a hole.",
-  shell: "Hollow out a solid and set the wall thickness.",
-  fillet: "Round an edge with a radius.",
-  chamfer: "Cut a straight bevel along an edge.",
-  motion: "Run an assembly motion study.",
-  animmotion: "Turn a saved motion study into an animation.",
-};
-const tip = (a: Act) => [t(a.label) + (a.key ? "  (" + a.key.toUpperCase() + ")" : ""), toolHelp[a.id] && t(toolHelp[a.id])].filter(Boolean).join("\n");
+const toolMenuItem = (a: Act) => ({ ...a, label: t(a.label), helpKey: Keys.show(a.key) });
+const actionHelp = (a: Act, source: "ribbon" | "menu" | "palette" = "ribbon") => toolHelpAttrs(a.id, t(a.label), Keys.show(a.key), source);
+const fixedKey = (key: string) => /Mac/i.test(navigator.platform) ? key : key.replaceAll("⌘", "Ctrl+").replaceAll("⇧", "Shift+");
+const utilityAnchor = (id: string, label: string, key = "") => toolHelpAttrs(id, t(label), fixedKey(key));
 /** Right click on a tool: its own keys, a place on the toolbar. */
 function actMenu(e: MouseEvent, a: Act) {
   e.preventDefault(); e.stopPropagation();
   const id = a.fam ?? a.id, kept = Keys.pinned.value.includes(id), hasKey = !!(a.key || Keys.own.value[a.id]);
   S.menu.value = { x: e.clientX, y: e.clientY, items: [
-    ...(a.variants ? [...a.variants.map(v => ({ label: t(v.label), icon: v.icon, key: v.key, run: v.run })), { hr: true }] : []),
+    ...(a.variants ? [...a.variants.map(toolMenuItem), { hr: true }] : []),
     { label: t("Set shortcut…"), icon: "gear", run: () => (S.dialog.value = { kind: "keys", focus: a.id }) },
     ...(hasKey ? [{ label: t("Remove shortcut"), icon: "close", run: () => Keys.setOwn(a.id, "") }] : []),
     { hr: true },
@@ -265,16 +265,17 @@ export function Toolbar() {
               <div class="row">
                 {acts.slice(0, n).map(a => {
                   const active = c?.type === a.id || sk?.tool === a.id || (a.id === "construction" && sk?.construction) || (a.id === "section" && S.section.value) || (S.opts.value as any).look === a.id || (a.id === "photo" && Studio.photo.value) || (a.id === "animation" && Studio.anim.value);
-                  const btn = <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} title={tip(a)} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run} onContextMenu={e => actMenu(e, a)}>
+                  const btn = <button key={a.id} data-id={a.id} class={"tb" + (a.id === "newsketch" ? " lead" : "") + (Lesson.lit.value === a.id ? " hl" : "") + (active ? " on" : "")} aria-label={t(a.label)} disabled={a.when ? !a.when() : false} onClick={a.run} onContextMenu={e => actMenu(e, a)}>
                     <Icon n={a.icon} size={33} />
                   </button>;
+                  const anchored = <span class="tool-help-anchor" {...actionHelp(a)} key={a.id}>{btn}</span>;
                   return a.variants
-                    ? <div class="tbw" key={a.id}>{btn}<button class="vch" aria-haspopup="true" aria-label={t("Other forms") + ": " + t(a.label)} title={t("Other forms")} onClick={e => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: a.variants!.map(v => ({ ...v, label: t(v.label) })) }; }}><Icon n="chev" size={10} /></button></div>
-                    : btn;
+                    ? <div class="tbw" key={a.id}>{anchored}<button class="vch" aria-haspopup="true" aria-label={t("Other forms") + ": " + t(a.label)} title={t("Other forms")} onClick={e => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: a.variants!.map(toolMenuItem), trigger: e.currentTarget, keyboard: e.detail === 0 }; }}><Icon n="chev" size={10} /></button></div>
+                    : anchored;
                 })}
               </div>
               {acts.length > n
-                ? <button class="cap" aria-haspopup="true" aria-label={t("More commands") + ": " + t(name)} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(a => ({ ...a, label: t(a.label) })) }; }} onContextMenu={e => capMenu(e, cur, name)}>{t(name)}<Icon n="chev" size={11} /></button>
+                ? <button class="cap" aria-haspopup="true" aria-label={t("More commands") + ": " + t(name)} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); S.menu.value = { x: r.left, y: r.bottom + 3, items: acts.map(toolMenuItem), trigger: e.currentTarget, keyboard: e.detail === 0 }; }} onContextMenu={e => capMenu(e, cur, name)}>{t(name)}<Icon n="chev" size={11} /></button>
                 : <div class="cap" onContextMenu={e => capMenu(e, cur, name)}>{t(name)}</div>}
             </div>
           ))}
@@ -284,7 +285,7 @@ export function Toolbar() {
           <button type="button" class="ib right" aria-controls="ribbon-tools" aria-label={t("Scroll tools right")} title={t("Scroll tools right")} disabled={!position.value.right} onClick={() => step(1)}><Icon n="chev" size={16} /></button>
         </div>}
         </div>
-        {sk && <div class="ribbon-end"><button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}</button></div>}
+        {sk && <div class="ribbon-end"><button class={"finish" + (Lesson.lit.value === "finish" ? " hl" : "")} {...utilityAnchor("finish", "Finish Sketch")} onClick={C.finishSketch}><Icon n="finish" size={17} />{t("Finish Sketch")}</button></div>}
       </div>
     </div>
   );
@@ -319,12 +320,12 @@ export function TopBar() {
   const ai = Object.entries(S.agents.value).filter(([, x]) => now - x < 120000).map(x => x[0]);
   return (
     <div class="top" onMouseDown={e => { if ((e.target as Element).classList.contains("drag")) api.native("drag"); }} onDblClick={e => { if ((e.target as Element).classList.contains("drag")) api.native("zoom"); }}>
-      <button type="button" class="brand-tenon" aria-label="Tenon" title={"Tenon · " + t("Home page") + " (⌘0)"} onClick={() => (S.home.value = true)}><Icon n="brand" size={34} /><b>TENON</b></button>
-      <button class="ib" title={t("New")} aria-label={t("New")} onClick={S.newDoc}><Icon n="plus" size={17} /></button>
-      <button class="ib" title={t("Open")} aria-label={t("Open")} onClick={S.openDoc}><Icon n="folder" size={17} /></button>
-      <button class="ib" title={t("Save")} aria-label={t("Save")} disabled={!d || d.may !== "edit"} onClick={() => d?.file ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()}><Icon n="save" size={17} /></button>
-      <button class="ib" title={t("Undo")} aria-label={t("Undo")} disabled={!d?.can_undo} onClick={() => S.undo()}><Icon n="undo" size={17} /></button>
-      <button class="ib" title={t("Redo")} aria-label={t("Redo")} disabled={!d?.can_redo} onClick={() => S.undo(true)}><Icon n="redo" size={17} /></button>
+      <button type="button" class="brand-tenon" aria-label="Tenon" {...utilityAnchor("home", "Home page", "⌘0")} onClick={() => (S.home.value = true)}><Icon n="brand" size={34} /><b>TENON</b></button>
+      <button class="ib" {...utilityAnchor("doc_new", "New", "⌘N")} aria-label={t("New")} onClick={S.newDoc}><Icon n="plus" size={17} /></button>
+      <button class="ib" {...utilityAnchor("doc_open", "Open", "⌘O")} aria-label={t("Open")} onClick={S.openDoc}><Icon n="folder" size={17} /></button>
+      <span class="tool-help-anchor" {...utilityAnchor("doc_save", "Save", "⌘S")}><button class="ib" aria-label={t("Save")} disabled={!d || d.may !== "edit"} onClick={() => d?.file ? S.run("doc_save").then(r => r && S.toast(r.file)) : S.saveAs()}><Icon n="save" size={17} /></button></span>
+      <span class="tool-help-anchor" {...utilityAnchor("undo", "Undo", "⌘Z")}><button class="ib" aria-label={t("Undo")} disabled={!d?.can_undo} onClick={() => S.undo()}><Icon n="undo" size={17} /></button></span>
+      <span class="tool-help-anchor" {...utilityAnchor("redo", "Redo", "⇧⌘Z")}><button class="ib" aria-label={t("Redo")} disabled={!d?.can_redo} onClick={() => S.undo(true)}><Icon n="redo" size={17} /></button></span>
       <Tabs d={d}>
         {S.docs.value.map(x => (
           <div class={"tabx" + (x.id === S.docId.value && !S.home.value ? " on" : "")} data-on={x.id === S.docId.value && !S.home.value ? "1" : undefined} onMouseDown={() => (x.id !== S.docId.value || S.home.value) && S.show(x.id)} title={x.file ?? ""}>
@@ -338,12 +339,12 @@ export function TopBar() {
       {!S.online.value && <span class="chip" style={{ color: "var(--err)" }}>{t("offline")}</span>}
       {(S.busy.value > 0 || (d?.busy.length ?? 0) > 0) && <span class="spin" title={t("computing")} />}
       {ppl.map(p => <Ava n={p.name} color={p.color} />)}
-      <button class={"chip" + (ai.length ? " live" : "")} onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={16} />{ai.length ? ai.join(", ") : t("Agents")}</button>
-      <button class="chip" onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={16} />{t("Share")}</button>
+      <button class={"chip" + (ai.length ? " live" : "")} {...utilityAnchor("agents", "Connect an AI agent")} onClick={() => (S.dialog.value = { kind: "agents" })}><Icon n="ai" size={16} />{ai.length ? ai.join(", ") : t("Agents")}</button>
+      <button class="chip" {...utilityAnchor("share", "Share")} onClick={() => (S.dialog.value = { kind: "share" })}><Icon n="people" size={16} />{t("Share")}</button>
       {/* a small button by History and Settings: the field took a quarter of the bar; ⌘K and S open it too */}
-      {d && <button class="ib command-search" title={t("Search commands") + "  (⌘K)"} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={17} /></button>}
-      <button class="ib" title={t("History")} aria-label={t("History")} onClick={() => (S.dialog.value = { kind: "history" })}><Icon n="history" size={17} /></button>
-      <button class="ib" title={t("Settings")} aria-label={t("Settings")} onClick={() => (S.dialog.value = { kind: "settings" })}><Icon n="gear" size={17} /></button>
+      {d && <button class="ib command-search" {...utilityAnchor("search", "Search commands", "⌘K")} aria-label={t("Search commands")} onClick={() => (S.panel.value = "palette")}><Icon n="search" size={17} /></button>}
+      <button class="ib" {...utilityAnchor("hist", "History")} aria-label={t("History")} onClick={() => (S.dialog.value = { kind: "history" })}><Icon n="history" size={17} /></button>
+      <button class="ib" {...utilityAnchor("set", "Settings")} aria-label={t("Settings")} onClick={() => (S.dialog.value = { kind: "settings" })}><Icon n="gear" size={17} /></button>
     </div>
   );
 }
@@ -1636,9 +1637,30 @@ export function Dialogs() {
 
 export function Menu() {
   const m = S.menu.value, r = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!m || !r.current) return; const b = r.current.getBoundingClientRect(); if (b.right > innerWidth) r.current.style.left = innerWidth - b.width - 8 + "px"; if (b.bottom > innerHeight) r.current.style.top = innerHeight - b.height - 8 + "px"; if (b.top < 0) r.current.style.top = "8px"; }, [m]);
+  useLayoutEffect(() => {
+    if (!m || !r.current) return;
+    const el = r.current, b = el.getBoundingClientRect();
+    el.style.left = Math.max(8, Math.min(m.x, innerWidth - b.width - 8)) + "px";
+    el.style.top = Math.max(8, Math.min(m.y, innerHeight - b.height - 8)) + "px";
+    if (m.keyboard) queueMicrotask(() => { if (S.menu.peek() === m) (el.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? el).focus({ preventScroll: true }); });
+  }, [m]);
   if (!m) return null;
-  return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.menu.value = null)} onContextMenu={e => { e.preventDefault(); S.menu.value = null; }} /><div class="menu" ref={r} style={{ left: m.x + "px", top: m.y + "px" }}>{m.items.map(i => i.hr ? <hr /> : <button disabled={i.when ? !i.when() : false} onMouseEnter={() => { if (i.hover) S.hover.value = i.hover; }} onMouseLeave={() => { if (i.hover) S.hover.value = null; }} onClick={() => { S.menu.value = null; if (i.hover) S.hover.value = null; i.run(); }}><span class="ic"><Icon n={i.icon ?? "custom"} size={17} /></span>{i.label}{i.key && <kbd>{i.key.toUpperCase()}</kbd>}</button>)}</div></>;
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 59 }} onMouseDown={() => (S.menu.value = null)} onContextMenu={e => { e.preventDefault(); S.menu.value = null; }} /><div class="menu" ref={r} tabIndex={m.trigger ? -1 : undefined} style={{ left: m.x + "px", top: m.y + "px" }} onKeyDown={e => {
+    if (!m.trigger) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); S.menu.value = null; m.trigger.focus({ preventScroll: true }); return; }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    if (!rows.length) return;
+    const i = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const j = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+    rows[j]?.focus();
+  }}>{m.items.map((i, k) => {
+    if (i.hr) return <hr key={k} />;
+    const btn = <button key={k} disabled={i.when ? !i.when() : false} onMouseEnter={() => { if (i.hover) S.hover.value = i.hover; }} onMouseLeave={() => { if (i.hover) S.hover.value = null; }} onClick={() => { S.menu.value = null; if (i.hover) S.hover.value = null; i.run(); }}><span class="ic"><Icon n={i.icon ?? "custom"} size={17} /></span>{i.label}{i.key && <kbd>{Keys.show(i.key)}</kbd>}</button>;
+    return i.id ? <span class="tool-help-anchor" {...toolHelpAttrs(i.id, i.label, i.helpKey ?? Keys.show(i.key), "menu")} key={k}>{btn}</span> : btn;
+  })}</div></>;
+
 }
 /** What other programs call a command, so people find it under the name they know. */
 const ALIASES: Record<string, string[]> = {
@@ -1712,10 +1734,10 @@ export function Palette() {
   const q = useSignal(""), i = useSignal(0);
   if (S.panel.value !== "palette") return null;
   const tb = toolbar(), all = flat((S.sketching.value ? ["Sketch"] : TABS).flatMap(k => tb[k].flatMap(g => g[1])));
-  const extra: Act[] = [A("save", "Save as", "save", S.saveAs), A("open", "Open", "folder", S.openDoc), A("newdoc", "New", "plus", S.newDoc), A("export2", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" })), A("keys", "Keyboard shortcuts", "gear", () => (S.dialog.value = { kind: "keys" }))];
+  const extra: Act[] = [A("doc_save_as", "Save as", "save", S.saveAs), A("doc_open", "Open", "folder", S.openDoc), A("doc_new", "New", "plus", S.newDoc), A("export", "Export", "export", () => (S.dialog.value = { kind: "export" })), A("share", "Share", "people", () => (S.dialog.value = { kind: "share" })), A("agents", "Connect an AI agent", "ai", () => (S.dialog.value = { kind: "agents" })), A("hist", "History", "history", () => (S.dialog.value = { kind: "history" })), A("set", "Settings", "gear", () => (S.dialog.value = { kind: "settings" })), A("keys", "Keyboard shortcuts", "gear", () => (S.dialog.value = { kind: "keys" }))];
   const u = [...new Map([...all, ...extra].map(a => [a.label, a])).values()], s = q.value.toLowerCase(), l = u.filter(a => t(a.label).toLowerCase().includes(s) || a.label.toLowerCase().includes(s) || a.id.includes(s) || aliasHit(a.id, s)).slice(0, 40);
   const go = (a?: Act) => { S.panel.value = null; q.value = ""; i.value = 0; a?.run(); };
-  return <><div style={{ position: "fixed", inset: 0, zIndex: 54 }} onMouseDown={() => go()} /><div class="pal"><input ref={x => { x?.focus(); }} placeholder={t("Search commands")} value={q.value} onInput={e => { q.value = e.currentTarget.value; i.value = 0; }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") go(); if (e.key === "Enter") go(l[i.value]); if (e.key === "ArrowDown") { e.preventDefault(); i.value = Math.min(l.length - 1, i.value + 1); } if (e.key === "ArrowUp") { e.preventDefault(); i.value = Math.max(0, i.value - 1); } }} /><div class="l">{l.map((a, k) => <button class={k === i.value ? "on" : ""} onMouseMove={() => (i.value = k)} onClick={() => go(a)}><Icon n={a.icon} size={18} />{t(a.label)}{(() => { const h = !t(a.label).toLowerCase().includes(s) && !a.label.toLowerCase().includes(s) && aliasHit(a.id, s); return h ? <small style={{ color: "var(--dim)", marginLeft: "8px" }}>{h}</small> : null; })()}{a.key && <kbd>{a.key.toUpperCase()}</kbd>}</button>)}</div></div></>;
+  return <><div style={{ position: "fixed", inset: 0, zIndex: 54 }} onMouseDown={() => go()} /><div class="pal"><input ref={x => { x?.focus(); }} placeholder={t("Search commands")} value={q.value} onInput={e => { q.value = e.currentTarget.value; i.value = 0; }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Escape") go(); if (e.key === "Enter") go(l[i.value]); if (e.key === "ArrowDown") { e.preventDefault(); i.value = Math.min(l.length - 1, i.value + 1); } if (e.key === "ArrowUp") { e.preventDefault(); i.value = Math.max(0, i.value - 1); } }} /><div class="l">{l.map((a, k) => <button class={k === i.value ? "on" : ""} {...toolHelpAttrs(a.id, t(a.label), a.id === "doc_new" ? fixedKey("⌘N") : a.id === "doc_open" ? fixedKey("⌘O") : a.id === "doc_save_as" ? fixedKey("⇧⌘S") : Keys.show(a.key), "palette")} onMouseMove={() => (i.value = k)} onClick={() => go(a)}><Icon n={a.icon} size={18} />{t(a.label)}{(() => { const h = !t(a.label).toLowerCase().includes(s) && !a.label.toLowerCase().includes(s) && aliasHit(a.id, s); return h ? <small style={{ color: "var(--dim)", marginLeft: "8px" }}>{h}</small> : null; })()}{a.key && <kbd>{a.key.toUpperCase()}</kbd>}</button>)}</div></div></>;
 }
 export const Toasts = () => <div class="toasts">{S.toasts.value.map(x => <div key={x.id} class={"toast " + x.kind}>{x.text}</div>)}</div>;
 

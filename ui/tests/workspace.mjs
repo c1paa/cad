@@ -7,7 +7,8 @@ import { chromium } from "playwright";
 const [, , url, shots] = process.argv;
 assert.ok(url, "Pass the address printed by tenon serve");
 if (shots) await mkdir(shots, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.TENON_TEST_CHROMIUM,
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const errors = [];
 const run = (page, tool, args) => page.evaluate(([n, a]) => window.__tenon.S.run(n, a), [tool, args]);
 const shot = (page, name) => shots && page.screenshot({ path: join(shots, name + ".png") });
@@ -52,7 +53,12 @@ try {
   await page.keyboard.press("Home");
   assert.equal(await solid.getAttribute("aria-selected"), "true");
   assert.equal(await page.locator('.tb[data-id="extrude"]').getAttribute("aria-label"), "Extrude");
-  assert.match(await page.locator('.tb[data-id="extrude"]').getAttribute("title"), /^Extrude/);
+  assert.equal(await page.locator('.tb[data-id="extrude"]').getAttribute("title"), null);
+  await page.locator('.tb[data-id="extrude"]').hover();
+  const help = page.getByRole("tooltip");
+  await help.waitFor();
+  assert.equal(await help.getAttribute("data-help-command"), "extrude");
+  assert.ok(await help.locator("ol li").count() >= 2);
   assert.equal(await page.locator('.tb[data-id="extrude"]').textContent(), "");
   await page.getByRole("button", { name: "More commands: Create", exact: true }).click();
   await page.locator(".menu").getByRole("button", { name: /Thicken/ }).waitFor();

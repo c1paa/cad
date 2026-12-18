@@ -1,0 +1,53 @@
+.tool-help-card {
+  --help-ink: var(--text);
+  --help-ghost: var(--dim);
+  --help-fill: var(--hov);
+  --help-accent: var(--blue);
+  position: fixed;
+  z-index: 64;
+  visibility: hidden;
+  pointer-events: none;
+  width: min(328px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 11px 12px 12px;
+  color: var(--text);
+  background: var(--pane-solid);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 1.36;
+  text-align: left;
+}
+.tool-help-card * { pointer-events: none; }
+.tool-help-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.tool-help-heading strong { min-width: 0; font-size: 14px; }
+.tool-help-heading kbd { flex-shrink: 0; font: 11px ui-monospace, monospace; color: var(--dim); background: var(--hov); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
+.tool-help-card p { margin: 4px 0 8px; }
+.tool-help-card ol { margin: 8px 0 0; padding-left: 21px; }
+.tool-help-card li { padding-left: 1px; margin: 2px 0; }
+.tool-help-card li::marker { color: var(--blue); font-weight: 650; }
+.tool-help-card .tool-help-disabled { margin: 6px 0 0; color: var(--dim); font-size: 12px; }
+.tool-help-diagram {
+  display: block; width: 100%; height: auto; max-height: 143px;
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 8px;
+  color: var(--help-ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.tool-help-diagram .h-before { fill: var(--help-fill); stroke: var(--help-ghost); }
+.tool-help-diagram .h-paper { fill: var(--pane-solid); stroke: var(--help-ghost); }
+.tool-help-diagram .h-after { fill: var(--sel); stroke: var(--help-accent); }
+.tool-help-diagram .h-line { fill: none; stroke: var(--help-ink); }
+.tool-help-diagram .h-accent { fill: none; stroke: var(--help-accent); stroke-width: 2.4; }
+.tool-help-diagram .h-guide { fill: none; stroke: var(--help-ghost); stroke-dasharray: 4 4; opacity: .8; }
+.tool-help-diagram .h-remove { fill: var(--err); fill-opacity: .18; stroke: var(--err); stroke-dasharray: 4 3; }
+.tool-help-diagram .h-dot { fill: var(--help-accent); stroke: none; }
+.tool-help-diagram text { font: 12px ui-monospace, monospace; fill: var(--help-ink); stroke: none; }
+.tool-help-diagram text.h-accent { fill: var(--help-accent); stroke: none; }
+.tool-help-anchor { display: inline-flex; flex: 0 0 auto; align-items: center; }
+.menu > .tool-help-anchor, .pal .tool-help-anchor { display: flex; width: 100%; }
+@media (max-height: 470px) {
+  .tool-help-diagram { max-height: 104px; }
+  .tool-help-card { font-size: 12px; }
+}

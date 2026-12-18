@@ -15,6 +15,7 @@ import { explodeOffsets } from "./explode";
 import * as Studio from "./studio";
 import * as S from "./store";
 import * as U from "./units";
+import { ToolHelpCard } from "./tool-help";
 
 /** the selection box being dragged, in view pixels: x0, y0, x1, y1 */
 /** selected things in the view: a warm, strong colour that reads on grey parts and on blue sketches; hovering is a lighter blue */
@@ -492,13 +493,13 @@ function App() {
   return (
     <div class="main">
       <P.TopBar /><P.Toolbar /><Canvas />
-      <P.Dialogs /><P.Menu /><P.ColourPop /><P.Palette />
+      <P.Dialogs /><P.Menu /><P.ColourPop /><P.Palette /><ToolHelpCard />
       <datalist id="params">{(S.doc.value?.params ?? []).map(p => <option value={p.name} />)}</datalist>
     </div>
   );
 }
 void Icon;
-(window as any).__tenon = { S, C, Keys, Lesson };
+(window as any).__tenon = { S, C, Keys, Lesson, toolHelpCoverage: P.toolHelpCoverage };
 effect(() => {
   const k = S.explode.value, ev = S.explodeView.value, v = C.vp.value;
   const e = ev && S.doc.value?.explodes?.find(x => x.name === ev.name);
