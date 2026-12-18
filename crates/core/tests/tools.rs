@@ -1758,6 +1758,38 @@ fn independent_slides_share_a_diagonal_drag_and_the_commit_matches_preview() {
 }
 
 #[test]
+fn cylindrical_stops_do_not_spend_movement_on_the_other_freedom() {
+    let a = A::new("cylinder-stop-intent");
+    let d = a.ok("doc_new", json!({"name":"Cylinder stop"}))["doc"].clone();
+    for name in ["Base", "Arm"] { a.ok("component_add", json!({"name":name})); }
+    a.ok("instance_edit", json!({"instance":"Base","fixed":true}));
+    let j = a.ok("joint_add", json!({"type":"cylindrical","a":{"on":"Base","ref":"XY"},"b":{"on":"Arm","ref":"XY"},"flip":true,
+        "limits":{"rot":[-30,55],"z":[-5,14]}}))["id"].clone();
+    let before = a.e.doc(d.as_str().unwrap()).unwrap().snap().rev;
+    let pull = |p: [f64;3], preview: bool| a.ok("instance_drag", json!({"instance":"Arm","from":[18,-4,19.2],"preview":preview,
+        "ray":{"o":[p[0]+100.0,p[1]-100.0,p[2]+80.0],"d":[-1,1,-0.8]}}));
+    for (travel, expected) in [(7.,7.), (30.,14.), (-25.,-5.)] {
+        let q = pull([18.,-4.,19.2+travel], true);
+        near(&q["at"][0],18.); near(&q["at"][1],-4.); near(&q["at"][2],19.2+expected);
+        assert!(q["values"]["rot"].as_f64().unwrap_or(0.0).abs() < 1e-6, "{q}");
+    }
+    assert_eq!(a.e.doc(d.as_str().unwrap()).unwrap().snap().rev, before);
+    let at = pull([18.,-4.,49.2], false);
+    near(&at["at"][2], 33.2);
+    a.ok("undo", json!({}));
+    // A real mixed gesture keeps both degrees; an angular stop never
+    // creates axial movement just to get closer to the pointer.
+    let g = 30_f64.to_radians();
+    let point = [18.0*g.cos()+4.0*g.sin(), 18.0*g.sin()-4.0*g.cos(), 19.2];
+    let mixed = pull([point[0],point[1],point[2]+8.0],true);
+    near(&mixed["values"]["rot"],30.); near(&mixed["values"]["z"],8.);
+    a.ok("joint_edit", json!({"joint":j,"limits":{"rot":[-30,15],"z":[-5,14]}}));
+    let limited = pull(point, true);
+    near(&limited["values"]["rot"],15.);
+    near(&limited["at"][2],19.2);
+}
+
+#[test]
 fn cylindrical_drag_respects_independent_angle_and_travel_limits() {
     let a = A::new("drag-cylinder");
     a.ok("doc_new", json!({"name":"Cylindrical drag"}));

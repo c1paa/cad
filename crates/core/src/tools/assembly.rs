@@ -275,10 +275,26 @@ fn drag_open_chain(
         (!j.p.get("locked").is_some_and(|v| v == &json!(true))
             && !x.free.is_empty() && follows(&s.view, j).is_none()).then_some((j.id.as_str(), *sign))
     }).collect();
-    if ids.is_empty() || (ids.len() == 1 && path.iter().all(|(k, _)| axes[*k].1.free.len() < 2)) { return None; }
+    if ids.is_empty() { return None; }
+    if ids.len() == 1 {
+        let (j, x) = axes.iter().find(|(j, _)| j.id == ids[0].0)?;
+        // A cylindrical pair has its own global geometric inverse: axial
+        // travel and rotation are inferred separately, even at their stops.
+        // Never replace that solution with a smaller mixed cursor residual.
+        if x.free.len() < 2 || j.ty == "cylindrical" { return None; }
+    }
     let project = |v: DVec3| ray.map_or(v, |(_, n)| v - n * n.dot(v));
     let aim = target.or_else(|| ray.map(|(o, _)| o))?;
     let loc = |p: &asm::Placed| p.xf.get(instance).map(|xf| xf.pt(local));
+    let pull = project(aim - loc(pl)?).try_normalize();
+    // In a larger chain, a pull that lines up with a visible cylindrical
+    // slide can use other collinear travel, but not an unrelated axis or
+    // rotation to reduce the remaining error after hitting a stop.
+    let cylinder_axis = pull.and_then(|pull| axes.iter().find_map(|(j, x)| {
+        if j.ty != "cylindrical" || !ids.iter().any(|(id, _)| *id == j.id) { return None; }
+        let p = project(x.frame.z);
+        (p.length() >= 0.07 && p.normalize().cross(pull).length() < 0.003).then_some(x.frame.z)
+    }));
     let mut placed = pl.clone();
     let mut view = s.view.clone();
     let mut updates: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
@@ -298,6 +314,7 @@ fn drag_open_chain(
                     "rot" => f.z.cross(p - x.motion_origin) * (std::f64::consts::PI / 180.0),
                     _ => continue,
                 } * *sign;
+                if cylinder_axis.is_some_and(|z| key == "rot" || axis.cross(z).length() > 0.003) { continue; }
                 let col = project(axis);
                 let size = col.length();
                 // Edge-on / end-on ambiguity: no inferable depth from x/y pixels.
@@ -464,10 +481,10 @@ fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
             });
             if let Some(g) = delta {
                 change(&mut next, "rot", g);
-                if let Some(r) = next.get("rot").and_then(Value::as_f64) {
-                    let actual_delta = sign * (r - x.values.get("rot").copied().unwrap_or(0.0));
-                    around = Xf::rotate(x.motion_origin, f.z, actual_delta).pt(from);
-                }
+                // Compute axial intent against the requested rotation, not
+                // the one clipped at its limit. Otherwise a blocked angular
+                // move incorrectly translates the part to chase the cursor.
+                around = Xf::rotate(x.motion_origin, f.z, g).pt(from);
             }
         }
         if has("z") {

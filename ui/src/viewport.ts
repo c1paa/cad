@@ -95,6 +95,7 @@ export class Viewport {
   dark = false;
   onframe: (() => void)[] = [];
   private displayedRevision: { doc: string; rev: number } | null = null;
+  private occurrenceXf = new Map<string, THREE.Matrix4>();
   private poseHandoff: { doc: string; rev: number } | null = null;
   private gen = 0;
   /** something was shown already, so the camera belongs to the person */
@@ -180,6 +181,7 @@ export class Viewport {
     this.invalidate();
   }
   resetPlacement() {
+    this.occurrenceXf.clear();
     ++this.gen; // Ignore late meshes from the document that just left the viewport.
     this.anim = null;
     this.seen = this.placed = false;
@@ -413,9 +415,12 @@ export class Viewport {
     // while a feature is being edited people see the result, but pick on the model before it
     const want: { slot: string; comp: string; path: string; body: BodyInfo; xf: THREE.Matrix4; ghost: boolean; show: boolean; pick: boolean; fresh?: boolean }[] = [];
     const sk: { id: string; comp: string; path: string; sketch: any; xf: THREE.Matrix4 }[] = [], dt: { id: string; comp: string; path: string; d: any; xf: THREE.Matrix4 }[] = [];
+    const occurrences = new Map<string, THREE.Matrix4>();
     const walk = (cid: string, path: string, xf: THREE.Matrix4, depth: number) => {
       const c: Comp | undefined = d.components[cid];
       if (!c || depth > 30) return;
+      // The node's frame exists even when this subassembly has no own mesh.
+      occurrences.set(path, xf);
       const ov = o.override && o.override.comp === cid ? o.override : null, st = ov ? { ...c, ...ov.state } : c, bs = ov?.base ? { ...c, ...ov.base } : st;
       const inside = o.active.path === "" || path === o.active.path || path.startsWith(o.active.path + "/");
       const vis = (b: BodyInfo) => !b.hidden && !o.hidden[`b:${path}:${b.id}`] && !o.hidden["c:" + path];
@@ -439,6 +444,7 @@ export class Viewport {
     walk("root", "", new THREE.Matrix4(), 0);
     const geos = await Promise.all(want.map(w => this.load(w.body.mesh)));
     if (my !== this.gen) return;
+    this.occurrenceXf = occurrences;
     const first = !this.seen;
     this.analysis = (o.opts as any).look ?? "";
     this.bodies.clear(); this.pickScene.clear(); this.items = [];
@@ -532,13 +538,24 @@ export class Viewport {
   }
   /** Local solved placements for direct children of the open assembly. */
   poseAssembly(path: string, local: Record<string, number[]>) {
-    const prefix = path ? path + "/" : "", parent = this.xfOf(path), poses: Record<string, number[]> = {};
+    const prefix = path ? path + "/" : "", parent = this.occurrenceXf.get(path);
+    if (!parent) return;
+    const poses: Record<string, number[]> = {}, deltas = new Map<string, THREE.Matrix4>();
     for (const it of this.items) {
       if (!it.path.startsWith(prefix) || it.path === path || poses[it.path]) continue;
       const id = it.path.slice(prefix.length).split("/")[0], x = local[id];
       if (!Array.isArray(x)) continue;
-      const child = prefix + id, world = new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1);
-      const m = parent.clone().multiply(world).multiply(this.xfOf(child).clone().invert().multiply(it.xf)).elements;
+      const previousChild = this.occurrenceXf.get(prefix + id);
+      if (!previousChild) continue;
+      let delta = deltas.get(id);
+      if (!delta) {
+        const world = new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1);
+        // Keep the descendant's rigid offset under the changed occurrence:
+        // newWorldChild * inverse(oldWorldChild) * oldWorldDescendant.
+        delta = parent.clone().multiply(world).multiply(previousChild.clone().invert());
+        deltas.set(id, delta);
+      }
+      const m = delta.clone().multiply(it.xf).elements;
       poses[it.path] = [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]];
     }
     this.pose(poses);
@@ -604,8 +621,7 @@ export class Viewport {
     }
     this.invalidate();
   }
-  xfOf(path: string) { return this.items.find(i => i.path === path)?.xf ?? this.pathXf?.(path) ?? new THREE.Matrix4(); }
-  pathXf: ((p: string) => THREE.Matrix4) | null = null;
+  xfOf(path: string) { return this.occurrenceXf.get(path) ?? new THREE.Matrix4(); }
 
   private flat(s: any, base: number, regions: boolean): number {
     const f: Frame = s.sketch.frame, group = new THREE.Group();
