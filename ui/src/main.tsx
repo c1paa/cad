@@ -132,7 +132,7 @@ function Canvas() {
       if (drag.mode === "select") {
         // on a part of the open assembly the drag moves it the way its joints let it, elsewhere it draws a box
         const s = S.doc.value && !S.sketching.value ? v.pick(x, y, C.allowed()) : null, a = S.active.value;
-        const inst = s && s.path && s.path !== a.path ? S.comp.value?.instances.find(i => i.id === C.direct(s.path)) : null, hit = inst && !inst.fixed ? v.hitPoint(x, y) : null;
+        const inst = s && s.path && s.path !== a.path ? S.comp.value?.instances.find(i => i.id === C.direct(s.path)) : null, hit = s && inst && !inst.fixed ? v.hitPoint(x, y, s.path) : null;
         if (inst && hit) { const inv = v.xfOf(a.path).clone().invert(); drag = { ...drag, mode: "part", inst: inst.id, name: inst.name, doc: S.docId.value, revision: S.doc.value?.rev, path: a.path, from: hit.applyMatrix4(inv).toArray(), inv }; }
         else drag.mode = "box";
       }

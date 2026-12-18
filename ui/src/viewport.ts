@@ -661,10 +661,20 @@ export class Viewport {
 
   // --- picking
   /** The point on a body under the pointer, in view coordinates. */
-  hitPoint(x: number, y: number): THREE.Vector3 | null {
+  hitPoint(x: number, y: number, path?: string): THREE.Vector3 | null {
     const rc = new THREE.Raycaster(), r = this.ray(x, y);
     rc.ray.copy(r);
-    const h = rc.intersectObjects(this.bodies.children, true).find(q => (q.object as THREE.Mesh).isMesh && q.object.visible && !(this.clip && this.clip.distanceToPoint(q.point) < 0));
+    // Fat edge lines are rendered over the face but are not the surface the
+    // pointer grabbed. Their raycaster also requires a camera; don't visit
+    // them at all. For a drag keep the hit on the picked occurrence.
+    const surfaces: THREE.Mesh[] = [];
+    for (const it of this.items) {
+      if (path !== undefined && it.path !== path) continue;
+      for (const mesh of [it.mesh, it.back]) {
+        if (mesh?.parent === this.bodies && mesh.visible) surfaces.push(mesh);
+      }
+    }
+    const h = rc.intersectObjects(surfaces, false).find(q => !(this.clip && this.clip.distanceToPoint(q.point) < 0));
     return h ? h.point.clone() : null;
   }
   /** Everything near the pointer, nearest first. */
