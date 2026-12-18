@@ -4,7 +4,8 @@ use crate::asm;
 use crate::doc::between;
 use crate::engine::Sets;
 use crate::feature::nums3;
-use glam::DVec3;
+use glam::{DMat3, DVec3};
+use std::collections::BTreeMap;
 use tenon_kernel::Xf;
 
 fn vec_arg(snap: &Snap, v: &Value, what: &str) -> R<Option<[f64; 3]>> {
@@ -258,7 +259,97 @@ fn ray_plane(o: DVec3, d: DVec3, p: DVec3, n: DVec3) -> Option<DVec3> {
 fn ray_line(o: DVec3, d: DVec3, p: DVec3, u: DVec3) -> f64 {
     let (w, b) = (p - o, u.dot(d));
     let den = 1.0 - b * b;
-    if den.abs() < 1e-6 { 0.0 } else { (b * w.dot(d) - w.dot(u)) / den }
+    if den < 0.005 { 0.0 } else { (b * w.dot(d) - w.dot(u)) / den }
+}
+
+/// A short open chain can use as many independent screen directions as the
+/// pointer can specify. Do not divide a pull between redundant axes or move
+/// a degree of freedom which the camera can't see.
+fn drag_open_chain(
+    s: &Snap, pl: &asm::Placed, asm_id: &str, instance: &str, local: DVec3,
+    path: &[(usize, f64)], axes: &[(&crate::doc::Joint, asm::Axis)],
+    target: Option<DVec3>, ray: Option<(DVec3, DVec3)>,
+) -> Option<(asm::Placed, BTreeMap<String, Map<String, Value>>)> {
+    let ids: Vec<_> = path.iter().filter_map(|(k, sign)| {
+        let (j, x) = &axes[*k];
+        (!j.p.get("locked").is_some_and(|v| v == &json!(true))
+            && !x.free.is_empty() && follows(&s.view, j).is_none()).then_some((j.id.as_str(), *sign))
+    }).collect();
+    if ids.is_empty() || (ids.len() == 1 && path.iter().all(|(k, _)| axes[*k].1.free.len() < 2)) { return None; }
+    let project = |v: DVec3| ray.map_or(v, |(_, n)| v - n * n.dot(v));
+    let aim = target.or_else(|| ray.map(|(o, _)| o))?;
+    let loc = |p: &asm::Placed| p.xf.get(instance).map(|xf| xf.pt(local));
+    let mut placed = pl.clone();
+    let mut view = s.view.clone();
+    let mut updates: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    for _ in 0..10 {
+        let p = loc(&placed)?;
+        let error = project(aim - p);
+        if error.length_squared() < 1e-12 { break; }
+        let mut basis: Vec<DVec3> = vec![];
+        let mut columns = vec![];
+        for (jid, sign) in &ids {
+            let j = view.comps[asm_id].joints.iter().find(|j| &j.id == jid)?;
+            let Ok(x) = asm::joint_axis(&view, &s.results, &placed, asm_id, j) else { continue };
+            for &key in x.free {
+                let f = x.frame;
+                let axis = match key {
+                    "x" => f.x, "y" => f.y, "z" => f.z,
+                    "rot" => f.z.cross(p - x.motion_origin) * (std::f64::consts::PI / 180.0),
+                    _ => continue,
+                } * *sign;
+                let col = project(axis);
+                let size = col.length();
+                // Edge-on / end-on ambiguity: no inferable depth from x/y pixels.
+                if size < 1e-8 || size < 0.07 * axis.length() { continue; }
+                let unit = col / size;
+                let mut u = unit;
+                for b in &basis { u -= *b * u.dot(*b); }
+                if u.length() < 0.08 { continue; }
+                let at = x.values.get(key).copied().unwrap_or(0.0);
+                let (lo, hi) = j.p.get("limits").and_then(|v| v.get(key)).and_then(Value::as_array).filter(|l| l.len() == 2).map_or(
+                    (f64::NEG_INFINITY, f64::INFINITY), |v| {
+                        let a = s.scope.num(&v[0]).ok().unwrap_or(f64::NEG_INFINITY);
+                        let b = s.scope.num(&v[1]).ok().unwrap_or(f64::INFINITY);
+                        (a.min(b), a.max(b))
+                    }
+                );
+                let ask = error.dot(u);
+                // A saturated near joint gives way to another independent
+                // joint or to a farther collinear joint that still has travel.
+                if lo == hi || (at <= lo + 1e-7 && ask < 0.0) || (at >= hi - 1e-7 && ask > 0.0) { continue; }
+                basis.push(u.normalize());
+                columns.push((jid, key, at, lo, hi, unit, size));
+            }
+        }
+        if columns.is_empty() { break; }
+        let dot = columns.iter().fold(DMat3::IDENTITY * 1e-9, |a, c| {
+            let u = c.5;
+            a + DMat3::from_cols(u * u.x, u * u.y, u * u.z)
+        }).inverse() * error;
+        let mut accepted = None;
+        for scale in [1.0, 0.5, 0.25, 0.125] {
+            let muts: Vec<_> = columns.iter().filter_map(|&(id, key, at, lo, hi, u, size)| {
+                let t = (dot.dot(u) / size).clamp(if key == "rot" { -45.0 } else { -1e5 }, if key == "rot" { 45.0 } else { 1e5 });
+                let next = (at + t * scale).clamp(lo, hi);
+                ((next - at).abs() > 1e-7).then_some((id, key, next))
+            }).collect();
+            if muts.is_empty() { break; }
+            let mut next = view.clone();
+            for (id, key, value) in &muts {
+                next.comps.get_mut(asm_id)?.joints.iter_mut().find(|j| &j.id == *id)?.p.insert(key.to_string(), json!(value));
+            }
+            let p = asm::place(&next, &s.results, asm_id);
+            if p.problems != pl.problems || project(aim - loc(&p)?).length_squared() >= error.length_squared() - 1e-10 { continue; }
+            accepted = Some((next, p, muts));
+            break;
+        }
+        let Some((next, p, muts)) = accepted else { break };
+        view = next;
+        placed = p;
+        for (id, k, v) in muts { updates.entry(id.to_string()).or_default().insert(k.to_string(), json!(v)); }
+    }
+    (!updates.is_empty()).then_some((placed, updates))
 }
 
 fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
@@ -322,7 +413,7 @@ fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
     let mut values = Map::new();
     let mut sets = vec![];
 
-    for (k, sign) in path {
+    for &(k, sign) in &path {
         let (j, x) = &axes[k];
         if j.p.get("locked").and_then(Value::as_bool) == Some(true) || follows(&s.view, j).is_some() { continue; }
         let f = x.frame;
@@ -413,6 +504,20 @@ fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
         chosen = Some(p);
         break;
     }
+    let mut all_values = None;
+    // Keep the validated single-drive solver for closed loops and couplings.
+    // The open-chain solve cannot add constraints or move another branch.
+    if parent.len() == axes.len() && axes.len() == comp.joints.len() {
+        if let Some((p, changes)) = drag_open_chain(&s, pl, &i.parent, &i.id, local, &path, &axes, target, ray) {
+            let moved_score = |p: &asm::Placed| p.xf.get(&i.id).map_or(base_score, |t| score(t.pt(local)));
+            if moved_score(&p) < chosen.as_ref().map_or(base_score, moved_score) - 1e-9 {
+                sets = changes.iter().flat_map(|(id, vals)| vals.iter().map(move |(k, v)| set(id, &format!("p.{k}"), v.clone()))).collect();
+                all_values = Some(changes);
+                chosen = Some(p);
+                driven = None;
+            }
+        }
+    }
     let mut free = false;
     if chosen.is_none() && node.is_some_and(|id| pl.loose.iter().any(|r| r == id)) && driven.is_none() && (axes.is_empty() || parent.get(&Some(i.id.as_str())).is_none()) {
         // A loose root can still be placed in the view plane. Its attached
@@ -430,8 +535,24 @@ fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
     }
 
     let preview = a["preview"] == true;
+    let mut committed_revision = s.rev;
     let placed = if let Some(p) = chosen {
-        if preview { p } else {
+        if preview {
+            // Use the ordinary unlocked solve of exactly the fields to be
+            // persisted, not the temporary locked pose used to plan a loop.
+            let mut final_view = s.view.clone();
+            let cm = final_view.comps.get_mut(&i.parent).ok_or("no such assembly")?;
+            for (id, k, v) in &sets {
+                if let Some(key) = k.strip_prefix("p.") {
+                    if let Some(j) = cm.joints.iter_mut().find(|j| &j.id == id) { j.p.insert(key.to_string(), v.clone()); }
+                } else if let Some(x) = cm.instances.iter_mut().find(|x| &x.id == id) {
+                    if let Ok(q) = serde_json::from_value(v.clone()) {
+                        match k.as_str() { "at" => x.at = q, "rot" => x.rot = q, _ => {} }
+                    }
+                }
+            }
+            asm::place(&final_view, &s.results, &i.parent)
+        } else {
             let (_, snap, _) = c.e.edit_separate(&d, &label, c.by(), |_, v| {
                 let current = v.comps.get(&i.parent).ok_or("the assembly changed during the drag; grab the part again")?;
                 if current.joints != comp.joints || current.instances != comp.instances || d.snap().rev != s.rev {
@@ -439,11 +560,13 @@ fn instance_drag(c: &Cx, a: &Value) -> R<Reply> {
                 }
                 Ok((sets, ()))
             })?;
+            committed_revision = snap.rev;
             snap.placed.get(&i.parent).map(|p| p.as_ref().clone()).unwrap_or(p)
         }
     } else { pl.as_ref().clone() };
     let at = placed.xf.get(&i.id).map(|x| x.pt(local)).unwrap_or(from);
-    let mut out = json!({"at": at.to_array(), "revision": s.rev});
+    let mut out = json!({"at": at.to_array(), "revision": s.rev, "committed_revision": committed_revision});
+    if let Some(joints) = all_values { out["joints"] = json!(joints); }
     if let Some(name) = driven { out["joint"] = json!(name); out["values"] = json!(values); }
     if free { out["moved"] = json!("free"); }
     if preview { out["poses"] = json!(placed.xf); }

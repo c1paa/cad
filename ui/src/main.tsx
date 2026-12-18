@@ -112,6 +112,24 @@ function Canvas() {
       return { o: o.toArray(), d: d.toArray() };
     };
     const partArgs = (g: any, ray: any) => ({ doc: g.doc, instance: g.inst, from: g.from, ray, revision: g.revision });
+    const currentPart = (g: any) => !g.dead && g.doc === S.docId.value && g.path === S.active.value.path;
+    const queuePart = (g: any, x: number, y: number) => {
+      // The exact same immutable ray and revision feed preview and commit.
+      if (g.request?.x !== x || g.request?.y !== y) g.request = { x, y, ray: dragRay(g, x, y) };
+      if (!g.work && g.last?.request !== g.request) {
+        g.work = (async () => {
+          while (currentPart(g) && g.last?.request !== g.request) {
+            const request = g.request;
+            const q = await api.tool("instance_drag", { ...partArgs(g, request.ray), preview: true });
+            if (!currentPart(g)) return;
+            g.last = { request, result: q };
+            if ((!g.released || request === g.request) && q.poses) v.poseAssembly(g.path, q.poses);
+          }
+        })().catch((error: Error) => { g.error = error; }).finally(() => { g.work = null; });
+      }
+      return g.work;
+    };
+    const painted = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     const cancelPointer = () => {
       const g = drag; drag = null;
       if (g?.mode === "orbit") v.endOrbit();
@@ -149,22 +167,7 @@ function Canvas() {
         if (drag.mode === "part") {
           const g = drag;
           if (!dom.classList.contains("part-dragging")) { dom.classList.add("part-dragging"); S.sel.value = []; }
-          g.next = dragRay(g, x, y);
-          if (!g.on && !g.dead) {
-            g.on = true;
-            (async () => {
-              try {
-                while (g.next && !g.dead) {
-                  const ray = g.next; g.next = null;
-                  const q = await api.tool("instance_drag", { ...partArgs(g, ray), preview: true });
-                  if (g.dead || g.doc !== S.docId.value || g.path !== S.active.value.path) break;
-                  g.revision = q.revision;
-                  if (q.poses) v.poseAssembly(g.path, q.poses);
-                }
-              } catch { g.dead = true; if (drag === g) v.pose(null); }
-              finally { g.on = false; }
-            })();
-          }
+          queuePart(g, x, y);
           return;
         }
         if (drag.mode === "orbit") v.orbit(dx, dy); else if (drag.mode === "pan") v.pan(dx, dy); else if (drag.mode === "zoom") v.zoom(Math.exp(dy * 0.01), drag.sx, drag.sy);
@@ -185,16 +188,30 @@ function Canvas() {
     const up = (e: PointerEvent) => {
       const d = drag; drag = null;
       if (d?.mode === "part" && d.moved) {
-        const failed = d.dead;
-        d.dead = true; d.next = null; dom.classList.remove("part-dragging");
-        if (failed || d.doc !== S.docId.value || d.path !== S.active.value.path) { v.pose(null); return; }
+        dom.classList.remove("part-dragging");
+        if (!currentPart(d)) { v.pose(null); return; }
         finishingPart = true;
+        d.released = true;
         const [x, y] = pos(e);
         (async () => {
+          let saved = false;
           try {
-            await S.run("instance_drag", { ...partArgs(d, dragRay(d, x, y)), label: `${t("Move")}: ${d.name}` });
-            await S.refresh();
-          } finally { finishingPart = false; v.pose(null); }
+            // Flush the latest pointer position even when mouseup arrived
+            // while an older asynchronous preview was in flight.
+            await queuePart(d, x, y);
+            if (!currentPart(d)) return;
+            if (d.error) throw d.error;
+            if (!d.last || d.last.request !== d.request) return;
+            if (d.last.result.poses) v.poseAssembly(d.path, d.last.result.poses);
+            await painted();
+            if (!currentPart(d)) return;
+            const q = await S.run("instance_drag", { ...partArgs(d, d.last.request.ray), label: `${t("Move")}: ${d.name}` });
+            if (q && currentPart(d)) { v.handoffPose(d.doc, q.committed_revision); saved = true; await S.refresh(); }
+          } catch (e: any) { S.toast(e.message, "error"); }
+          finally {
+            d.dead = true; finishingPart = false;
+            if (!saved) v.pose(null);
+          }
         })();
         return;
       }

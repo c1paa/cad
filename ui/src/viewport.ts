@@ -94,6 +94,8 @@ export class Viewport {
   light = new THREE.Group();
   dark = false;
   onframe: (() => void)[] = [];
+  private displayedRevision: { doc: string; rev: number } | null = null;
+  private poseHandoff: { doc: string; rev: number } | null = null;
   private gen = 0;
   /** something was shown already, so the camera belongs to the person */
   seen = false;
@@ -503,7 +505,9 @@ export class Viewport {
       if (!this.placed) { this.placed = true; this.q.copy(Viewport.quat([1, -1, 0.8], [0, 0, 1])); this.fit(false); }
       else if (this.seen && !this.inView(this.box)) this.fit(true);
     }
-    if (this.posed) this.pose(this.posed);
+    this.displayedRevision = { doc: d.id, rev: d.rev };
+    if (this.poseHandoff && (this.poseHandoff.doc !== d.id || this.poseHandoff.rev <= d.rev)) this.pose(null);
+    else if (this.posed) this.pose(this.posed);
     if (this.exploded) this.explode(this.exploded);
     this.built++;
     this.invalidate();
@@ -514,11 +518,17 @@ export class Viewport {
   /** Plays a motion: every part goes where the frame puts it, without rebuilding the scene. null puts them back. */
   pose(f: Record<string, number[]> | null) {
     this.posed = f;
+    if (!f) this.poseHandoff = null;
     for (const it of this.items) {
       const x = f?.[it.path], m = x ? new THREE.Matrix4().set(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], 0, 0, 0, 1) : it.xf;
       for (const o of [it.mesh, it.back, it.lines]) if (o) o.matrix.copy(m);
     }
     this.invalidate();
+  }
+  /** Hold the painted result until its matching model has reached the scene. */
+  handoffPose(doc: string, rev: number) {
+    if (this.displayedRevision?.doc === doc && this.displayedRevision.rev >= rev) this.pose(null);
+    else this.poseHandoff = { doc, rev };
   }
   /** Local solved placements for direct children of the open assembly. */
   poseAssembly(path: string, local: Record<string, number[]>) {

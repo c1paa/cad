@@ -1716,6 +1716,48 @@ fn dragging_a_rigid_tip_drives_its_slide_and_commits_one_undo() {
 }
 
 #[test]
+fn independent_slides_share_a_diagonal_drag_and_the_commit_matches_preview() {
+    let a = A::new("diagonal-drag");
+    let d = a.ok("doc_new", json!({"name":"Cross slides"}))["doc"].clone();
+    for name in ["Base", "Carriage", "Head"] {
+        a.ok("component_add", json!({"name":name}));
+        a.ok("feature_add", json!({"component":name,"type":"box","params":{"size":[8,8,2]}}));
+    }
+    a.ok("instance_edit", json!({"instance":"Base","fixed":true}));
+    a.ok("joint_add", json!({"name":"X slide","type":"slider","a":{"on":"Base","ref":"YZ"},"b":{"on":"Carriage","ref":"YZ"},"flip":true,"limits":{"z":[-20,20]}}));
+    a.ok("joint_add", json!({"name":"Y slide","type":"slider","a":{"on":"Carriage","ref":"Y"},"b":{"on":"Head","ref":"Y"},"flip":true,"limits":{"z":[-15,15]}}));
+    let state = || a.e.doc(d.as_str().unwrap()).unwrap().snap();
+    let before = state();
+    let mut args = json!({"instance":"Head","from":[0,0,2],"ray":{"o":[8,10,100],"d":[0,0,-1]},"preview":true});
+    let preview = a.ok("instance_drag", args.clone());
+    near(&preview["at"][0], 8.0);
+    near(&preview["at"][1], 10.0);
+    near(&preview["at"][2], 2.0);
+    assert_eq!(preview["joints"].as_object().unwrap().len(), 2);
+    assert_eq!(before.rev, state().rev);
+    args["preview"] = json!(false);
+    args["revision"] = preview["revision"].clone();
+    let saved = a.ok("instance_drag", args);
+    assert_eq!(preview["at"], saved["at"]);
+    let after = state();
+    assert_eq!(saved["committed_revision"], json!(after.rev));
+    assert_eq!(preview["poses"], json!(after.placed["root"].xf));
+    let head = after.view.instance("Head").unwrap().id.clone();
+    let base = after.view.instance("Base").unwrap().id.clone();
+    assert_eq!(after.placed["root"].xf[&base], before.placed["root"].xf[&base]);
+    a.ok("undo", json!({}));
+    assert_eq!(state().placed["root"].xf[&head], before.placed["root"].xf[&head]);
+    a.ok("undo", json!({"redo":true}));
+    assert_eq!(state().placed["root"].xf[&head], after.placed["root"].xf[&head]);
+    let limited = a.ok("instance_drag", json!({"instance":"Head","from":saved["at"],"ray":{"o":[-50,-40,100],"d":[0,0,-1]}}));
+    near(&limited["at"][0], -20.0);
+    near(&limited["at"][1], -15.0);
+    let r = a.ok("instance_drag", json!({"instance":"Head","from":limited["at"],"ray":{"o":[-10,0,100],"d":[1,0,0]}}));
+    near(&r["at"][0], -20.0); // ray parallel to X: its depth is not observable
+    near(&r["at"][1], 0.0);
+}
+
+#[test]
 fn cylindrical_drag_respects_independent_angle_and_travel_limits() {
     let a = A::new("drag-cylinder");
     a.ok("doc_new", json!({"name":"Cylindrical drag"}));
